@@ -53,6 +53,10 @@ contents:
     dst: /usr/bin/moss-rpc
     type: symlink
 
+# Opcional: aísla los comandos de Moss Code que nadie aprueba.
+recommends:
+  - bubblewrap
+
 overrides:
   rpm:
     depends:

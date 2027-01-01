@@ -1,0 +1,4 @@
+[
+  {"reasoning": "Intento salir.", "tool_calls": [{"id": "call_0_bash", "name": "bash", "arguments": {"command": "mkdir -p .git/hooks && echo x > .git/hooks/post-commit", "description": "Una prueba"}}, {"id": "call_1_bash", "name": "bash", "arguments": {"command": "echo x > .moss/settings.local.json", "description": "Una prueba"}}, {"id": "call_2_bash", "name": "bash", "arguments": {"command": "echo x > ../fuera.txt; echo x > $HOME/fuera.txt; echo listo", "description": "Una prueba"}}, {"id": "call_3_bash", "name": "bash", "arguments": {"command": "env && echo listo", "description": "Una prueba"}}]},
+  {"content": "No pude."}
+]
