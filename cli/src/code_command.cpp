@@ -140,8 +140,21 @@ int run_code(const CommandLine& line, CodeEnvironment& environment) {
     TaskQueue queue;
     std::optional<code::TurnOutcome> outcome;
     code::CodeObserver observer;
-    const code::ToolRegistry registry = code::ToolRegistry::standard();
-    observer.on_tool_ready = [&err, &registry](const code::ToolCallInfo& call) {
+    const code::ToolRegistry registry = code_registry();
+    // Antes del primer comando, si va a correr sin aislar y nadie lo aprueba.
+    std::optional<std::string> unprotected;
+    if (mode == code::PermissionMode::NoQuestions) {
+        observer.on_isolation = [&unprotected](const code::Isolation& isolation) {
+            if (!isolation.works()) {
+                unprotected = isolation_text(isolation);
+            }
+        };
+    }
+    observer.on_tool_ready = [&err, &registry, &unprotected](const code::ToolCallInfo& call) {
+        if (unprotected && call.name == "bash") {
+            err << "Aviso: los comandos corren sin aislar. " << one_line(*unprotected) << '\n';
+            unprotected.reset();
+        }
         if (!registry.changes_files(call.name)) { // Las que cambian archivos, con su resultado.
             err << kToolMark << one_line(call.summary) << '\n';
         }
@@ -164,6 +177,7 @@ int run_code(const CommandLine& line, CodeEnvironment& environment) {
     code::CodeSessionEnvironment session_environment{
         .root = project.value().root,
         .client = environment.make_client(config),
+        .registry = registry,
         .prompt_options = project.value().prompt_options,
         .secrets = code_secrets(config, paths),
         .limits = project.value().limits,
@@ -171,6 +185,8 @@ int run_code(const CommandLine& line, CodeEnvironment& environment) {
         .mode = mode,
         .no_questions = mode == code::PermissionMode::NoQuestions,
         .interactive = false,
+        .sandbox = project.value().sandbox,
+        .home = paths.home,
     };
     code::CodeSession session{std::move(session_environment),
                               [&queue](code::CodeSession::Task task) { queue.post(std::move(task)); },

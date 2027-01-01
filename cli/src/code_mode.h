@@ -56,12 +56,20 @@ struct CodePaths {
 /// Un proyecto abierto para el modo código.
 struct CodeProject {
     code::ProjectRoot root;
-    code::CodeLimits limits;                  ///< config.json → "code".
-    code::SystemPromptOptions prompt_options; ///< Reloj e instrucciones personales.
+    code::CodeLimits limits;       ///< config.json → "code".
+    code::SandboxSettings sandbox; ///< config.json → "code"."sandbox".
+    /// Reloj, instrucciones personales y si aquí hay comandos.
+    code::SystemPromptOptions prompt_options;
     /// Avisos de arranque en español, en orden: carpeta personal y límites ignorados.
     std::vector<std::string> notices;
     code::PermissionMode mode = code::PermissionMode::Ask; ///< start_mode.
 };
+
+/// Las herramientas del modo código en este sistema: con bash donde se pueden correr comandos.
+[[nodiscard]] code::ToolRegistry code_registry();
+
+/// "Aislamiento: funciona (bubblewrap)…" o por qué no; para /permisos y el arranque de -p.
+[[nodiscard]] std::string isolation_text(const code::Isolation& isolation);
 
 /// Las reglas de .moss/ del proyecto, leídas ahora.
 struct CodeRules {
@@ -82,6 +90,10 @@ struct CodeRules {
 /// los caracteres de dirección a la vista ("\x1B", "\u202E"): lo que se aprueba es lo que se ve.
 [[nodiscard]] std::shared_ptr<const std::vector<DiffRow>>
 diff_rows(const code::PreparedChange& change, const std::vector<std::string>& secrets);
+/// Las líneas de command para la pregunta, completas y numeradas, con visible() como las de un
+/// cambio: nada puede esconderse.
+[[nodiscard]] std::shared_ptr<const std::vector<DiffRow>>
+command_rows(const std::string& command, const std::vector<std::string>& secrets);
 /// "Editar src/util.cpp", con la ruta real: la que pidió el modelo puede ser un enlace.
 [[nodiscard]] std::string change_summary(const code::ToolCallInfo& call,
                                          const code::PreparedChange& change);
@@ -120,6 +132,7 @@ struct CodeStatus {
     bool warn = false;    ///< Sin preguntar: el modo va en el color de error.
     std::string activity; ///< code_activity.
     std::string model;    ///< El de la configuración; vacío sin configurar.
+    std::string alert{};  ///< "Sin aislamiento", en Sin preguntar sin bwrap; con el modo.
 };
 [[nodiscard]] CodeStatus code_status(code::PermissionMode mode, code::LoopState state,
                                      std::string_view tool, std::string_view model);
@@ -130,6 +143,7 @@ struct CodeQuestion {
         Trust,  ///< ¿Confiar en las reglas del proyecto? Solo sí o no.
         Change, ///< ¿Aplicar este cambio?
         Plan,   ///< ¿Empezar con este plan?
+        Command, ///< ¿Ejecutar este comando? always dice si [t] vale.
         Tool,   ///< Otra herramienta.
     };
     Kind kind = Kind::Change;
@@ -137,6 +151,8 @@ struct CodeQuestion {
     std::string subject;    ///< "Editar src/util.cpp  +1 −1"; puede ir vacío. Texto externo.
     std::string text;       ///< "¿Aplicar este cambio?"
     std::vector<std::string> options; ///< "[s] Sí"…
+    std::string warning{}; ///< Por qué hay que leerlo con cuidado; puede ir vacío.
+    bool always = true;    ///< Si [t] es una respuesta.
 };
 
 /// "Moss Code — <carpeta> — <modelo>", la carpeta con "~" (display_path con home, que en
@@ -271,6 +287,10 @@ private:
     [[nodiscard]] std::string permissions_text() const;
     [[nodiscard]] SubmitOutcome permissions_command(std::optional<int> remove);
     [[nodiscard]] SubmitOutcome undo_command();
+    /// "!git status": corre un comando del usuario.
+    [[nodiscard]] SubmitOutcome user_command(const std::string& command);
+    /// La línea ● del comando en curso, del modelo o del usuario; nullptr si no hay.
+    [[nodiscard]] ToolLine* command_line();
     void on_turn_end(const code::TurnOutcome& outcome);
 
     CodeModeEnvironment env_;
@@ -285,6 +305,8 @@ private:
     std::size_t questions_ = 0; ///< Cuántas se han abierto.
     code::LoopState state_ = code::LoopState::Idle;
     std::string current_tool_; ///< Nombre de la herramienta en curso (on_tool_ready).
+    std::size_t current_call_ = 0;            ///< Su índice, para tool_entries_.
+    std::optional<std::size_t> user_command_; ///< Entrada del "!comando" en curso.
     /// Índice de llamada → entrada, de la respuesta en curso.
     std::map<std::size_t, std::size_t> tool_entries_;
     std::optional<std::size_t> answer_;     ///< Entrada del asistente que sigue llegando.

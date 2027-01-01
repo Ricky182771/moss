@@ -64,12 +64,13 @@ struct KeyHelp {
     std::string_view action;
 };
 
-constexpr std::array<KeyHelp, 11> kCodeKeys{{
+constexpr std::array<KeyHelp, 12> kCodeKeys{{
     {"Enter", "envía el mensaje"},
+    {"!comando + Enter", "corre tu comando aquí, sin preguntar; el modelo ve la salida después"},
     {"\\ + Enter o Alt+Enter", "salto de línea"},
     {"Esc", "detiene el turno (antes cierra el menú abierto)"},
     {"Shift+Tab", "cambia el modo: preguntar, aceptar ediciones o plan"},
-    {"s, t, n", "contestan una pregunta: sí, sí a todas las ediciones, no (y por qué)"},
+    {"s, t, n", "contestan una pregunta: sí, siempre (dice qué), no (y por qué)"},
     {"Ctrl+O", "abre o cierra la salida completa de la última herramienta"},
     {"Clic en la línea de una herramienta", "abre o cierra su salida"},
     {"Ctrl+T", "abre o cierra el pensamiento"},
@@ -142,6 +143,9 @@ std::string visible(std::string_view text) {
 /// La salida de una herramienta para la pantalla: el aviso de read, que el modelo lee en inglés,
 /// en español.
 std::string shown_output(const code::ToolCallInfo& call, const code::ToolResult& result) {
+    if (!result.command.empty()) {
+        return "$ " + result.command + "\n" + result.text;
+    }
     constexpr std::string_view kShowing = "\n(Showing lines ";
     const std::size_t at = result.text.rfind(kShowing);
     if (call.name != "read" || result.is_error() || at == std::string::npos ||
@@ -227,7 +231,41 @@ Result<CodeProject> open_code_project(const std::string& folder, const CodePaths
         prompt_options.personal_instructions =
             utf8_of(path_of(*paths.config_path).parent_path() / "AGENTS.md");
     }
-    return CodeProject{root.value(), limits, std::move(prompt_options), std::move(notices)};
+    prompt_options.commands_available = code::commands_available();
+    code::SandboxSettings sandbox;
+    if (prompt_options.commands_available && paths.config_path.has_value()) {
+        code::LoadedSandbox loaded = code::load_sandbox_settings(*paths.config_path, paths.home);
+        sandbox = std::move(loaded.settings);
+        std::move(loaded.warnings.begin(), loaded.warnings.end(), std::back_inserter(notices));
+    }
+    return CodeProject{root.value(), limits, std::move(sandbox), std::move(prompt_options),
+                       std::move(notices)};
+}
+
+code::ToolRegistry code_registry() {
+    return code::commands_available() ? code::ToolRegistry::with_commands()
+                                      : code::ToolRegistry::standard();
+}
+
+std::string isolation_text(const code::Isolation& isolation) {
+    using State = code::Isolation::State;
+    std::string text = "Aislamiento: ";
+    switch (isolation.state) {
+    case State::Checking:
+        return text + "comprobando…";
+    case State::Works:
+        return text + "funciona (bubblewrap)" +
+               (isolation.network_cut ? "; sin red, porque este kernel no puede separar los "
+                                        "programas de tu sesión (hace falta Linux 6.12)"
+                                      : "");
+    case State::Missing:
+        return text + "no hay; instala bubblewrap";
+    case State::Broken:
+        return text + "bubblewrap no arranca: " + isolation.detail;
+    case State::Disabled:
+        break;
+    }
+    return text + "apagado en config.json (code.sandbox.mode)";
 }
 
 std::vector<std::string> code_secrets(const Config& config, const CodePaths& paths) {
@@ -320,8 +358,10 @@ std::string code_activity(code::LoopState state, std::string_view tool) {
 
 CodeStatus code_status(code::PermissionMode mode, code::LoopState state, std::string_view tool,
                        std::string_view model) {
-    return CodeStatus{std::string{mode_name(mode)}, mode == code::PermissionMode::NoQuestions,
-                      code_activity(state, tool), std::string{model}};
+    return CodeStatus{.mode = std::string{mode_name(mode)},
+                      .warn = mode == code::PermissionMode::NoQuestions,
+                      .activity = code_activity(state, tool),
+                      .model = std::string{model}};
 }
 
 std::string_view mode_name(code::PermissionMode mode) {
@@ -410,6 +450,44 @@ std::shared_ptr<const std::vector<DiffRow>> diff_rows(const code::PreparedChange
     return rows;
 }
 
+namespace {
+
+/// Una fila de espacios empuja lo que sigue fuera de la vista: se dice cuántos hay.
+std::string mark_gaps(std::string_view line) {
+    constexpr std::size_t kMaxGap = 40;
+    std::string text;
+    while (!line.empty()) {
+        const std::size_t gap = std::min(line.find_first_not_of(" \t"), line.size());
+        text += gap > kMaxGap ? " [" + std::to_string(gap) + " espacios] "
+                              : std::string{line.substr(0, gap)};
+        line.remove_prefix(gap);
+        const std::size_t word = std::min(line.find_first_of(" \t"), line.size());
+        text += line.substr(0, word);
+        line.remove_prefix(word);
+    }
+    return text;
+}
+
+} // namespace
+
+std::shared_ptr<const std::vector<DiffRow>> command_rows(const std::string& command,
+                                                         const std::vector<std::string>& secrets) {
+    std::string hidden = command;
+    for (const std::string& secret : secrets) {
+        hidden = hide_secret(std::move(hidden), secret);
+    }
+    auto rows = std::make_shared<std::vector<DiffRow>>();
+    std::string_view rest{hidden};
+    for (bool more = true; more;) {
+        const std::size_t end = rest.find('\n');
+        more = end != std::string_view::npos;
+        rows->push_back(DiffRow{DiffRow::Kind::Context, rows->size() + 1,
+                                visible(mark_gaps(rest.substr(0, end)))});
+        rest.remove_prefix(more ? end + 1 : rest.size());
+    }
+    return rows;
+}
+
 std::string change_summary(const code::ToolCallInfo& call, const code::PreparedChange& change) {
     return call.label + " " + visible(change.shown);
 }
@@ -488,12 +566,16 @@ std::unique_ptr<code::CodeSession> CodeMode::make_code_session(code::PermissionM
         code::CodeSessionEnvironment{
             .root = project_.root,
             .client = std::move(client),
+            .registry = code_registry(),
             .prompt_options = project_.prompt_options,
             .secrets = code_secrets(config, code_paths(env_)),
             .limits = project_.limits,
             .permissions = rules_.engine(),
             .mode = mode,
             .no_questions = project_.mode == code::PermissionMode::NoQuestions,
+            .sandbox = project_.sandbox,
+            .home = env_.home,
+            .trust_file = code_trust_file(code_paths(env_)).value_or(std::string{}),
         },
         post_, observer());
 }
@@ -529,7 +611,8 @@ void CodeMode::add_rules_entries() {
     open_question({.kind = CodeQuestion::Kind::Trust,
                    .subject = {},
                    .text = "¿Confiar en estas reglas? (s/n)",
-                   .options = {}});
+                   .options = {},
+                   .always = false});
 }
 
 void CodeMode::open_question(CodeQuestion question) {
@@ -559,12 +642,52 @@ void CodeMode::ask_approval() {
         question.text = "¿Empezar con este plan?";
         question.options = {"[s] Sí, preguntando cada edición", "[t] Sí, y aceptar las ediciones",
                             "[n] No, seguir planeando"};
-        add_entry(EntryKind::Assistant, pending->plan); // En Markdown.
+        // El plan va arriba de su línea: "Aprobado" se lee después de él. line ya no vale.
+        const std::size_t at = tool_entries_[pending->call.index];
+        Entry plan;
+        plan.kind = EntryKind::Assistant;
+        plan.text = pending->plan; // En Markdown.
+        entries_.insert(entries_.begin() + static_cast<std::ptrdiff_t>(at), std::move(plan));
+        for (auto& [index, position] : tool_entries_) {
+            position += position >= at ? 1 : 0;
+        }
+    } else if (pending->command) {
+        const code::CommandRequest& request = *pending->command;
+        line.command = true;
+        line.summary = "Ejecutar";
+        line.result = visible(request.description);
+        line.diff = command_rows(request.command,
+                                 code_secrets(session_.config(), code_paths(env_)));
+        question.kind = CodeQuestion::Kind::Command;
+        question.subject = "Comando de " + std::to_string(line.diff->size()) +
+                           (line.diff->size() == 1 ? " línea" : " líneas") +
+                           (request.command.size() > 1000
+                                ? " y " + std::to_string(request.command.size()) + " bytes"
+                                : "");
+        question.warning = visible(request.warning);
+        question.text = "¿Ejecutar este comando?";
+        question.always = !request.rules.empty();
+        question.options = {"[s] Sí", "[n] No, y decirle qué hacer"};
+        if (question.always) {
+            std::string rules;
+            for (const std::string& rule : request.rules) {
+                // "bash(npm test:*)" se lee "npm test:*".
+                std::string_view shown{rule};
+                if (shown.starts_with("bash(") && shown.ends_with(')')) {
+                    shown.remove_prefix(5);
+                    shown.remove_suffix(1);
+                }
+                rules += (rules.empty() ? "" : ", ") + visible(shown);
+            }
+            question.options.insert(question.options.begin() + 1,
+                                    "[t] Siempre en este proyecto: " + rules);
+        }
     } else {
         question.kind = CodeQuestion::Kind::Tool;
         question.subject = line.summary;
         question.text = "¿Ejecutarla?";
         question.options = {"[s] Sí", "[n] No, y decirle qué hacer"};
+        question.always = false;
     }
     open_question(std::move(question));
 }
@@ -573,11 +696,11 @@ void CodeMode::answer(ApprovalKey key, const std::string& reason) {
     if (!question_ || key == ApprovalKey::Ignore) {
         return;
     }
+    if (key == ApprovalKey::Always && !question_->always) {
+        return;
+    }
     const CodeQuestion::Kind kind = question_->kind;
     if (kind == CodeQuestion::Kind::Trust) {
-        if (key == ApprovalKey::Always) {
-            return;
-        }
         question_.reset();
         if (key != ApprovalKey::Yes) {
             add_entry(EntryKind::Notice, "Las reglas que permiten se ignoran en esta sesión.");
@@ -593,9 +716,6 @@ void CodeMode::answer(ApprovalKey key, const std::string& reason) {
                                              : "Reglas aceptadas; /permisos las muestra.");
         return;
     }
-    if (kind == CodeQuestion::Kind::Tool && key == ApprovalKey::Always) {
-        return;
-    }
     question_.reset();
     if (key == ApprovalKey::Cancel) {
         code_->cancel();
@@ -608,6 +728,10 @@ void CodeMode::answer(ApprovalKey key, const std::string& reason) {
         decision = code::ApprovalDecision::AllowAlways;
     }
     (void)code_->respond_approval(decision, reason);
+    if (kind == CodeQuestion::Kind::Command && decision == code::ApprovalDecision::AllowAlways) {
+        const code::PermissionEngine& engine = code_->permissions();
+        rules_ = CodeRules{engine.settings(), engine.trusted()};
+    }
 }
 
 void CodeMode::next_mode() {
@@ -640,16 +764,19 @@ std::string CodeMode::permissions_text() const {
         }
         text += (rule.deny ? "negar " : "permitir ") + visible(rule.text) + " · " +
                 std::string{code::rule_file(rule.source)};
-        if (rule.text.starts_with("bash")) {
-            text += " · sin efecto: todavía no hay comandos";
+        if (rule.text.starts_with("bash") && !code::commands_available()) {
+            text += " · sin efecto: aquí no hay comandos";
         } else if (!rule.deny && rules_.settings.broken) {
             text += " · ignorada: hay un error en las reglas";
-        } else if (!rule.deny && !rules_.trusted) {
+        } else if (!rule.deny && !code_->permissions().accepts(rule)) {
             text += " · ignorada: no la has aceptado (/clear vuelve a preguntar)";
         }
     }
     if (rules_.settings.rules.empty()) {
         text += " ninguna (.moss/settings.json y .moss/settings.local.json)";
+    }
+    if (code::commands_available()) {
+        text += "\n" + visible(isolation_text(code_->isolation()));
     }
     for (const std::string& warning : rules_.settings.warnings) {
         text += "\n  Aviso: " + visible(warning);
@@ -706,8 +833,14 @@ SubmitOutcome CodeMode::undo_command() {
         return outcome(SubmitOutcome::Type::Status, std::string{kWaitOrCancel});
     }
     const std::optional<code::UndoReport> report = code_->undo();
+    constexpr std::string_view kNotUndone =
+        "Lo que hicieron los comandos no se puede deshacer.";
     if (!report || report->nothing()) {
-        return outcome(SubmitOutcome::Type::Status, "No hay cambios que deshacer.", true);
+        std::string text = "No hay cambios que deshacer.";
+        if (report && report->commands) {
+            text += " " + std::string{kNotUndone};
+        }
+        return outcome(SubmitOutcome::Type::Status, std::move(text), true);
     }
     std::string text = "Cambios del último turno:";
     for (const std::string& path : report->restored) {
@@ -718,6 +851,9 @@ SubmitOutcome CodeMode::undo_command() {
     }
     for (const auto& [path, why] : report->failed) {
         text += "\n  sin tocar " + visible(path) + ": " + why;
+    }
+    if (report->commands) {
+        text += "\n" + std::string{kNotUndone};
     }
     add_entry(EntryKind::Notice, std::move(text));
     return outcome(SubmitOutcome::Type::Done, {}, true);
@@ -740,6 +876,7 @@ code::CodeObserver CodeMode::observer() {
     };
     callbacks.on_tool_ready = [this](const code::ToolCallInfo& call) {
         current_tool_ = call.name;
+        current_call_ = call.index;
         Entry& entry = tool_entry(call.index, call.name);
         if (!call.summary.empty()) {
             entry.tool.summary = call.summary;
@@ -762,6 +899,12 @@ code::CodeObserver CodeMode::observer() {
         line.result = result.display;
         line.output = shown_output(call, result);
         line.asking = false;
+        if (line.command || !result.command.empty()) {
+            line.command = true;
+            line.diff = nullptr; // La pregunta ya se contestó: queda el resumen.
+            line.summary = call.summary;
+            line.preview = result.preview;
+        }
         if (result.change != nullptr) {
             line.summary = change_summary(call, *result.change);
         }
@@ -773,6 +916,22 @@ code::CodeObserver CodeMode::observer() {
     callbacks.on_todos = [this](const std::vector<code::TodoItem>& todos) {
         tasks_ = task_items(todos);
     };
+    callbacks.on_command_output = [this](const std::vector<std::string>& lines,
+                                         const std::string& elapsed) {
+        if (ToolLine* line = command_line()) {
+            line->preview = lines;
+            line->result = elapsed;
+        }
+    };
+    callbacks.on_user_command = [this](const code::ToolResult& result) {
+        if (ToolLine* line = command_line()) {
+            line->state = result.is_error() ? ToolState::Failed : ToolState::Done;
+            line->result = result.display;
+            line->output = shown_output({}, result);
+            line->preview = result.preview;
+        }
+        user_command_.reset();
+    };
     callbacks.on_state = [this](code::LoopState state) { on_state(state); };
     callbacks.on_notice = [this](const std::string& notice) {
         close_answer();
@@ -780,6 +939,42 @@ code::CodeObserver CodeMode::observer() {
     };
     callbacks.on_turn_end = [this](const code::TurnOutcome& outcome) { on_turn_end(outcome); };
     return callbacks;
+}
+
+ToolLine* CodeMode::command_line() {
+    if (user_command_) {
+        return &entries_[*user_command_].tool;
+    }
+    const auto found = tool_entries_.find(current_call_);
+    return found == tool_entries_.end() ? nullptr : &entries_[found->second].tool;
+}
+
+SubmitOutcome CodeMode::user_command(const std::string& command) {
+    const auto status = [](std::string_view message) {
+        return outcome(SubmitOutcome::Type::Status, std::string{message});
+    };
+    if (!code::commands_available()) {
+        return status("Aquí no se pueden correr comandos: por ahora, solo en Linux.");
+    }
+    if (command.find_first_not_of(" \t\n") == std::string::npos) {
+        return status("Escribe un comando después de !, por ejemplo: !git status");
+    }
+    if (busy() || question_) {
+        return status(kWaitOrCancel);
+    }
+    close_answer();
+    Entry entry;
+    entry.kind = EntryKind::Tool;
+    entry.tool.command = true;
+    entry.tool.summary = "! " + command;
+    entries_.push_back(std::move(entry));
+    user_command_ = entries_.size() - 1;
+    if (!code_->run_command(command)) {
+        entries_.pop_back();
+        user_command_.reset();
+        return status(kWaitOrCancel);
+    }
+    return outcome(SubmitOutcome::Type::Done, {}, true);
 }
 
 void CodeMode::close_answer() {
@@ -817,6 +1012,13 @@ void CodeMode::on_delta(StreamDelta::Kind kind, const std::string& text) {
 
 void CodeMode::on_state(code::LoopState state) {
     state_ = state;
+    if (state == code::LoopState::Running) {
+        if (ToolLine* line = command_line(); line != nullptr && line->command) {
+            line->asking = false; // Aprobado: ya corre.
+            line->diff = nullptr;
+            line->result.clear();
+        }
+    }
     if (state == code::LoopState::Requesting) {
         // Un paso nuevo: su texto y sus llamadas van en entradas nuevas.
         close_answer();
@@ -835,6 +1037,7 @@ void CodeMode::on_turn_end(const code::TurnOutcome& outcome) {
         if (entries_[i].kind == EntryKind::Tool && line.state == ToolState::Running) {
             line.state = ToolState::Failed;
             line.asking = false;
+            line.preview.clear();
             line.result = cancelled ? "Cancelado" : "Sin terminar";
         }
     }
@@ -904,6 +1107,9 @@ SubmitOutcome CodeMode::submit(const std::string& text) {
     const auto status = [](std::string_view message) {
         return outcome(SubmitOutcome::Type::Status, std::string{message});
     };
+    if (text.starts_with('!')) {
+        return user_command(text.substr(1));
+    }
     const ParsedCommand command = parse_command(
         text,
         [this](std::string_view id) {
@@ -1015,6 +1221,7 @@ bool CodeMode::clear() {
     tool_entries_.clear();
     answer_.reset();
     user_entry_.reset();
+    user_command_.reset();
     turn_start_ = 0;
     code_ = make_code_session(mode);
     add_startup_entries();
@@ -1022,7 +1229,15 @@ bool CodeMode::clear() {
 }
 
 CodeStatus CodeMode::status() const {
-    return code_status(code_->mode(), state_, current_tool_, session_.config().model);
+    CodeStatus status = code_status(code_->mode(), state_,
+                                    user_command_ ? std::string_view{} : current_tool_,
+                                    session_.config().model);
+    const code::Isolation& isolation = code_->isolation();
+    if (status.warn && code::commands_available() && !isolation.works() &&
+        isolation.state != code::Isolation::State::Checking) {
+        status.alert = "Sin aislamiento";
+    }
+    return status;
 }
 
 std::string CodeMode::title() const {

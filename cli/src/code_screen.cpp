@@ -198,7 +198,7 @@ ftxui::Element CodeScreen::render() {
 
     const CodeStatus status = mode_.status();
     StatusZones zones;
-    zones.left = {status.mode, palette_.ink(status.warn ? &Theme::error : &Theme::notice)};
+    zones.left = {status.mode + (status.alert.empty() ? "" : " · " + status.alert), palette_.ink(status.warn ? &Theme::error : &Theme::notice)};
     zones.activity = status.activity;
     zones.hint = std::string{kCancelHint};
     if (!flash_.empty()) {
@@ -272,6 +272,9 @@ ftxui::Element CodeScreen::render_question(int width) {
         lines.push_back(md::render_plain("Enter lo rechaza con este motivo; Esc regresa a la pregunta.",
                                      width, ftxui::bold));
         return ftxui::vbox(std::move(lines));
+    }
+    if (!question.warning.empty()) {
+        lines.push_back(md::render_plain(question.warning, width, palette_.ink(&Theme::error)));
     }
     std::string row = question.text;
     for (const std::string& option : question.options) {
