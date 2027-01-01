@@ -4,6 +4,7 @@
 #include "chatbot/platform.h"
 
 #include "glob_match.h"
+#include "shell_command.h"
 #include "tool_internal.h"
 
 #include <algorithm>
@@ -205,7 +206,11 @@ std::optional<RuleParts> parse_rule(std::string_view text) {
     if (pattern.find_first_not_of(' ') == std::string::npos) {
         return std::nullopt;
     }
-    if (parts.tool != "bash") {
+    if (parts.tool == kBashTool) {
+        if (!parse_shell_rule(pattern)) {
+            return std::nullopt;
+        }
+    } else {
         if (current_os() == Os::Windows && pattern.find('\\') != std::string::npos) {
             return std::nullopt; // "secretos\clave.txt": en un glob la '\' es escape.
         }
@@ -231,7 +236,15 @@ std::optional<RuleParts> parse_rule(std::string_view text) {
 }
 
 std::string_view rule_file(RuleSource source) {
-    return source == RuleSource::Project ? ".moss/settings.json" : ".moss/settings.local.json";
+    switch (source) {
+    case RuleSource::Project:
+        return ".moss/settings.json";
+    case RuleSource::Local:
+        return ".moss/settings.local.json";
+    case RuleSource::Session:
+        break;
+    }
+    return "solo esta sesión";
 }
 
 std::vector<std::string> PermissionSettings::trust_rules() const {
@@ -291,6 +304,45 @@ std::optional<std::string> remove_local_rule(const ProjectRoot& root, const Perm
         const WriteResult written = root.write_local_settings(parsed.dump(2) + "\n", **text);
         if (const auto* error = std::get_if<PathError>(&written)) {
             return "No se pudo guardar " + file + " (" + path_error_result(*error).display + ").";
+        }
+        return std::nullopt;
+    } catch (const std::exception&) {
+        return "No se pudo cambiar " + file + ".";
+    }
+}
+
+std::optional<std::string> add_local_rules(const ProjectRoot& root,
+                                           const std::vector<std::string>& rules) {
+    const std::string file{rule_file(RuleSource::Local)};
+    try {
+        const auto content = read_settings(root, RuleSource::Local);
+        const auto* text = std::get_if<std::optional<std::string>>(&content);
+        ordered_json parsed = text == nullptr ? ordered_json(nullptr)
+                              : *text         ? parse_settings(**text)
+                                              : ordered_json::object();
+        if (!parsed.is_object()) {
+            return "No se pudo leer " + file + ".";
+        }
+        ordered_json& permissions = parsed["permissions"];
+        if (permissions.is_null()) {
+            permissions = ordered_json::object();
+        }
+        if (!permissions.is_object() ||
+            (permissions.contains("allow") && !permissions["allow"].is_array())) {
+            return file + " tiene un error.";
+        }
+        for (const std::string& rule : rules) {
+            permissions["allow"].push_back(rule);
+        }
+        const bool creates = !text->has_value();
+        const WriteResult written = root.write_local_settings(
+            parsed.dump(2) + "\n",
+            creates ? std::nullopt : std::optional<std::string_view>{**text});
+        if (const auto* error = std::get_if<PathError>(&written)) {
+            return "No se pudo guardar " + file + " (" + path_error_result(*error).display + ").";
+        }
+        if (creates) {
+            root.exclude_local_settings();
         }
         return std::nullopt;
     } catch (const std::exception&) {

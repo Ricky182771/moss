@@ -7,6 +7,7 @@
 #include "chatbot/code/diff.h"
 #include "chatbot/code/project_root.h"
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -50,6 +51,9 @@ struct ToolResult {
     /// Trae el archivo sin ocultar las keys: quien lo dibuja pasa cada línea por hide_secret.
     std::shared_ptr<const PreparedChange> change{};
     std::vector<std::filesystem::path> created_folders{}; ///< WrittenFile::created_folders.
+    std::vector<std::string> preview{}; ///< Las últimas líneas de un comando que falló, sin keys.
+    std::string command{}; ///< El comando que corrió, completo y sin keys.
+    std::string notice{}; ///< En español, un aviso aparte para el usuario; vacío: ninguno.
 
     [[nodiscard]] bool is_error() const { return status != ToolStatus::Ok; }
 };
@@ -92,6 +96,9 @@ struct ToolContext {
     ProcessLauncher run_process = process::run_process;
     /// Archivos (ya resueltos) que una regla deny no deja leer: grep se los salta. Vacío: ninguno.
     std::function<bool(const std::filesystem::path& path)> read_denied{};
+    /// Para bash: corre un comando que ya se permitió. Vacío: la sesión no corre comandos.
+    std::function<ToolResult(const std::string& command, std::chrono::milliseconds timeout)>
+        run_command{};
 };
 
 /// Una herramienta; se define en src/ (usa nlohmann::json, dependencia privada).
@@ -108,6 +115,8 @@ public:
     /// Las herramientas del modo código: read, glob, grep, todo_write, edit, write y
     /// exit_plan_mode.
     [[nodiscard]] static ToolRegistry standard();
+    /// Las mismas y bash. Solo donde commands_available().
+    [[nodiscard]] static ToolRegistry with_commands();
 
     explicit ToolRegistry(std::vector<std::shared_ptr<const Tool>> tools)
         : tools_(std::move(tools)) {}
@@ -127,6 +136,12 @@ public:
     /// true si la herramienta cambia archivos (edit y write): pasa por prepare y apply_change.
     [[nodiscard]] bool changes_files(std::string_view name) const;
 
+    /// Por qué no se puede ejecutar name con raw_arguments (no existe, o no van con su esquema);
+    /// nullopt si se puede.
+    [[nodiscard]] std::optional<ToolResult> check(std::string_view name,
+                                                  std::string_view raw_arguments,
+                                                  const ToolContext& context) const;
+
     /// Lo que hace execute con una herramienta que cambia archivos, sin escribir todavía.
     [[nodiscard]] PrepareResult prepare(std::string_view name, std::string_view raw_arguments,
                                         ToolContext& context) const;
@@ -141,6 +156,9 @@ private:
 
     std::vector<std::shared_ptr<const Tool>> tools_;
 };
+
+/// true si Moss Code puede correr comandos: en Linux y con bash en el PATH.
+[[nodiscard]] bool commands_available();
 
 /// Escribe change con ProjectRoot::write_file, si el archivo sigue como se preparó, y lo anota como
 /// leído. No mira context.cancel: una escritura empezada se termina. Resultado como el de execute.

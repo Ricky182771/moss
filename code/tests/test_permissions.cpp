@@ -21,6 +21,7 @@
 
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::StartsWith;
+using chatbot::code::add_local_rules;
 using chatbot::code::decide_permission;
 using chatbot::code::is_trusted;
 using chatbot::code::load_permission_settings;
@@ -170,7 +171,7 @@ TEST_CASE("las reglas se aplican a la ruta resuelta", "[permisos]") {
     CHECK(asking("edit", "docs/guia.md") == kAllow);
     CHECK(asking("edit", "src/a.cpp") == kAsk);
     CHECK(asking("edit", "tests/fijo/x") == kDeny); // deny gana.
-    CHECK(asking("bash", "") == kAsk);              // Sin efecto hasta C4.
+    CHECK(asking("bash", "") == kAsk); // Sin comando, ninguna regla lo cubre.
 
     CHECK(asking("read", ".env") == kDeny);
     CHECK(asking("read", "sub/.env") == kDeny); // Sin '/': en cualquier nivel.
@@ -439,4 +440,213 @@ TEST_CASE("PermissionSettings::trust_rules: de los dos archivos, sin repetir", "
     write_rules(fixture, nlohmann::json::array(), nlohmann::json::array(),
                 ".moss/settings.local.json");
     CHECK(load_permission_settings(fixture.root).trust_rules().empty());
+}
+
+namespace {
+
+PermissionDecision decide_bash(const PermissionEngine& engine, const ToolFixture& fixture,
+                               PermissionMode mode, const std::string& command,
+                               bool isolated = false, bool interactive = true) {
+    return engine.decide(fixture.root, mode, interactive, "bash",
+                         nlohmann::json{{"command", command}}.dump(), nullptr, isolated);
+}
+
+} // namespace
+
+TEST_CASE("bash: el orden de decisión", "[permisos]") {
+    using Mode = PermissionMode;
+    const auto decide_with = [](Mode mode, auto change) {
+        PermissionFacts facts{.tool = "bash", .mode = mode};
+        change(facts);
+        return decide_permission(facts);
+    };
+    struct Row {
+        Permission ask;
+        Permission accept_edits;
+        Permission plan;
+        Permission no_questions;
+    };
+    const auto check = [&](const Row& row, auto change) {
+        CHECK(decide_with(Mode::Ask, change) == row.ask);
+        CHECK(decide_with(Mode::AcceptEdits, change) == row.accept_edits);
+        CHECK(decide_with(Mode::Plan, change) == row.plan);
+        CHECK(decide_with(Mode::NoQuestions, change) == row.no_questions);
+    };
+    check({kAsk, kAsk, kDeny, kAsk}, [](PermissionFacts&) {});
+    check({kAsk, kAsk, kDeny, kAllow}, [](PermissionFacts& f) { f.isolated = true; });
+    check({kAsk, kAsk, kDeny, kAllow}, [](PermissionFacts& f) { f.understood = true; });
+    check({kAllow, kAllow, kDeny, kAllow}, [](PermissionFacts& f) { f.allowed = true; });
+    check({kDeny, kDeny, kDeny, kDeny},
+          [](PermissionFacts& f) { f.allowed = f.denied = f.isolated = true; });
+    // La lista D15 gana a las reglas allow y a Sin preguntar.
+    check({kAsk, kAsk, kDeny, kAsk}, [](PermissionFacts& f) {
+        f.always_asks = f.allowed = f.isolated = f.understood = true;
+    });
+    // Con las reglas rotas nada se permite solo.
+    check({kAsk, kAsk, kDeny, kAsk}, [](PermissionFacts& f) {
+        f.rules_broken = f.allowed = f.isolated = f.understood = true;
+    });
+    // Sin pantalla, lo que pregunta se niega.
+    check({kDeny, kDeny, kDeny, kDeny}, [](PermissionFacts& f) {
+        f.always_asks = f.isolated = true;
+        f.interactive = false;
+    });
+}
+
+TEST_CASE("las reglas bash(…) en un comando completo", "[permisos]") {
+    ToolFixture fixture;
+    fs::create_directories(fixture.project.proy / "sub");
+    write_rules(fixture, {"bash(cmake --build:*)", "bash(ctest:*)", "bash(ls)", "bash(./x.sh)"},
+                {"bash(npm:*)", "bash(eval:*)"});
+    const PermissionEngine engine = engine_for(fixture);
+    REQUIRE(engine.settings().warnings.empty());
+    const auto asking = [&](const std::string& command) {
+        return decide_bash(engine, fixture, PermissionMode::Ask, command).permission;
+    };
+    for (const char* command :
+         {"cmake --build --preset dev", "cmake --build x && ctest --preset dev 2>&1 | ctest", "ls",
+          "./x.sh", "cd sub && ctest", "cd ./sub && ls", "cd . ; ls", "cd sub"}) {
+        INFO(command);
+        CHECK(asking(command) == kAllow);
+        CHECK(decide_bash(engine, fixture, PermissionMode::Ask, command).by_rule);
+    }
+    for (const char* command :
+         {"cmake -S .", "ls -la", "ctest && make", "ctest > x", "ctest | tee x", "echo $(ctest)",
+          "cd .. && ls", "cd / && ls", "cd - && ls", "cd ~ && ls", "cd && ls", "cd sub && cd .. && ls",
+          "ls && cd sub", "cd sub && ./x.sh", "cd sub > x && ls", "cd .moss/../.. && ls",
+          "/tmp/ctest", "env ctest"}) {
+        INFO(command);
+        CHECK(asking(command) == kAsk);
+    }
+    for (const char* command : {"npm test", "ls && npm x", "env npm x", "echo $(npm x)", "eval ls"}) {
+        INFO(command);
+        CHECK(asking(command) == kDeny);
+        CHECK(decide_bash(engine, fixture, PermissionMode::NoQuestions, command, true).permission ==
+              kDeny);
+    }
+    // Sin confianza, las allow no cuentan y las deny sí.
+    const PermissionEngine untrusted = engine_for(fixture, false);
+    CHECK(decide_bash(untrusted, fixture, PermissionMode::Ask, "ls").permission == kAsk);
+    CHECK(decide_bash(untrusted, fixture, PermissionMode::Ask, "npm x").permission == kDeny);
+
+    // La lista D15 gana a una allow, también a bash sola.
+    write_rules(fixture, {"bash", "bash(rm:*)"}, nlohmann::json::array());
+    const PermissionEngine all = engine_for(fixture);
+    for (const PermissionMode mode :
+         {PermissionMode::Ask, PermissionMode::AcceptEdits, PermissionMode::NoQuestions}) {
+        CHECK(decide_bash(all, fixture, mode, "rm -rf x", true).permission == kAsk);
+        CHECK(decide_bash(all, fixture, mode, "git push", true).permission == kAsk);
+        CHECK(decide_bash(all, fixture, mode, "rm x", true).permission == kAllow);
+    }
+    CHECK(decide_bash(all, fixture, PermissionMode::Ask, "echo $HOME").permission == kAsk);
+    CHECK(decide_bash(all, fixture, PermissionMode::Ask, "ls > x").permission == kAsk);
+}
+
+TEST_CASE("bash en Sin preguntar: aislado, o entendido completo", "[permisos]") {
+    const ToolFixture fixture;
+    const PermissionEngine engine;
+    const auto free = [&](const std::string& command, bool isolated, bool interactive) {
+        return decide_bash(engine, fixture, PermissionMode::NoQuestions, command, isolated,
+                           interactive);
+    };
+    CHECK(free("make", false, false).permission == kAllow);
+    CHECK_FALSE(free("make", false, false).by_rule);
+    CHECK(free("echo $x", true, false).permission == kAllow);
+    CHECK(free("echo $x", false, true).permission == kAsk);
+    const PermissionDecision denied = free("echo $x", false, false);
+    CHECK(denied.permission == kDeny);
+    CHECK_THAT(denied.message, ContainsSubstring("could not analyze"));
+    const PermissionDecision always = free("git push", true, false);
+    CHECK(always.permission == kDeny);
+    CHECK_THAT(always.message, ContainsSubstring("always needs the user's approval"));
+    CHECK_THAT(always.display, StartsWith("Siempre pregunta: "));
+}
+
+TEST_CASE("bash: la pregunta y lo que ofrece la tecla t", "[permisos]") {
+    ToolFixture fixture;
+    write_rules(fixture, {"bash(ls)"}, nlohmann::json::array());
+    const PermissionEngine engine = engine_for(fixture);
+    const auto offers = [&](const std::string& command) {
+        const PermissionDecision decision =
+            decide_bash(engine, fixture, PermissionMode::Ask, command);
+        REQUIRE(decision.permission == kAsk);
+        return decision.offers;
+    };
+    using Rules = std::vector<std::string>;
+    CHECK(offers("cmake --build --preset dev && ctest --preset dev") ==
+          Rules{"bash(cmake --build:*)", "bash(ctest --preset:*)"});
+    CHECK(offers("ls && ctest --preset a; ctest --preset b") == Rules{"bash(ctest --preset:*)"});
+    CHECK(offers("python3 x.py") == Rules{"bash(python3 x.py)"});
+    for (const char* command :
+         {"a b && c d && e f && g h", "rm -rf x", "echo $(ls)", "make > x", "cat *.c", "git push"}) {
+        INFO(command);
+        CHECK(offers(command).empty());
+    }
+    CHECK(offers("echo " + std::string(200, 'x')).empty()); // No cabría en la pregunta.
+
+    const auto warning = [&](const std::string& command) {
+        return decide_bash(engine, fixture, PermissionMode::Ask, command).warning;
+    };
+    CHECK(warning("make").empty());
+    CHECK(warning("rm -rf x") == "Siempre pregunta: borra de forma recursiva o forzada.");
+    CHECK(warning("echo $x") == "Moss no puede analizar este comando; léelo completo.");
+
+    // Aceptada en la sesión vale, sin que valgan las ajenas que no lo están.
+    const PermissionEngine accepted =
+        engine_for(fixture, false).with_rules({"bash(make -j4)"}, RuleSource::Session);
+    CHECK(decide_bash(accepted, fixture, PermissionMode::Ask, "make -j4").permission == kAllow);
+    CHECK(decide_bash(accepted, fixture, PermissionMode::Ask, "ls").permission == kAsk);
+    CHECK_FALSE(accepted.trusted());
+    CHECK(accepted.settings().rules.back() ==
+          PermissionRule{"bash(make -j4)", false, RuleSource::Session});
+
+    write_rules(fixture, {"bash(ls)"}, {"bash(echo $x)"}); // Una deny que no se entiende.
+    const PermissionEngine broken = engine_for(fixture);
+    CHECK(broken.settings().broken);
+    CHECK(decide_bash(broken, fixture, PermissionMode::NoQuestions, "ls", true).permission == kAsk);
+    CHECK(decide_bash(broken, fixture, PermissionMode::Ask, "make -j4").offers.empty());
+}
+
+TEST_CASE("agregar reglas locales crea el archivo y lo saca de git", "[permisos]") {
+    ToolFixture fixture;
+    const fs::path file = fixture.project.proy / ".moss" / "settings.local.json";
+    const fs::path exclude = fixture.project.proy / ".git" / "info" / "exclude";
+    fixture.file(".git/info/exclude", "# nota");
+
+    REQUIRE_FALSE(add_local_rules(fixture.root, {"bash(ls)", "bash(npm test:*)"}).has_value());
+    CHECK(load_permission_settings(fixture.root).rules ==
+          std::vector<PermissionRule>{{"bash(ls)", false, RuleSource::Local},
+                                      {"bash(npm test:*)", false, RuleSource::Local}});
+    CHECK(disk(exclude) == "# nota\n.moss/settings.local.json\n");
+
+    // La segunda vez conserva lo que haya y no toca git.
+    fixture.file(".moss/settings.local.json",
+                 R"json({"otra": 1, "permissions": {"deny": ["edit"]}})json");
+    fixture.file(".git/info/exclude", "");
+    REQUIRE_FALSE(add_local_rules(fixture.root, {"bash(ls)"}).has_value());
+    CHECK(nlohmann::ordered_json::parse(disk(file)) ==
+          nlohmann::ordered_json::parse(
+              R"json({"otra": 1, "permissions": {"deny": ["edit"], "allow": ["bash(ls)"]}})json"));
+    CHECK(disk(exclude).empty());
+
+    for (const char* bad : {"roto", "[]", R"json({"permissions": 1})json",
+                            R"json({"permissions": {"allow": "x"}})json"}) {
+        INFO(bad);
+        fixture.file(".moss/settings.local.json", bad);
+        CHECK(add_local_rules(fixture.root, {"bash(ls)"}).has_value());
+        CHECK(disk(file) == bad);
+    }
+
+    // Sin .git, o si .git es un archivo (un worktree), solo se crea el de Moss.
+    fs::remove_all(fixture.project.proy / ".git");
+    fs::remove_all(fixture.project.proy / ".moss");
+    REQUIRE_FALSE(add_local_rules(fixture.root, {"bash(ls)"}).has_value());
+    CHECK(fs::exists(file));
+    CHECK_FALSE(fs::exists(fixture.project.proy / ".git"));
+
+    // Por un enlace, nada.
+    fs::remove_all(fixture.project.proy / ".moss");
+    project_root_test::symlink_or_skip(fixture.project.outside, fixture.project.proy / ".moss");
+    CHECK(add_local_rules(fixture.root, {"bash(ls)"}).has_value());
+    CHECK_FALSE(fs::exists(fixture.project.outside / "settings.local.json"));
 }
