@@ -1,0 +1,13 @@
+// Codespace para compilar y probar Moss fuera de la máquina de cada quien (opcional).
+// Uso: tools/remote.sh y la guía 11, "Compilar en un codespace".
+{
+    "name": "moss",
+    // La misma versión de Ubuntu que la CI.
+    "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+    "features": {
+        // La imagen no trae servidor ssh y sin él "gh codespace ssh" no conecta.
+        "ghcr.io/devcontainers/features/sshd:1": {}
+    },
+    "hostRequirements": { "cpus": 4, "memory": "8gb" },
+    "postCreateCommand": ".devcontainer/setup.sh"
+}
