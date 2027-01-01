@@ -29,6 +29,7 @@ void UndoLog::add(std::shared_ptr<const PreparedChange> change,
         new_turn_ = false;
         bytes_ = 0;
         entries_.clear();
+        commands_ = turn_commands_;
     }
     bytes_ += kept ? size_of(*change) : 0;
     Entry entry{change->path, change->shown, nullptr, std::move(created_folders)};
@@ -40,6 +41,7 @@ void UndoLog::add(std::shared_ptr<const PreparedChange> change,
 
 UndoReport UndoLog::undo(const ProjectRoot& root, ToolState& state) {
     const std::vector<Entry> entries = std::exchange(entries_, {});
+    const bool commands = std::exchange(commands_, false);
     bytes_ = 0;
 
     enum class Done { Restored, Deleted, Failed };
@@ -94,6 +96,7 @@ UndoReport UndoLog::undo(const ProjectRoot& root, ToolState& state) {
     }
 
     UndoReport report;
+    report.commands = entries.empty() ? turn_commands_ : commands;
     for (File& file : files) {
         if (file.done == Done::Restored) {
             report.restored.push_back(std::move(file.shown));

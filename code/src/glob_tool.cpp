@@ -186,8 +186,8 @@ ToolResult cancelled_result() {
     return ToolResult{"Cancelled by the user.", "Cancelado", ToolStatus::Error};
 }
 
-std::optional<std::string> find_program(std::string_view name) {
-    std::optional<std::string> found = process::find_in_path(name);
+std::optional<std::string> find_program(std::string_view name, const fs::path& root) {
+    std::optional<std::string> found = process::find_in_path_outside(name, utf8_text(root));
     // find_in_path ya salta las entradas relativas del PATH; esta es una segunda barrera.
     if (!found || !found->starts_with('/')) {
         return std::nullopt;
@@ -209,9 +209,11 @@ process::ProcessResult run_git(const ProcessLauncher& launch, const std::string&
                                const ProjectRoot& root, const std::vector<std::string>& args,
                                std::chrono::milliseconds timeout, const CancelToken& cancel) {
     // core.fsmonitor vacío (no "false": git < 2.36 lo tomaría como el programa "false") y hooks en
-    // una carpeta que no existe: un .git/config ajeno no lanza nada.
+    // una carpeta que no existe: un .git/config ajeno no lanza nada. Una carpeta con HEAD, objects y
+    // refs no cuenta como repositorio si no se llama .git.
     std::vector<std::string> argv{git_path, "--no-optional-locks", "-c", "core.fsmonitor=",
-                                  "-c", "core.hooksPath=/dev/null", "-C", utf8_text(root.path())};
+                                  "-c", "core.hooksPath=/dev/null",
+                                  "-c", "safe.bareRepository=explicit", "-C", utf8_text(root.path())};
     argv.insert(argv.end(), args.begin(), args.end());
     return launch(argv, helper_options(timeout, cancel));
 }
@@ -251,7 +253,7 @@ std::shared_ptr<const Tool> make_glob_tool() {
                                              summarize_glob,
                                              [](const json& arguments, ToolContext& context) {
                                                  return run_glob(arguments, context,
-                                                                 find_program("git"));
+                                                                 find_program("git", context.root.path()));
                                              }});
 }
 

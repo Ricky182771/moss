@@ -22,6 +22,9 @@ struct UndoReport {
     std::vector<std::string> deleted; ///< Los que creó el turno.
     /// Los que se quedaron como están: la ruta y por qué, en español.
     std::vector<std::pair<std::string, std::string>> failed;
+    /// Desde el turno que se deshace, o en el último si no hay nada que deshacer, corrió algún
+    /// comando: lo que haya hecho no se revierte.
+    bool commands = false;
 
     [[nodiscard]] bool nothing() const {
         return restored.empty() && deleted.empty() && failed.empty();
@@ -34,7 +37,13 @@ public:
     explicit UndoLog(std::size_t max_bytes = kMaxUndoBytes) : max_bytes_(max_bytes) {}
 
     /// Empieza un turno: lo anterior se guarda hasta que este escriba algo.
-    void start_turn() { new_turn_ = true; }
+    void start_turn() {
+        new_turn_ = true;
+        turn_commands_ = false;
+    }
+
+    /// Corrió un comando del modelo.
+    void note_command() { turn_commands_ = commands_ = true; }
 
     /// true si change cabe; si no, add lo anota como que no se puede deshacer.
     [[nodiscard]] bool fits(const PreparedChange& change) const;
@@ -57,6 +66,8 @@ private:
     std::size_t max_bytes_;
     std::size_t bytes_ = 0;
     bool new_turn_ = false;
+    bool turn_commands_ = false; ///< En el turno en curso.
+    bool commands_ = false;      ///< Desde el turno de entries_.
     std::vector<Entry> entries_;
 };
 

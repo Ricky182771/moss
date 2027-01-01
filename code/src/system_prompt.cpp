@@ -4,6 +4,7 @@
 #include "chatbot/search_context.h"
 #include "chatbot/utf8.h"
 
+#include "system_prompt_text.h"
 #include "tool_internal.h"
 
 #include <algorithm>
@@ -180,7 +181,7 @@ std::string git_section(const ProjectRoot& root, const SystemPromptOptions& opti
                         const CancelToken& cancel) {
     try {
         const std::optional<std::string> git =
-            options.git_path ? options.git_path : find_program("git");
+            options.git_path ? options.git_path : find_program("git", root.path());
         if (!git || !options.run_process) {
             return {};
         }
@@ -264,6 +265,27 @@ std::string instructions_block(std::string_view tag, std::string_view attributes
 
 } // namespace
 
+std::string fixed_system_prompt(bool commands) {
+    std::string text;
+    bool keep = true;
+    for (std::string_view rest = system_prompt_source(); !rest.empty();) {
+        const std::size_t end = rest.find('\n');
+        const std::string_view line =
+            end == std::string_view::npos ? rest : rest.substr(0, end + 1);
+        rest.remove_prefix(line.size());
+        if (line == "<!-- with commands -->\n") {
+            keep = commands;
+        } else if (line == "<!-- without commands -->\n") {
+            keep = !commands;
+        } else if (line == "<!-- end -->\n") {
+            keep = true;
+        } else if (keep) {
+            text += line;
+        }
+    }
+    return text;
+}
+
 CodeSystemPrompt build_code_system_prompt(const ProjectRoot& root,
                                           const SystemPromptOptions& options,
                                           const CancelToken& cancel) {
@@ -291,7 +313,7 @@ CodeSystemPrompt build_code_system_prompt(const ProjectRoot& root,
     prompt.instructions_truncated =
         (personal && personal->truncated) || (project && project->truncated);
 
-    prompt.text = std::string{fixed_system_prompt()};
+    prompt.text = fixed_system_prompt(options.commands_available);
     if (!prompt.text.ends_with('\n')) {
         prompt.text += '\n';
     }

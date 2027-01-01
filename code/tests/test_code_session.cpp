@@ -6,6 +6,7 @@
 #include "chatbot/code/code_session.h"
 
 #include "blocking_transport.hpp"
+#include "env_guard.hpp"
 #include "fake_transport.hpp"
 #include "performance.hpp"
 #include "project_root_fixture.hpp"
@@ -19,6 +20,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdlib>
 #include <ctime>
 #include <functional>
 #include <memory>
@@ -40,12 +42,15 @@ using chatbot::code::CodeLimits;
 using chatbot::code::CodeObserver;
 using chatbot::code::CodeSession;
 using chatbot::code::CodeSessionEnvironment;
+using chatbot::code::CommandRequest;
+using chatbot::code::Isolation;
 using chatbot::code::LoopState;
 using chatbot::code::Permission;
 using chatbot::code::PendingApproval;
 using chatbot::code::PermissionEngine;
 using chatbot::code::PermissionMode;
 using chatbot::code::ProjectInstructions;
+using chatbot::code::SandboxMode;
 using chatbot::code::TodoItem;
 using chatbot::code::TodoStatus;
 using chatbot::code::Tool;
@@ -232,6 +237,8 @@ struct Options {
     /// Las herramientas y la decisión de verdad (con este motor), en lugar de las falsas.
     std::optional<PermissionEngine> standard{};
     PermissionMode mode = PermissionMode::Ask;
+    bool commands = false; ///< Con standard: también bash.
+    chatbot::code::SandboxSettings sandbox{};
 };
 
 /// Un cliente sobre un GatedTransport nuevo; transport apunta a él mientras viva el cliente.
@@ -260,6 +267,8 @@ struct Harness {
     std::vector<LoopState> states;
     std::vector<std::string> notices;
     std::vector<TurnOutcome> turns;
+    std::vector<std::vector<std::string>> live; ///< on_command_output.
+    std::vector<ToolResult> user_commands;
     /// Gancho de la prueba después de cada on_tool_result.
     std::function<void(const ToolCallInfo&)> after_result;
 
@@ -276,14 +285,18 @@ struct Harness {
             CodeSessionEnvironment{
                 .root = project_root_test::open_root(project.proy, {project.moss}),
                 .client = make_client(transport),
-                .registry = options.standard ? ToolRegistry::standard()
-                                             : ToolRegistry{std::move(tools)},
+                .registry = options.commands   ? ToolRegistry::with_commands()
+                            : options.standard ? ToolRegistry::standard()
+                                               : ToolRegistry{std::move(tools)},
                 .prompt_options = no_git_options(),
                 .secrets = options.secrets,
                 .limits = options.limits,
                 .permissions = options.standard.value_or(PermissionEngine{options.rule}),
                 .mode = options.mode,
                 .interactive = options.interactive,
+                .sandbox = options.sandbox,
+                .home = project_root_test::utf8(project.temp.path() / "home"),
+                .trust_file = project_root_test::utf8(project.moss / "code" / "trust.json"),
             },
             [this](CodeSession::Task task) { queue.post(std::move(task)); }, observer());
     }
@@ -326,6 +339,16 @@ struct Harness {
         callbacks.on_notice = [this](const std::string& notice) {
             mark();
             notices.push_back(notice);
+        };
+        callbacks.on_command_output = [this](const std::vector<std::string>& lines,
+                                             const std::string& elapsed) {
+            mark();
+            CHECK(elapsed.ends_with(" s"));
+            live.push_back(lines);
+        };
+        callbacks.on_user_command = [this](const ToolResult& result) {
+            mark();
+            user_commands.push_back(result);
         };
         callbacks.on_turn_end = [this](const TurnOutcome& outcome) {
             mark();
@@ -1504,4 +1527,361 @@ TEST_CASE("deshacer: el último turno, y el modelo se entera", "[code_session][d
     CHECK(history[history.size() - 4].content ==
           "[The user undid the file changes of the previous turn: a.txt, n/m/b.txt]\n\notra");
     CHECK(h.tool_contents().back() == "Read the file first: a.txt"); // Ya no cuenta como leído.
+}
+
+// ---- Comandos ----------------------------------------------------------------------------------
+
+namespace {
+
+/// Una sesión con bash. Sin aislamiento, salvo que se pida: así da lo mismo si aquí hay bwrap.
+struct CommandHarness : Harness {
+    explicit CommandHarness(PermissionMode mode = PermissionMode::Ask, bool interactive = true,
+                            SandboxMode sandbox = SandboxMode::Off) {
+        if (!chatbot::code::commands_available()) {
+            SKIP("aquí no hay comandos");
+        }
+        Options options;
+        options.standard = PermissionEngine{};
+        options.commands = true;
+        options.mode = mode;
+        options.interactive = interactive;
+        options.sandbox.mode = sandbox;
+        options.secrets = {"sk-clave-muy-larga"};
+        open(options);
+    }
+
+    /// Manda un mensaje y espera la pregunta.
+    CommandRequest ask() {
+        REQUIRE(session->send("corre"));
+        return wait_question();
+    }
+    CommandRequest wait_question() {
+        REQUIRE(drain_until([this] { return session->state() == LoopState::AwaitingApproval; }));
+        const std::optional<PendingApproval> pending = session->pending_approval();
+        REQUIRE(pending->kind == ApprovalKind::Command);
+        REQUIRE(pending->command.has_value());
+        return *pending->command;
+    }
+    void finish_turn(TurnEnd reason = TurnEnd::Answered) {
+        REQUIRE(wait_turn(turns_seen++));
+        CHECK(turns.back().reason == reason);
+        CHECK(one_result_per_call(session->history()));
+        CHECK_FALSE(off_thread);
+    }
+    /// Espera a que el comando en curso haya escrito algo.
+    void wait_output() {
+        REQUIRE(drain_until([this] { return !live.empty() && !live.back().empty(); }));
+    }
+    std::size_t turns_seen = 0;
+};
+
+HttpResponse command_response(const std::string& command, int timeout_ms = 0) {
+    json arguments{{"command", command}, {"description", "Hace algo"}};
+    if (timeout_ms != 0) {
+        arguments["timeout_ms"] = timeout_ms;
+    }
+    return calls_response({{"c1", "bash", arguments.dump()}});
+}
+
+} // namespace
+
+TEST_CASE("comandos: aprobar, y la salida llega en vivo y al modelo", "[code_session][comandos]") {
+    CommandHarness h;
+    h.respond({command_response("echo hola sk-clave-muy-larga; sleep 0.3; exit 3"),
+               answer_response("Falló.")});
+    const CommandRequest request = h.ask();
+    CHECK(request.command == "echo hola sk-clave-muy-larga; sleep 0.3; exit 3");
+    CHECK(request.description == "Hace algo");
+    CHECK(request.warning.empty());
+    REQUIRE(h.session->respond_approval(ApprovalDecision::Allow));
+    h.finish_turn();
+    REQUIRE_FALSE(h.live.empty());
+    CHECK(h.live.back().size() == 1);
+    CHECK(h.live.back()[0].starts_with("hola "));
+    CHECK(h.live.back()[0].find("clave") == std::string::npos);
+    const std::string content = h.tool_contents()[0];
+    CHECK(content.find("clave") == std::string::npos);
+    CHECK(content.ends_with("\nExit code: 3"));
+    CHECK(h.results[0].second.status == ToolStatus::Error);
+    CHECK(h.results[0].second.preview.size() == 1);
+    CHECK(h.session->undo()->commands);
+}
+
+TEST_CASE("comandos: un código distinto de cero no cuenta como llamada inválida",
+          "[code_session][comandos]") {
+    CommandHarness h{PermissionMode::NoQuestions};
+    h.respond({command_response("exit 1"), command_response("exit 2"), command_response("exit 3"),
+               command_response("exit 4"), answer_response("Listo.")});
+    CHECK(h.run_turn("corre").reason == TurnEnd::Answered);
+    CHECK(h.tool_contents().back() == "(no output)\nExit code: 4");
+}
+
+TEST_CASE("comandos: dos en una respuesta y el segundo rechazado", "[code_session][comandos]") {
+    CommandHarness h;
+    h.respond({calls_response({{"c1", "bash", R"({"command":"echo a > a.txt","description":"x"})"},
+                               {"c2", "bash", R"({"command":"echo b > b.txt","description":"x"})"}}),
+               answer_response("Bien.")});
+    CHECK(h.ask().command == "echo a > a.txt");
+    REQUIRE(h.session->respond_approval(ApprovalDecision::Allow));
+    CHECK(h.wait_question().command == "echo b > b.txt");
+    REQUIRE(h.session->respond_approval(ApprovalDecision::Reject, "no hace falta"));
+    h.finish_turn();
+    CHECK(h.tool_contents() ==
+          std::vector<std::string>{"(no output)\nExit code: 0",
+                                   "The user rejected this action. Reason: no hace falta Do not "
+                                   "run it in another form."});
+    CHECK(project_root_test::disk(h.project.proy / "a.txt") == "a\n");
+    CHECK_FALSE(std::filesystem::exists(h.project.proy / "b.txt"));
+}
+
+TEST_CASE("comandos: cancelar, pasarse del tiempo y una salida enorme",
+          "[code_session][comandos][cancelar]") {
+    CommandHarness h{PermissionMode::NoQuestions};
+    SECTION("cancelar a la mitad") {
+        h.respond({calls_response(
+            {{"c1", "bash", R"({"command":"echo ya; sleep 60","description":"x"})"},
+             {"c2", "bash", R"({"command":"echo no > no.txt","description":"x"})"}})});
+        REQUIRE(h.session->send("corre"));
+        h.wait_output();
+        const auto start = Clock::now();
+        h.session->cancel();
+        h.finish_turn(TurnEnd::Cancelled);
+        const auto elapsed = Clock::now() - start;
+        chatbot_test::report_latency("cancelar un comando", elapsed);
+        CHECK(elapsed < std::chrono::seconds{2});
+        CHECK(h.tool_contents()[0] == "ya\nCancelled by the user.");
+        CHECK_FALSE(std::filesystem::exists(h.project.proy / "no.txt"));
+        check_next_message_works(h);
+    }
+    SECTION("tiempo límite") {
+        h.respond({command_response("echo ya; sleep 60", 1), answer_response("Bien.")});
+        REQUIRE(h.session->send("corre"));
+        h.finish_turn();
+        CHECK(h.tool_contents()[0] ==
+              "ya\nTimed out after 1 s\n(timeout_ms was adjusted to 1000.)");
+    }
+    SECTION("salida enorme") {
+        h.respond({command_response("yes salida | head -c 20000000"), answer_response("Bien.")});
+        REQUIRE(h.session->send("corre"));
+        h.finish_turn();
+        CHECK(h.tool_contents()[0].size() < 40000);
+        CHECK(h.tool_contents()[0].ends_with("Exit code: 0"));
+    }
+}
+
+TEST_CASE("comandos: destruir la sesión con uno corriendo", "[code_session][comandos][cancelar]") {
+    CommandHarness h;
+    h.respond({command_response("trap '' TERM; echo ya; while :; do sleep 0.1; done")});
+    (void)h.ask();
+    REQUIRE(h.session->respond_approval(ApprovalDecision::Allow));
+    h.wait_output();
+    const auto start = Clock::now();
+    h.session.reset();
+    const auto elapsed = Clock::now() - start;
+    chatbot_test::report_latency("destruir la sesión con un comando", elapsed);
+    CHECK(elapsed < std::chrono::seconds{1}); // Sin el tiempo de gracia de cancelar.
+    const std::size_t seen = h.live.size();
+    h.queue.run_until([] { return false; }, std::chrono::milliseconds{50});
+    CHECK(h.live.size() == seen);
+}
+
+TEST_CASE("comandos: lo que se niega sin preguntar", "[code_session][comandos]") {
+    SECTION("cambiar a Plan con un comando pendiente") {
+        CommandHarness h;
+        h.respond({calls_response(
+                       {{"c1", "bash", R"({"command":"echo ya; sleep 0.3","description":"x"})"},
+                        {"c2", "bash", R"({"command":"echo x > x.txt","description":"x"})"}}),
+                   answer_response("Bien.")});
+        (void)h.ask();
+        CHECK_FALSE(h.session->set_mode(PermissionMode::Plan)); // Con la pregunta abierta, no.
+        REQUIRE(h.session->respond_approval(ApprovalDecision::Allow));
+        h.wait_output();
+        REQUIRE(h.session->set_mode(PermissionMode::Plan));
+        h.finish_turn();
+        CHECK(h.tool_contents()[0] == "ya\nExit code: 0");
+        CHECK(h.results[1].second.status == ToolStatus::Error);
+        CHECK_FALSE(std::filesystem::exists(h.project.proy / "x.txt"));
+        // En Plan no se ofrece, y las instrucciones lo dicen.
+        const std::vector<std::string> names = tool_names(h.body(1));
+        CHECK(std::find(names.begin(), names.end(), "bash") == names.end());
+        CHECK(h.body(1)["messages"][0]["content"].get<std::string>().find(
+                  "You cannot run commands") != std::string::npos);
+    }
+    SECTION("sin pantalla") {
+        CommandHarness h{PermissionMode::AcceptEdits, false};
+        h.respond({command_response("echo x > x.txt"), answer_response("Bien.")});
+        CHECK(h.run_turn("corre").reason == TurnEnd::Answered);
+        CHECK(h.tool_contents()[0].starts_with("It needs the user's approval"));
+    }
+    SECTION("lo que siempre pregunta, sin pantalla y en Sin preguntar") {
+        CommandHarness h{PermissionMode::NoQuestions, false};
+        h.respond({command_response("mkdir d && rm -rf d"), answer_response("Bien.")});
+        CHECK(h.run_turn("corre").reason == TurnEnd::Answered);
+        CHECK_FALSE(std::filesystem::exists(h.project.proy / "d"));
+    }
+    SECTION("un comando vacío o con NUL ni se pregunta") {
+        CommandHarness h;
+        h.respond({command_response(" \n"), command_response(std::string{"ls\0rm", 5}),
+                   answer_response("Bien.")});
+        CHECK(h.run_turn("corre").reason == TurnEnd::Answered);
+        for (const std::string& content : h.tool_contents()) {
+            CHECK(content.starts_with("Invalid arguments for bash"));
+        }
+    }
+    SECTION("siempre aislado, sin bwrap") {
+        const chatbot_test::ScopedTempDir bin;
+        const chatbot_test::EnvGuard path{"PATH", bin.string().c_str()};
+        CommandHarness h{PermissionMode::NoQuestions, true, SandboxMode::Always};
+        h.respond({command_response("echo x > x.txt"), answer_response("Bien.")});
+        CHECK(h.run_turn("corre").reason == TurnEnd::Answered);
+        CHECK(h.session->isolation().state == Isolation::State::Missing);
+        CHECK(h.tool_contents()[0].find("bubblewrap") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(h.project.proy / "x.txt"));
+    }
+}
+
+TEST_CASE("comandos: siempre en este proyecto", "[code_session][comandos]") {
+    CommandHarness h;
+    const std::filesystem::path local = h.project.proy / ".moss" / "settings.local.json";
+    SECTION("la regla se guarda, vale ya y queda aceptada") {
+        h.respond({command_response("touch uno"), command_response("touch uno && touch uno"),
+                   answer_response("Listo.")});
+        CHECK(h.ask().rules == std::vector<std::string>{"bash(touch uno)"});
+        REQUIRE(h.session->respond_approval(ApprovalDecision::AllowAlways));
+        h.finish_turn(); // El segundo ya no pregunta.
+        CHECK(h.session->mode() == PermissionMode::Ask);
+        CHECK(project_root_test::disk(local).find("bash(touch uno)") != std::string::npos);
+        CHECK(h.notices.empty());
+        const auto root = project_root_test::open_root(h.project.proy, {h.project.moss});
+        CHECK(chatbot::code::is_trusted(
+            project_root_test::utf8(h.project.moss / "code" / "trust.json"), root,
+            chatbot::code::load_permission_settings(root).trust_rules()));
+    }
+    SECTION("con reglas ajenas sin aceptar, solo esta sesión") {
+        std::filesystem::create_directories(h.project.proy / ".moss");
+        project_root_test::write_file(h.project.proy / ".moss" / "settings.json",
+                                      R"json({"permissions":{"allow":["bash(ls:*)"]}})json");
+        REQUIRE(h.session->set_permissions(PermissionEngine{
+            chatbot::code::load_permission_settings(
+                project_root_test::open_root(h.project.proy, {h.project.moss})),
+            false}));
+        h.respond({command_response("touch uno"), command_response("touch uno && touch uno"),
+                   command_response("ls"), answer_response("Listo.")});
+        (void)h.ask();
+        REQUIRE(h.session->respond_approval(ApprovalDecision::AllowAlways));
+        CHECK(h.wait_question().command == "ls"); // La ajena sigue sin valer.
+        REQUIRE(h.session->respond_approval(ApprovalDecision::Reject));
+        h.finish_turn();
+        CHECK(h.notices.size() == 1);
+        CHECK_FALSE(std::filesystem::exists(h.project.moss / "code" / "trust.json"));
+    }
+    SECTION("si no se puede guardar, corre igual y avisa") {
+        project_root_test::write_file(h.project.proy / ".moss", "no es una carpeta");
+        h.respond({command_response("touch uno"), answer_response("Listo.")});
+        (void)h.ask();
+        REQUIRE(h.session->respond_approval(ApprovalDecision::AllowAlways));
+        h.finish_turn();
+        CHECK(h.notices.size() == 1);
+        CHECK(std::filesystem::exists(h.project.proy / "uno"));
+    }
+    SECTION("donde no se ofrece, no se acepta") {
+        const std::string command =
+            GENERATE("rm -rf nada", "echo $(date)", "echo x > y.txt");
+        h.respond({command_response(command), answer_response("Listo.")});
+        CHECK(h.ask().rules.empty());
+        CHECK_FALSE(h.session->respond_approval(ApprovalDecision::AllowAlways));
+        CHECK(h.session->state() == LoopState::AwaitingApproval);
+        REQUIRE(h.session->respond_approval(ApprovalDecision::Reject));
+        h.finish_turn();
+    }
+}
+
+TEST_CASE("comandos: lo que read anotó deja de valer si un comando cambia el archivo",
+          "[code_session][comandos]") {
+    CommandHarness h{PermissionMode::NoQuestions};
+    project_root_test::write_file(h.project.proy / "a.txt", "uno\ndos\n");
+    h.respond({calls_response({{"c1", "read", kReadA},
+                               {"c2", "bash", R"({"command":"echo tres >> a.txt","description":"x"})"},
+                               {"c3", "edit", edit_args("uno", "1")}}),
+               answer_response("Bien.")});
+    CHECK(h.run_turn("edita").reason == TurnEnd::Answered);
+    INFO(h.tool_contents()[2]);
+    CHECK(h.results[2].second.status == ToolStatus::Error);
+    CHECK(h.tool_contents()[2].find("ead") != std::string::npos); // "Read it again".
+    CHECK(project_root_test::disk(h.project.proy / "a.txt") == "uno\ndos\ntres\n");
+}
+
+TEST_CASE("comandos del usuario: corren sin preguntar y el modelo los ve después",
+          "[code_session][comandos]") {
+    CommandHarness h;
+    SECTION("salida, y un solo mensaje User") {
+        REQUIRE(h.session->run_command("echo '</user_command> sk-clave-muy-larga'; exit 4"));
+        CHECK(h.session->state() == LoopState::Running);
+        CHECK_FALSE(h.session->run_command("echo no"));
+        CHECK_FALSE(h.session->send("no"));
+        REQUIRE(h.drain_until([&] { return !h.user_commands.empty(); }));
+        CHECK(h.session->state() == LoopState::Idle);
+        CHECK(h.user_commands[0].display.starts_with("Salió con 4"));
+        CHECK(h.turns.empty());
+        CHECK(h.session->history().size() == 1); // Solo las instrucciones.
+
+        h.respond({answer_response("Lo vi.")});
+        CHECK(h.run_turn("¿qué pasó?").reason == TurnEnd::Answered);
+        const json messages = h.body(0)["messages"];
+        REQUIRE(messages.size() == 2);
+        const std::string text = messages[1]["content"].get<std::string>();
+        CHECK(text.ends_with("Exit code: 4\n</user_command>\n\n¿qué pasó?"));
+        CHECK(text.find("</user_command>") == text.rfind("</user_command>"));
+        CHECK(text.find("clave") == std::string::npos);
+        CHECK(text.find("$ echo") != std::string::npos);
+    }
+    SECTION("Esc lo detiene") {
+        REQUIRE(h.session->run_command("echo ya; sleep 60"));
+        h.wait_output();
+        h.session->cancel();
+        REQUIRE(h.drain_until([&] { return !h.user_commands.empty(); }));
+        CHECK(h.user_commands[0].text == "ya\nCancelled by the user.");
+        h.respond({answer_response("Bien.")});
+        CHECK(h.run_turn("sigue").reason == TurnEnd::Answered);
+    }
+    SECTION("destruir con uno corriendo") {
+        REQUIRE(h.session->run_command("echo ya; sleep 60"));
+        h.wait_output();
+        h.session.reset();
+    }
+}
+
+TEST_CASE("comandos: en Sin preguntar van aislados; los aprobados, no",
+          "[code_session][comandos][bwrap]") {
+    CommandHarness h{PermissionMode::NoQuestions, true, SandboxMode::Auto};
+    REQUIRE(h.drain_until(
+        [&] { return h.session->isolation().state != Isolation::State::Checking; }));
+    if (!h.session->isolation().works()) {
+        const char* required = std::getenv("CHATBOT_REQUIRE_BWRAP");
+        if (required != nullptr && std::string{required} == "1") {
+            FAIL("bwrap no funciona aquí: " << h.session->isolation().detail);
+        }
+        SKIP("bwrap no funciona aquí: " << h.session->isolation().detail);
+    }
+    const std::string outside = "echo x > ../fuera/nuevo.txt; echo x > $PWD/dentro.txt";
+    h.respond({command_response(outside), command_response("mkdir .moss && echo x > HEAD"),
+               answer_response("Bien.")});
+    CHECK(h.run_turn("corre").reason == TurnEnd::Answered);
+    ++h.turns_seen;
+    CHECK_FALSE(std::filesystem::exists(h.project.outside / "nuevo.txt"));
+    CHECK(std::filesystem::exists(h.project.proy / "dentro.txt"));
+    // .moss no existía: crearlo no se puede impedir, pero se avisa.
+    CHECK(h.notices.size() == 1);
+    for (const char* name : {".moss", "HEAD"}) {
+        CHECK(h.tool_contents()[1].find("created, removed or replaced " + std::string{name}) !=
+              std::string::npos);
+    }
+
+    REQUIRE(h.session->set_mode(PermissionMode::Ask));
+    h.transport->inner.responses.push_back(command_response(outside));
+    h.transport->inner.responses.push_back(answer_response("Bien."));
+    (void)h.ask();
+    REQUIRE(h.session->respond_approval(ApprovalDecision::Allow));
+    h.finish_turn();
+    CHECK(std::filesystem::exists(h.project.outside / "nuevo.txt"));
 }

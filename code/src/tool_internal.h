@@ -59,9 +59,10 @@ inline constexpr std::string_view kBashTool = "bash";
                                   const std::optional<std::string>& git_path);
 
 /// process::find_in_path (que ya salta las entradas vacías y relativas del PATH), y además
-/// comprueba que la ruta sea absoluta: nunca un programa de la carpeta actual (el proyecto).
-/// En Windows, nullopt.
-[[nodiscard]] std::optional<std::string> find_program(std::string_view name);
+/// comprueba que la ruta sea absoluta. Nunca uno de la raíz del proyecto (canónica), aunque el PATH
+/// lleve una de sus carpetas: lo pudo escribir un comando. En Windows, nullopt.
+[[nodiscard]] std::optional<std::string> find_program(std::string_view name,
+                                                      const std::filesystem::path& root);
 
 /// Opciones para lanzar git y rg: timeout, cancel y el entorno sin ninguna CHAT_* (las keys), con
 /// LC_ALL=C (la salida de git no depende del idioma), GIT_TERMINAL_PROMPT=0 y

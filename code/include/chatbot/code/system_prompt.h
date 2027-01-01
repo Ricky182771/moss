@@ -24,8 +24,9 @@ inline constexpr std::size_t kMaxGitStatusLines = 50;
 inline constexpr std::size_t kMaxGitStatusBytes = 4 * 1024;
 
 /// Las instrucciones fijas del modo código (en inglés, D7): code/src/system_prompt.md, embebido
-/// al compilar.
-[[nodiscard]] std::string_view fixed_system_prompt();
+/// al compilar. commands: la versión con bash, que pide comprobar lo que se cambia, o la que dice
+/// que no se pueden correr comandos.
+[[nodiscard]] std::string fixed_system_prompt(bool commands);
 
 /// Qué archivo de instrucciones del proyecto se cargó (D5).
 enum class ProjectInstructions { None, AgentsMd, ClaudeMd };
@@ -36,7 +37,7 @@ struct SystemPromptOptions {
     /// <carpeta de configuración de Moss>/AGENTS.md (UTF-8), la calcula quien llama; nullopt:
     /// sin instrucciones personales.
     std::optional<std::string> personal_instructions;
-    /// Si el modelo tiene la herramienta bash (en C1, nunca).
+    /// Si el modelo tiene la herramienta bash.
     bool commands_available = false;
     /// Para git status, sin shell.
     ProcessLauncher run_process = process::run_process;
