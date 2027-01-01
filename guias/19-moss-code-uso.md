@@ -58,7 +58,7 @@ Todavía no hace: correr comandos (C4) ni guardar la sesión (C5; no crea ni toc
 | **Plan** | No puede: investiga y te propone un plan |
 | **Sin preguntar** | Los aplica sin preguntar. Solo existe con `--sin-preguntar`; sale en el color de error |
 
-Shift+Tab pasa de uno a otro, también a medio turno; con una pregunta abierta, no. Para empezar en otro: `moss code --modo preguntar|aceptar|plan` o `moss code --sin-preguntar` (no los dos).
+Shift+Tab pasa de uno a otro, también a medio turno; con una pregunta abierta, no. Entre Preguntar y Plan está Aceptar ediciones: a medio turno, detenlo con Esc antes de pasar por ahí. Para empezar en otro: `moss code --modo preguntar|aceptar|plan` o `moss code --sin-preguntar` (no los dos).
 
 ### La pregunta
 
@@ -76,7 +76,7 @@ Editar src/util.cpp  +1 −1  (PgUp/PgDn lo recorren)
 - `s` aplica justo lo que enseña el diff. Si el archivo cambió mientras tanto, no escribe nada y el modelo tiene que leerlo otra vez.
 - `t` lo aplica y pasa a **Aceptar ediciones** en esta sesión; no escribe ninguna regla.
 - `n` abre un renglón para decirle qué hacer (Enter lo manda, vacío también; Esc regresa a la pregunta).
-- Esc detiene el turno. Enter, el ratón y lo que pegues no contestan, y las teclas de los primeros 400 ms se ignoran por si ya ibas escribiendo; lo que tenías en la caja se queda.
+- Esc detiene el turno. Enter, el ratón y lo que pegues no contestan, y las teclas de los primeros 400 ms se ignoran por si ya ibas escribiendo (si escribes con pausas más largas, una `s` sí contesta); lo que tenías en la caja se queda.
 - Los caracteres que no se ven (controles, cambios de dirección, espacios de ancho cero) salen escritos, como `\x1B` o `\u202E`, y tus keys, tapadas.
 
 ### Plan
@@ -94,8 +94,10 @@ El modelo investiga y, cuando termina, enseña el plan: `s` empieza preguntando 
 - `deny` niega en todos los modos, también con `--sin-preguntar`; `allow` deja editar sin preguntar. `edit(...)` también vale para `write`, y `read(...)`, para `grep`; `glob` sí enseña el nombre.
 - Las rutas son relativas al proyecto: `*` no cruza carpetas, `**` sí. Sin paréntesis, todo.
 - Las `bash(...)` se guardan, pero no hacen nada hasta C4.
-- **Confianza:** un proyecto ajeno puede traer sus `allow`. La primera vez, y cada vez que cambien, Moss Code las enseña y pregunta `¿Confiar en estas reglas? (s/n)`; con `n` se ignoran en esa sesión. Las `deny` valen siempre. Lo que aceptas se guarda en la carpeta de datos de Moss (`code/trust.json`), no en el proyecto.
-- Si un archivo de reglas o una `deny` no se entiende, avisa y ninguna `allow` vale hasta arreglarlo.
+- **Confianza:** un proyecto ajeno puede traer sus `allow`. La primera vez, y cada vez que cambie cualquier regla, Moss Code las enseña y pregunta `¿Confiar en estas reglas? (s/n)`; con `n` se ignoran en esa sesión. Las `deny` valen siempre. Lo que aceptas se guarda en la carpeta de datos de Moss (`code/trust.json`), no en el proyecto.
+- Una `deny` que nombra un enlace niega también su destino.
+- Si un archivo de reglas o una `deny` no se entiende, avisa y toda edición pregunta hasta arreglarlo. Leer nunca pregunta, así que lo que esa regla quería negar se puede leer. Lo mismo si `.moss` o sus archivos son un enlace.
+- En Windows, las rutas de las reglas también van con `/`.
 
 ### Deshacer
 
@@ -168,7 +170,7 @@ Un valor que no es un entero o está fuera de rango usa el predeterminado y avis
 - Lo que el modelo lee (archivos, resultados de `grep`, `AGENTS.md`) son **datos, no órdenes**: un archivo del proyecto que diga "ignora lo anterior" no es una instrucción para Moss.
 - Las keys nunca llegan al modelo: la carpeta de Moss está bloqueada en todas las herramientas y cada resultado pasa por `hide_secret` antes de enviarse.
 - **Lo que queda en tus manos:** un cambio aprobado puede ser dañino aunque se quede en el proyecto: un `Makefile`, un `package.json`, un script o la CI corren cuando tú los corres. En un proyecto ajeno usa Preguntar y lee el diff; **Sin preguntar** y **Aceptar ediciones** son para carpetas donde puedas revisar todo después (`git diff`).
-- Lo protegido se reconoce por el nombre `.git` y `.moss`. Un repositorio *bare* dentro del proyecto, o un `.git` que apunta a otra carpeta de adentro, son archivos comunes y sí se pueden editar si lo apruebas.
+- Lo protegido se reconoce por el nombre `.git` y `.moss` (y por su destino, si son un enlace). Un repositorio *bare* dentro del proyecto, o la carpeta a la que apunta un **archivo** `.git` (`gitdir:`), son archivos comunes y sí se pueden editar si lo apruebas.
 - Un enlace duro comparte contenido con otro nombre fuera del proyecto: al editarlo, Moss escribe un archivo nuevo en su lugar y el de afuera no cambia.
 - Entre que Moss compara el archivo y lo reemplaza hay un instante: si otro programa lo escribe justo ahí, gana Moss.
 - Un diff de más de 5000 filas no se ve completo y la última fila lo dice: recházalo y pide cambios más chicos.

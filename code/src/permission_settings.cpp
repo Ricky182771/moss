@@ -10,6 +10,7 @@
 #include <array>
 #include <exception>
 #include <fstream>
+#include <set>
 #include <system_error>
 #include <utility>
 #include <variant>
@@ -41,7 +42,11 @@ std::variant<std::optional<std::string>, PathError> read_settings(const ProjectR
     if (const auto* problem = std::get_if<PathError>(&resolved)) {
         return *problem;
     }
-    ReadResult read = root.read_file(std::get<fs::path>(resolved), kMaxSettingsBytes);
+    // Por un enlace, las reglas serían un archivo común del proyecto, que el modelo sí puede editar.
+    if (std::get<fs::path>(resolved) != path) {
+        return PathError{PathErrorKind::Protected, "Settings behind a link are not read."};
+    }
+    ReadResult read = root.read_file(path, kMaxSettingsBytes);
     if (const auto* problem = std::get_if<PathError>(&read)) {
         return *problem;
     }
@@ -50,6 +55,50 @@ std::variant<std::optional<std::string>, PathError> read_settings(const ProjectR
         return PathError{PathErrorKind::ReadFailed, "Settings file is too large."};
     }
     return std::optional<std::string>{std::move(content.bytes)};
+}
+
+/// El JSON de un archivo de reglas; nullopt si no se entiende o repite una llave (nlohmann se
+/// quedaría con la última y las reglas de la primera se perderían en silencio).
+std::optional<ordered_json> parse_settings(const std::string& text) {
+    std::vector<std::set<std::string>> keys;
+    bool repeated = false;
+    const ordered_json parsed = ordered_json::parse(
+        text,
+        [&](int, ordered_json::parse_event_t event, ordered_json& value) {
+            if (event == ordered_json::parse_event_t::object_start) {
+                keys.emplace_back();
+            } else if (event == ordered_json::parse_event_t::object_end) {
+                keys.pop_back();
+            } else if (event == ordered_json::parse_event_t::key) {
+                repeated = !keys.back().insert(value.get<std::string>()).second || repeated;
+            }
+            return true;
+        },
+        false);
+    return parsed.is_object() && !repeated ? std::optional{parsed} : std::nullopt;
+}
+
+/// Un patrón de ruta sin comodines que nombra un enlace: la ruta real, relativa a la raíz; si no,
+/// vacío.
+std::string link_target(const ProjectRoot& root, std::string_view rule) {
+    const std::optional<RuleParts> parts = parse_rule(rule);
+    if (!parts || !parts->pattern || parts->tool == "bash") {
+        return {};
+    }
+    std::string path = *parts->pattern;
+    if (path.ends_with("/**")) {
+        path.resize(path.size() - 3);
+    }
+    if (path.find_first_of("*?[{\\") != std::string::npos) {
+        return {};
+    }
+    const ResolvedPath resolved = root.resolve(path);
+    if (!std::holds_alternative<fs::path>(resolved)) {
+        return {};
+    }
+    std::string target =
+        generic_text(std::get<fs::path>(resolved).lexically_relative(root.path()));
+    return target == path ? std::string{} : target;
 }
 
 void load_file(const ProjectRoot& root, RuleSource source, PermissionSettings& settings) {
@@ -67,13 +116,13 @@ void load_file(const ProjectRoot& root, RuleSource source, PermissionSettings& s
     if (!text) {
         return;
     }
-    const ordered_json parsed = ordered_json::parse(*text, nullptr, false);
-    if (!parsed.is_object()) {
-        warn("no es JSON válido.", true);
+    const std::optional<ordered_json> parsed = parse_settings(*text);
+    if (!parsed) {
+        warn("no es JSON válido o repite una llave.", true);
         return;
     }
-    const auto permissions = parsed.find("permissions");
-    if (permissions == parsed.end()) {
+    const auto permissions = parsed->find("permissions");
+    if (permissions == parsed->end()) {
         return;
     }
     if (!permissions->is_object()) {
@@ -83,7 +132,7 @@ void load_file(const ProjectRoot& root, RuleSource source, PermissionSettings& s
     for (const auto& [key, list] : permissions->items()) {
         const bool deny = key == "deny";
         if (!deny && key != "allow") {
-            warn("la llave " + in_quotes(key) + " no se conoce (solo allow y deny).", false);
+            warn("la llave " + in_quotes(key) + " no se conoce (solo allow y deny).", true);
             continue;
         }
         if (!list.is_array()) {
@@ -94,13 +143,12 @@ void load_file(const ProjectRoot& root, RuleSource source, PermissionSettings& s
             const std::string rule = item.is_string() ? item.get<std::string>() : item.dump();
             if (!item.is_string() || !parse_rule(rule)) {
                 warn("la regla " + key + " " + in_quotes(rule) + " no se entiende" +
-                         (deny ? ": las ediciones preguntan y las reglas allow no valen hasta que "
-                                 "se arregle."
-                               : " y se ignora."),
+                         (deny ? " y no niega nada." : " y se ignora."),
                      deny);
                 continue;
             }
-            settings.rules.push_back(PermissionRule{rule, deny, source});
+            settings.rules.push_back(
+                PermissionRule{rule, deny, source, deny ? link_target(root, rule) : std::string{}});
         }
     }
 }
@@ -142,6 +190,9 @@ std::optional<RuleParts> parse_rule(std::string_view text) {
         return std::nullopt;
     }
     if (parts.tool != "bash") {
+        if (current_os() == Os::Windows && pattern.find('\\') != std::string::npos) {
+            return std::nullopt; // "secretos\clave.txt": en un glob la '\' es escape.
+        }
         if (pattern.starts_with("./")) {
             pattern.erase(0, 2);
         }
@@ -167,16 +218,19 @@ std::string_view rule_file(RuleSource source) {
     return source == RuleSource::Project ? ".moss/settings.json" : ".moss/settings.local.json";
 }
 
-std::vector<std::string> PermissionSettings::allow_rules() const {
-    std::vector<std::string> allow;
+std::vector<std::string> PermissionSettings::trust_rules() const {
+    std::set<std::string> allow;
+    std::set<std::string> deny;
     for (const PermissionRule& rule : rules) {
-        if (!rule.deny) {
-            allow.push_back(rule.text);
+        (rule.deny ? deny : allow).insert(rule.text);
+    }
+    std::vector<std::string> all{allow.begin(), allow.end()};
+    if (!all.empty()) {
+        for (const std::string& text : deny) {
+            all.push_back("deny " + text);
         }
     }
-    std::sort(allow.begin(), allow.end());
-    allow.erase(std::unique(allow.begin(), allow.end()), allow.end());
-    return allow;
+    return all;
 }
 
 PermissionSettings load_permission_settings(const ProjectRoot& root) {
@@ -189,6 +243,11 @@ PermissionSettings load_permission_settings(const ProjectRoot& root) {
             settings.broken = true;
         }
     }
+    if (settings.broken) {
+        settings.warnings.push_back(
+            "Hasta que se arregle, toda edición pregunta y las reglas allow no valen. Leer no "
+            "pregunta: lo que una regla rota quería negar se puede leer.");
+    }
     return settings;
 }
 
@@ -200,7 +259,7 @@ std::optional<std::string> remove_local_rule(const ProjectRoot& root, const Perm
         if (text == nullptr || !*text) {
             return "No se pudo leer " + file + ".";
         }
-        ordered_json parsed = ordered_json::parse(**text, nullptr, false);
+        ordered_json parsed = parse_settings(**text).value_or(ordered_json{});
         const std::string key = rule.deny ? "deny" : "allow";
         if (!parsed.is_object() || !parsed.contains("permissions") ||
             !parsed["permissions"].is_object() || !parsed["permissions"].contains(key) ||
@@ -224,7 +283,7 @@ std::optional<std::string> remove_local_rule(const ProjectRoot& root, const Perm
 }
 
 bool is_trusted(const std::string& trust_file, const ProjectRoot& root,
-                const std::vector<std::string>& allow_rules) {
+                const std::vector<std::string>& rules) {
     try {
         const std::optional<ordered_json> trust = read_trust(trust_file);
         if (!trust) {
@@ -232,21 +291,21 @@ bool is_trusted(const std::string& trust_file, const ProjectRoot& root,
         }
         const ordered_json& projects = trust->at("projects");
         const auto project = projects.find(utf8_text(root.path()));
-        return project != projects.end() && *project == ordered_json(allow_rules);
+        return project != projects.end() && *project == ordered_json(rules);
     } catch (const std::exception&) {
         return false;
     }
 }
 
 std::optional<std::string> save_trust(const std::string& trust_file, const ProjectRoot& root,
-                                      const std::vector<std::string>& allow_rules) {
+                                      const std::vector<std::string>& rules) {
     try {
         std::optional<ordered_json> trust = read_trust(trust_file);
         if (!trust) {
             return "No se pudo recordar la confianza: " + trust_file +
                    " no se puede leer o no se entiende.";
         }
-        (*trust)["projects"][utf8_text(root.path())] = allow_rules;
+        (*trust)["projects"][utf8_text(root.path())] = rules;
         return write_file_atomic(trust_file, trust->dump(2) + "\n", FilePrivacy::Private,
                                  FolderPrivacy::PrivateIfNew);
     } catch (const std::exception&) {

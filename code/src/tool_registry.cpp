@@ -216,11 +216,16 @@ ToolResult ToolRegistry::execute(std::string_view name, std::string_view raw_arg
     }
 }
 
-ToolResult finished(ToolResult result, const ToolContext& context) {
-    for (const std::string& secret : context.secrets) {
-        result.text = hide_secret(std::move(result.text), secret);
-        result.display = hide_secret(std::move(result.display), secret);
+std::string hide_secrets(std::string text, const std::vector<std::string>& secrets) {
+    for (const std::string& secret : secrets) {
+        text = hide_secret(std::move(text), secret);
     }
+    return text;
+}
+
+ToolResult finished(ToolResult result, const ToolContext& context) {
+    result.text = hide_secrets(std::move(result.text), context.secrets);
+    result.display = hide_secrets(std::move(result.display), context.secrets);
     if (result.text.empty()) {
         result.text = "(no output)";
     }

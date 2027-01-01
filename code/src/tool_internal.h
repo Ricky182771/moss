@@ -110,6 +110,9 @@ struct RuleParts {
 /// corta.
 [[nodiscard]] std::string shorten(std::string_view text, std::size_t max_bytes);
 
+/// text sin ninguna de secrets. Antes de recortar: de una key a medias ya no se reconoce nada.
+[[nodiscard]] std::string hide_secrets(std::string text, const std::vector<std::string>& secrets);
+
 /// Lo último de todo resultado: sin keys (hide_secret con context.secrets), nunca vacío y con
 /// cap_tool_output.
 [[nodiscard]] ToolResult finished(ToolResult result, const ToolContext& context);

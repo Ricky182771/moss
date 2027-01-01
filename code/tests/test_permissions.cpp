@@ -197,6 +197,41 @@ TEST_CASE("las reglas se aplican a la ruta resuelta", "[permisos]") {
     CHECK(decide(untrusted, fixture, PermissionMode::Ask, "read", ".env") == kDeny);
 }
 
+TEST_CASE("una deny con el nombre de un enlace niega el enlace y su destino", "[permisos]") {
+    ToolFixture fixture;
+    fixture.file("config/dev.env", "CLAVE=1\n");
+    fixture.file("datos/privado/x.txt", "x\n");
+    fixture.file("otra/dev.env", "x\n");
+    project_root_test::symlink_or_skip("config/dev.env", fixture.project.proy / ".env");
+    project_root_test::symlink_or_skip("datos/privado", fixture.project.proy / "secretos");
+    write_rules(fixture, nlohmann::json::array(), {"read(.env)", "edit(secretos/)"});
+    const PermissionEngine engine = engine_for(fixture);
+    const auto mode = PermissionMode::AcceptEdits;
+    CHECK(decide(engine, fixture, mode, "read", ".env") == kDeny);
+    CHECK(decide(engine, fixture, mode, "read", "config/../.env") == kDeny);
+    CHECK(decide(engine, fixture, mode, "read", "config/dev.env") == kDeny);
+    CHECK(engine.read_denied(fixture.root, fixture.root.path() / "config" / "dev.env"));
+    CHECK(decide(engine, fixture, mode, "read", "otra/dev.env") == kAllow);
+    CHECK(decide(engine, fixture, mode, "edit", "secretos/x.txt") == kDeny);
+    CHECK(decide(engine, fixture, mode, "edit", "datos/privado/x.txt") == kDeny);
+    CHECK(decide(engine, fixture, mode, "edit", "datos/otro.txt") == kAllow);
+}
+
+TEST_CASE("la carpeta a la que lleva un enlace .moss o .git tampoco se escribe", "[permisos]") {
+    ToolFixture fixture;
+    fixture.file("docs/settings.json", "{}");
+    fixture.file("sub/repo/config", "[core]");
+    project_root_test::symlink_or_skip("docs", fixture.project.proy / ".moss");
+    project_root_test::symlink_or_skip("repo", fixture.project.proy / "sub" / ".git");
+    for (const char* path : {"docs/settings.json", "docs/nuevo.json", "sub/repo/config"}) {
+        INFO(path);
+        CHECK(decide(PermissionEngine{}, fixture, PermissionMode::NoQuestions, "write", path) ==
+              kDeny);
+    }
+    CHECK(decide(PermissionEngine{}, fixture, PermissionMode::NoQuestions, "write", "sub/a.txt") ==
+          kAllow);
+}
+
 TEST_CASE("grep no enseña líneas de un archivo que read tiene prohibido", "[permisos]") {
     ToolFixture fixture;
     fixture.file(".env", "CLAVE=uno\n");
@@ -226,7 +261,7 @@ TEST_CASE("una regla deny rota apaga lo que permite sin preguntar", "[permisos]"
     std::string warning;
     SECTION("no es JSON") {
         fixture.file(".moss/settings.json", "{\"permissions\": ");
-        warning = ".moss/settings.json: no es JSON válido.";
+        warning = ".moss/settings.json: no es JSON válido o repite una llave.";
     }
     SECTION("deny no es una lista") {
         fixture.file(".moss/settings.json",
@@ -248,7 +283,25 @@ TEST_CASE("una regla deny rota apaga lo que permite sin preguntar", "[permisos]"
     SECTION("el archivo local también") {
         write_rules(fixture, {"edit"}, nlohmann::json::array());
         fixture.file(".moss/settings.local.json", "[]");
-        warning = ".moss/settings.local.json: no es JSON válido.";
+        warning = ".moss/settings.local.json: no es JSON válido o repite una llave.";
+    }
+    SECTION("una llave repetida: la primera deny se perdería") {
+        fixture.file(
+            ".moss/settings.json",
+            R"json({"permissions": {"allow": ["edit"], "deny": ["edit(src/**)"], "deny": []}})json");
+        warning = ".moss/settings.json: no es JSON válido o repite una llave.";
+    }
+    SECTION("una llave mal escrita") {
+        fixture.file(".moss/settings.json",
+                     R"json({"permissions": {"allow": ["edit"], "Deny": ["edit(src/**)"]}})json");
+        warning = "la llave \"Deny\" no se conoce";
+    }
+    SECTION("por un enlace: sería un archivo que el modelo sí puede editar") {
+        fixture.file("docs/reglas.json", R"json({"permissions": {"allow": ["edit"]}})json");
+        fs::create_directories(fixture.project.proy / ".moss");
+        project_root_test::symlink_or_skip("../docs/reglas.json",
+                                           fixture.project.proy / ".moss" / "settings.json");
+        warning = ".moss/settings.json: no se pudo leer";
     }
     SECTION("es una carpeta") {
         fs::create_directories(fixture.project.proy / ".moss" / "settings.json");
@@ -260,7 +313,7 @@ TEST_CASE("una regla deny rota apaga lo que permite sin preguntar", "[permisos]"
     }
     const PermissionEngine engine = engine_for(fixture);
     CHECK(engine.settings().broken);
-    REQUIRE(engine.settings().warnings.size() == 1);
+    REQUIRE(engine.settings().warnings.size() == 2); // Y lo que pasa mientras.
     CHECK_THAT(engine.settings().warnings[0], ContainsSubstring(warning));
     for (const PermissionMode mode :
          {PermissionMode::Ask, PermissionMode::AcceptEdits, PermissionMode::NoQuestions}) {
@@ -345,11 +398,15 @@ TEST_CASE("la confianza es de una carpeta y de justo esas reglas", "[permisos]")
     CHECK(disk(file) == "{\"version\": 2}"); // No se reescribe lo que no se entiende.
 }
 
-TEST_CASE("PermissionSettings::allow_rules: de los dos archivos, sin repetir", "[permisos]") {
+TEST_CASE("PermissionSettings::trust_rules: de los dos archivos, sin repetir", "[permisos]") {
     ToolFixture fixture;
     write_rules(fixture, {"read", "edit"}, {"bash"});
     write_rules(fixture, {"edit", "bash(ls)"}, nlohmann::json::array(),
                 ".moss/settings.local.json");
-    CHECK(load_permission_settings(fixture.root).allow_rules() ==
-          std::vector<std::string>{"bash(ls)", "edit", "read"});
+    CHECK(load_permission_settings(fixture.root).trust_rules() ==
+          std::vector<std::string>{"bash(ls)", "edit", "read", "deny bash"}); // Quitarla también es un cambio.
+    write_rules(fixture, nlohmann::json::array(), {"bash"});
+    write_rules(fixture, nlohmann::json::array(), nlohmann::json::array(),
+                ".moss/settings.local.json");
+    CHECK(load_permission_settings(fixture.root).trust_rules().empty());
 }

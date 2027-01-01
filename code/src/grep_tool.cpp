@@ -619,7 +619,7 @@ std::string matches_es(std::size_t count) {
 }
 
 ToolResult format_hits(std::vector<FileHits> files, const Query& query,
-                       const std::string& where) {
+                       const std::string& where, const std::vector<std::string>& secrets) {
     if (files.empty()) {
         return ToolResult{"No matches for the pattern \"" + shorten(query.pattern, kMaxShownBytes) +
                               "\" in " + where,
@@ -656,7 +656,7 @@ ToolResult format_hits(std::vector<FileHits> files, const Query& query,
                 text += separator;
                 text += std::to_string(line.number);
                 text += separator;
-                text += shown_line(line.text, kMaxShownLineChars);
+                text += shown_line(hide_secrets(line.text, secrets), kMaxShownLineChars);
                 text += '\n';
                 previous = line.number;
                 shown += line.match ? 1 : 0;
@@ -759,7 +759,7 @@ ToolResult run_grep(const json& arguments, ToolContext& context,
         return std::move(*result);
     }
     return format_hits(std::move(std::get<std::vector<FileHits>>(*outcome)), query,
-                       context.root.display(query.base));
+                       context.root.display(query.base), context.secrets);
 }
 
 std::shared_ptr<const Tool> make_grep_tool() {

@@ -1,6 +1,5 @@
 #include "agent_loop.h"
 
-#include "chatbot/hide_secret.h"
 #include "chatbot/trimmed_completion.h"
 
 #include "tool_internal.h"
@@ -563,11 +562,8 @@ ToolResult AgentLoop::invalid_call_result(const PendingCall& call) {
     ToolContext context = tool_context();
     ToolResult result = env_.registry.execute(call.raw_name, call.raw_arguments, context);
     if (!call.valid_arguments && result.status == ToolStatus::InvalidArguments) {
-        std::string echoed = shorten(call.raw_arguments, kMaxEchoedArgumentsBytes);
-        for (const std::string& secret : env_.secrets) {
-            echoed = hide_secret(std::move(echoed), secret);
-        }
-        result.text += " Received: " + echoed;
+        result.text += " Received: " + shorten(hide_secrets(call.raw_arguments, env_.secrets),
+                                               kMaxEchoedArgumentsBytes);
     }
     return result;
 }

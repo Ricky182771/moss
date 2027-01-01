@@ -58,6 +58,8 @@ struct PermissionRule {
     std::string text; ///< Como está en el archivo: "edit(tests/**)".
     bool deny = false;
     RuleSource source = RuleSource::Project;
+    /// En una deny que nombra un enlace: a dónde lleva, relativo a la raíz. También se niega.
+    std::string link_target{};
     bool operator==(const PermissionRule&) const = default;
 };
 
@@ -66,11 +68,13 @@ struct PermissionSettings {
     std::vector<PermissionRule> rules;
     std::vector<std::string> warnings; ///< En español; traen texto del archivo.
     /// Un archivo que no se puede leer o no es válido, o una regla deny que no se entiende: hasta
-    /// que se arregle, nada se permite sin preguntar.
+    /// que se arregle, nada se edita sin preguntar. Leer no pregunta nunca.
     bool broken = false;
 
-    /// Las reglas allow de los dos archivos, ordenadas y sin repetir: en lo que se confía.
-    [[nodiscard]] std::vector<std::string> allow_rules() const;
+    /// En lo que se confía: las allow de los dos archivos y luego las deny ("deny edit(x)"), cada
+    /// grupo ordenado y sin repetir. Las deny cuentan porque quitar una permite más. Vacío si no
+    /// hay ninguna allow.
+    [[nodiscard]] std::vector<std::string> trust_rules() const;
 };
 
 /// Nombre del archivo de una regla, relativo a la raíz.
@@ -87,16 +91,16 @@ struct PermissionSettings {
 [[nodiscard]] std::optional<std::string> remove_local_rule(const ProjectRoot& root,
                                                            const PermissionRule& rule);
 
-/// true si el usuario ya aceptó justo estas reglas allow (allow_rules) para root. trust_file es
+/// true si el usuario ya aceptó justo estas reglas (trust_rules) para root. trust_file es
 /// <datos de Moss>/code/trust.json, en UTF-8; lo calcula quien llama.
 [[nodiscard]] bool is_trusted(const std::string& trust_file, const ProjectRoot& root,
-                              const std::vector<std::string>& allow_rules);
+                              const std::vector<std::string>& rules);
 
 /// Guarda que el usuario las aceptó (0600, atómico), en lugar de las que hubiera para root. Un
 /// archivo que no se entiende no se reescribe. Error en español, o nullopt.
 [[nodiscard]] std::optional<std::string> save_trust(const std::string& trust_file,
                                                     const ProjectRoot& root,
-                                                    const std::vector<std::string>& allow_rules);
+                                                    const std::vector<std::string>& rules);
 
 /// Lo que se decidió de una llamada. Si es Deny, message (en inglés, para el modelo) y display (en
 /// español, para la pantalla) dicen por qué.
@@ -107,7 +111,8 @@ struct PermissionDecision {
 };
 
 /// Decide el permiso de cada llamada con las reglas de la sesión. Inmutable y barata de copiar; la
-/// decisión se toma sobre la ruta ya resuelta por ProjectRoot, nunca sobre el texto del modelo.
+/// decisión se toma sobre la ruta ya resuelta por ProjectRoot; las deny miran además la pedida, por
+/// si nombran un enlace.
 class PermissionEngine {
 public:
     /// Sin reglas.

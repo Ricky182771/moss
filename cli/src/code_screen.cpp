@@ -92,7 +92,10 @@ CodeScreen::CodeScreen(CodeScreenContext context)
       settings_(make_settings_screen(context.models_loader, settings_context_)),
       // Un pegado no contesta una pregunta: se ignora, como en la barra lateral del chat.
       screen_input_(settings_, *input_area_, flash_,
-                    [this] { return mode_.question().has_value() && !draft_.has_value(); }),
+                    [this] {
+                        return !settings_.is_open() && mode_.question().has_value() &&
+                               !draft_.has_value();
+                    }),
       key_log_(environment_value("CHAT_DEBUG_KEYS")) {
     if (app_ != nullptr) {
         control_.emplace(*app_);

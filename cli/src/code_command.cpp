@@ -149,7 +149,8 @@ int run_code(const CommandLine& line, CodeEnvironment& environment) {
     observer.on_tool_result = [&err, &registry](const code::ToolCallInfo& call,
                                                 const code::ToolResult& result) {
         if (registry.changes_files(call.name)) {
-            err << kToolMark << one_line(call.summary)
+            err << kToolMark
+                << one_line(result.change ? change_summary(call, *result.change) : call.summary)
                 << (result.is_error() ? std::string{} : " (" + one_line(result.display) + ")")
                 << '\n';
         }

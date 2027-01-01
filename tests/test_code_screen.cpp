@@ -614,11 +614,35 @@ TEST_CASE("pregunta: dos seguidas, y un s doble no contesta la segunda",
     REQUIRE(h.code.queue.run_until([&] { return h.code.mode->question().has_value(); }));
     (void)h.draw();
     (void)h.key("s");
+    CHECK(h.code.mode->question().has_value());
     CHECK(h.disk() == "alfa\ndelta\n");
     h.now += milliseconds{500};
     (void)h.key("s");
     h.wait_end();
     CHECK(h.disk() == "omega\ndelta\n");
+}
+
+TEST_CASE("pregunta: enseña la ruta real, no la que escribió el modelo", "[code_screen][pregunta]") {
+    if (chatbot::current_os() == chatbot::Os::Windows) {
+        SKIP("en Windows los enlaces simbólicos no se siguen");
+    }
+    QuestionHarness h;
+    std::filesystem::create_directories(h.code.project / "real");
+    std::filesystem::create_directory_symlink("real", h.code.project / "docs");
+    std::string dots;
+    for (int i = 0; i < 100; ++i) {
+        dots += "./";
+    }
+    h.script({calls({{"write", R"({"path":"docs/ci.yml","content":"x"})"},
+                     {"write", R"({"path":")" + dots + R"(Makefile","content":"x"})"}}),
+              answer("Listo.")});
+    h.open();
+    h.ask();
+    CHECK(h.code.mode->question()->subject == "Escribir real/ci.yml  +1");
+    CHECK(shows(h.draw(), "● Escribir real/ci.yml"));
+    (void)h.key("s");
+    h.wait_question();
+    CHECK(h.code.mode->question()->subject == "Escribir Makefile  +1");
 }
 
 TEST_CASE("plan: se enseña, [n] sigue planeando y [s] empieza", "[code_screen][pregunta]") {
@@ -663,7 +687,7 @@ TEST_CASE("confianza: las reglas que permiten se preguntan al abrir",
         CHECK(h.disk() == "alfa\ndelta\n");
         CHECK(h.code.mode->clear());
         CHECK_FALSE(h.code.mode->question().has_value());
-        // Si cambian, sí.
+        // Si cambian, sí: también si solo desaparece una deny.
         chatbot_test::write_file(h.code.project / ".moss" / "settings.json",
                                  R"json({"permissions": {"allow": ["edit"]}})json");
         CHECK(h.code.mode->clear());

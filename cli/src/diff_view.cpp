@@ -15,7 +15,16 @@ namespace {
 std::vector<std::string> wrap(const std::string& text, int room) {
     std::vector<std::string> pieces{std::string{}};
     int used = 0;
-    for (const std::string& glyph : ftxui::Utf8ToGlyphs(text)) {
+    std::vector<std::string> glyphs = ftxui::Utf8ToGlyphs(text);
+    std::size_t kept = 0;
+    for (const std::string& glyph : glyphs) {
+        kept += glyph.size();
+    }
+    if (kept < text.size()) {
+        // FTXUI tira los acentos combinantes que no tienen letra antes: aquí la letra es un espacio.
+        glyphs = ftxui::Utf8ToGlyphs(" " + text);
+    }
+    for (const std::string& glyph : glyphs) {
         const int columns = ftxui::string_width(glyph);
         if (used > 0 && used + columns > room) {
             pieces.emplace_back();

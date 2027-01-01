@@ -78,6 +78,34 @@ constexpr std::array<KeyHelp, 11> kCodeKeys{{
     {"Ctrl+C", "sale de Moss Code"},
 }};
 
+/// Caracteres que no se ven o que mueven lo que se ve: espacios raros, marcas de dirección,
+/// selectores de variación, etiquetas y los demás que Unicode dice que se pueden ignorar.
+bool is_hidden(std::uint32_t code) {
+    struct Range {
+        std::uint32_t first;
+        std::uint32_t last;
+    };
+    constexpr std::array<Range, 20> kHidden{{
+        {0x00A0, 0x00A0}, {0x00AD, 0x00AD}, {0x034F, 0x034F},   {0x061C, 0x061C},
+        {0x115F, 0x1160}, {0x17B4, 0x17B5}, {0x180B, 0x180F},   {0x2000, 0x200F},
+        {0x2028, 0x202F}, {0x205F, 0x206F}, {0x3164, 0x3164},   {0xE000, 0xF8FF},
+        {0xFE00, 0xFE0F}, {0xFEFF, 0xFEFF}, {0xFFA0, 0xFFA0},   {0xFFF0, 0xFFFB},
+        {0x1BCA0, 0x1BCA3}, {0x1D173, 0x1D17A}, {0xE0000, 0xE0FFF}, {0xF0000, 0x10FFFF},
+    }};
+    return std::any_of(kHidden.begin(), kHidden.end(), [code](const Range& range) {
+        return code >= range.first && code <= range.last;
+    });
+}
+
+/// Los dos que forman emojis (U+FE0F y U+200D) se dejan detrás de un símbolo.
+bool joins_emoji(std::uint32_t code, std::uint32_t previous) {
+    constexpr std::uint32_t kSelector = 0xFE0F;
+    constexpr std::uint32_t kJoiner = 0x200D;
+    const bool after_symbol = (previous >= 0x203C && previous <= 0x3299) ||
+                              (previous >= 0x1F000 && previous < 0x20000) || previous == kSelector;
+    return after_symbol && ((code == kSelector && previous != kSelector) || code == kJoiner);
+}
+
 /// Texto externo en una línea y sin nada que no se vea (diff_rows).
 std::string visible(std::string_view text) {
     constexpr std::string_view kDigits = "0123456789ABCDEF";
@@ -89,6 +117,7 @@ std::string visible(std::string_view text) {
         return out;
     };
     std::string out;
+    std::uint32_t previous = 0;
     for (std::size_t i = 0; i < text.size();) {
         const std::size_t start = i;
         const std::optional<std::uint32_t> code = utf8::next_code_point(text, i);
@@ -99,13 +128,12 @@ std::string visible(std::string_view text) {
             out += "    ";
         } else if (*code < 0x20U || (*code >= 0x7FU && *code < 0xA0U)) {
             out += "\\x" + hex(*code, 2);
-        } else if (*code == 0x200BU || *code == 0x200EU || *code == 0x200FU ||
-                   (*code >= 0x2028U && *code <= 0x202EU) ||
-                   (*code >= 0x2060U && *code <= 0x206FU) || *code == 0xFEFFU) {
-            out += "\\u" + hex(*code, 4);
+        } else if (is_hidden(*code) && !joins_emoji(*code, previous)) {
+            out += "\\u" + hex(*code, *code > 0xFFFFU ? 6 : 4);
         } else {
             out.append(text.substr(start, i - start));
         }
+        previous = code.value_or(0);
     }
     return out;
 }
@@ -333,22 +361,20 @@ std::optional<std::string> code_trust_file(const CodePaths& paths) {
 
 CodeRules load_code_rules(const code::ProjectRoot& root, const CodePaths& paths) {
     CodeRules rules{code::load_permission_settings(root)};
-    const std::vector<std::string> allow = rules.settings.allow_rules();
+    const std::vector<std::string> accepted = rules.settings.trust_rules();
     const std::optional<std::string> trust = code_trust_file(paths);
-    rules.trusted = allow.empty() || (trust && code::is_trusted(*trust, root, allow));
+    rules.trusted = accepted.empty() || (trust && code::is_trusted(*trust, root, accepted));
     return rules;
 }
 
 std::shared_ptr<const std::vector<DiffRow>> diff_rows(const code::PreparedChange& change,
                                                       const std::vector<std::string>& secrets) {
-    // El '\r' de las líneas solo se enseña si el cambio lo pone o lo quita.
+    // El '\r' de las líneas solo se enseña si no lo llevan todas o si el archivo es nuevo.
     bool with_cr = false;
-    bool without_cr = false;
+    bool without_cr = change.creates;
     for (const code::DiffHunk& hunk : change.diff.hunks) {
         for (const code::DiffLine& line : hunk.lines) {
-            if (line.kind != code::DiffLineKind::Context) {
-                (line.text.ends_with('\r') ? with_cr : without_cr) = true;
-            }
+            (line.text.ends_with('\r') ? with_cr : without_cr) = true;
         }
     }
     auto rows = std::make_shared<std::vector<DiffRow>>();
@@ -381,6 +407,10 @@ std::shared_ptr<const std::vector<DiffRow>> diff_rows(const code::PreparedChange
         }
     }
     return rows;
+}
+
+std::string change_summary(const code::ToolCallInfo& call, const code::PreparedChange& change) {
+    return call.label + " " + visible(change.shown);
 }
 
 std::string change_counts(const code::PreparedChange& change) {
@@ -491,9 +521,8 @@ void CodeMode::add_rules_entries() {
     }
     std::string text = "Este proyecto trae reglas que permiten cosas sin preguntar:";
     for (const code::PermissionRule& rule : rules_.settings.rules) {
-        if (!rule.deny) {
-            text += "\n  " + visible(rule.text) + " · " + std::string{code::rule_file(rule.source)};
-        }
+        text += std::string{rule.deny ? "\n  negar " : "\n  permitir "} + visible(rule.text) + " · " +
+                std::string{code::rule_file(rule.source)};
     }
     add_entry(EntryKind::Notice, std::move(text));
     open_question({.kind = CodeQuestion::Kind::Trust,
@@ -517,6 +546,7 @@ void CodeMode::ask_approval() {
     CodeQuestion question;
     if (pending->change != nullptr) {
         line.diff = diff_rows(*pending->change, code_secrets(session_.config(), code_paths(env_)));
+        line.summary = change_summary(pending->call, *pending->change);
         line.result = change_counts(*pending->change);
         question.subject = line.summary + "  " + line.result;
         question.text = "¿Aplicar este cambio?";
@@ -555,7 +585,7 @@ void CodeMode::answer(ApprovalKey key, const std::string& reason) {
         (void)code_->set_permissions(rules_.engine());
         const std::optional<std::string> file = code_trust_file(code_paths(env_));
         const std::optional<std::string> problem =
-            file ? code::save_trust(*file, project_.root, rules_.settings.allow_rules())
+            file ? code::save_trust(*file, project_.root, rules_.settings.trust_rules())
                  : std::optional<std::string>{"No hay carpeta de datos donde recordarlo."};
         add_entry(EntryKind::Notice, problem ? "Las reglas valen en esta sesión. " + *problem
                                              : "Reglas aceptadas; /permisos las muestra.");
@@ -630,6 +660,7 @@ std::string CodeMode::permissions_text() const {
 
 SubmitOutcome CodeMode::permissions_command(std::optional<int> remove) {
     if (!remove) {
+        close_answer(); // A medio turno, lo que siga llegando va debajo.
         add_entry(EntryKind::Notice, permissions_text());
         return outcome(SubmitOutcome::Type::Done, {}, true);
     }
@@ -645,15 +676,14 @@ SubmitOutcome CodeMode::permissions_command(std::optional<int> remove) {
         if (std::optional<std::string> problem = code::remove_local_rule(project_.root, rule)) {
             return outcome(SubmitOutcome::Type::Status, std::move(*problem));
         }
-        // Lo que queda de lo que el usuario ya aceptó sigue aceptado; si el archivo trae algo
-        // más, es nuevo y no.
-        const std::vector<std::string> before = rules_.settings.allow_rules();
+        // Si ya eran aceptadas, las mismas sin esta siguen aceptadas; cualquier otro cambio, no.
+        code::PermissionSettings expected = rules_.settings;
+        std::erase(expected.rules, rule);
         const bool was_trusted = rules_.trusted;
         const CodePaths paths = code_paths(env_);
         rules_ = load_code_rules(project_.root, paths);
-        const std::vector<std::string> after = rules_.settings.allow_rules();
-        if (was_trusted && !rules_.trusted &&
-            std::includes(before.begin(), before.end(), after.begin(), after.end())) {
+        const std::vector<std::string> after = rules_.settings.trust_rules();
+        if (was_trusted && !rules_.trusted && after == expected.trust_rules()) {
             rules_.trusted = true;
             if (const std::optional<std::string> file = code_trust_file(paths)) {
                 (void)code::save_trust(*file, project_.root, after); // Si falla, se pregunta otra vez.
@@ -730,6 +760,9 @@ code::CodeObserver CodeMode::observer() {
         line.result = result.display;
         line.output = shown_output(call, result);
         line.asking = false;
+        if (result.change != nullptr) {
+            line.summary = change_summary(call, *result.change);
+        }
         if (result.change != nullptr && line.diff == nullptr) {
             line.diff = diff_rows(*result.change,
                                   code_secrets(session_.config(), code_paths(env_)));

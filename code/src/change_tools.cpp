@@ -226,10 +226,7 @@ std::string snippet(const FileDiff& diff, const std::vector<std::string>& secret
                 text += "...\n";
             }
             previous = line.new_line;
-            std::string shown{line.text};
-            for (const std::string& secret : secrets) {
-                shown = hide_secret(std::move(shown), secret); // Antes de recortar la línea.
-            }
+            const std::string shown = hide_secrets(std::string{line.text}, secrets);
             text += std::to_string(line.new_line) + "\t" +
                     shown_line(shown, kMaxSnippetLineChars) + "\n";
             ++count;

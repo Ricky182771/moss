@@ -377,14 +377,33 @@ std::optional<PathError> ProjectRoot::verify(const fs::path& resolved,
 }
 
 std::optional<PathError> ProjectRoot::check_writable(const fs::path& resolved) const {
+    const auto protected_path = [&](std::string_view name) {
+        return path_error(PathErrorKind::Protected,
+                          "Path is protected (" + std::string{name} +
+                              " is never written, in any mode): " +
+                              shown_path(display(resolved)));
+    };
     // La ruta completa: abrir moss code dentro de un .git no lo hace escribible.
     for (const fs::path& part : resolved) {
         for (const std::string_view name : kProtectedNames) {
             if (same_component(part, from_utf8(name), true)) {
-                return path_error(PathErrorKind::Protected,
-                                  "Path is protected (" + std::string{name} +
-                                      " is never written, in any mode): " +
-                                      shown_path(display(resolved)));
+                return protected_path(name);
+            }
+        }
+    }
+    // Y por identidad: un .git o .moss que es un enlace a esta carpeta, o un sistema de archivos
+    // con otro nombre para la misma (vfat: GIT~1).
+    fs::path current = root_;
+    for (const fs::path& part : resolved.lexically_relative(root_)) {
+        const fs::path parent = current;
+        current /= part;
+        const std::optional<Identity> id = identity(current);
+        if (!id) {
+            break; // Aún no existe, ni lo que sigue.
+        }
+        for (const std::string_view name : kProtectedNames) {
+            if (identity(parent / from_utf8(name)) == id) {
+                return protected_path(name);
             }
         }
     }

@@ -227,3 +227,15 @@ TEST_CASE("write tiene tope y solo escribe texto", "[edit]") {
     CHECK_FALSE(fs::exists(fixture.project.proy / "b.bin"));
     CHECK_FALSE(fs::exists(fixture.project.proy / "g.txt"));
 }
+
+TEST_CASE("read y grep tapan una key aunque el recorte de la línea la parta", "[edit]") {
+    ToolFixture fixture;
+    const std::string key = "sk-clave-secreta-de-prueba-1234";
+    fixture.context.secrets = {key};
+    fixture.file("a.txt", std::string(1990, 'x') + key + "\n");
+    CHECK_THAT(fixture.run("read", R"({"path": "a.txt"})").text,
+               !Catch::Matchers::ContainsSubstring("sk-clave"));
+    fixture.file("a.txt", std::string(490, 'x') + key + "\n");
+    CHECK_THAT(fixture.run("grep", R"({"pattern": "xxx", "output_mode": "content"})").text,
+               !Catch::Matchers::ContainsSubstring("sk-clave"));
+}

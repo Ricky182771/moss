@@ -682,7 +682,13 @@ TEST_CASE("diff_rows enseña lo que no se ve y tapa las keys", "[code_mode][diff
           std::vector<std::string>{"a\\x1B[31m    b", "\\u202Ez\\xFF"});
     CHECK(texts(change("", "k=sk-clave-secreta-de-prueba\n"), {"sk-clave-secreta-de-prueba"}) ==
           std::vector<std::string>{"k=[key oculta]"});
-    // El '\r' solo se enseña si cambia.
+    // Nada invisible pasa: selectores, etiquetas, marcas de dirección y espacios raros.
+    CHECK(texts(change("", "a\xF3\xA0\x84\x80\xD8\x9C\xC2\xA0\xE2\x80\x8D\n")) ==
+          std::vector<std::string>{"a\\u0E0100\\u061C\\u00A0\\u200D"});
+    CHECK(texts(change("", "❤️‍🔥 👩‍⚕️\n")) == std::vector<std::string>{"❤️‍🔥 👩‍⚕️"}); // Los emojis, enteros.
+    // El '\r' solo se enseña si no lo llevan todas.
+    CHECK(texts(change("a\nb\n", "a\nx\r\nb\n")) == std::vector<std::string>{"a", "x\\r", "b"});
+    CHECK(texts(change("", "a\r\n")) == std::vector<std::string>{"a\\r"});
     CHECK(texts(change("a\r\n", "b\r\n")) == std::vector<std::string>{"a", "b"});
     CHECK(texts(change("a\r\n", "a\n")) == std::vector<std::string>{"a\\r", "a"});
     CHECK(texts(change("a\n", "a")) ==
@@ -783,6 +789,23 @@ TEST_CASE("CodeMode: /permisos muestra las reglas y quita las locales", "[code_m
     CHECK(h.mode->submit("/permisos quitar 2").type == Type::Status);
     CHECK(h.mode->clear());
     CHECK_FALSE(h.mode->question().has_value()); // Lo que queda ya estaba aceptado.
+}
+
+TEST_CASE("CodeMode: /permisos quitar no da confianza a una regla nueva", "[code_mode][comandos]") {
+    chatbot_test::CodeModeHarness h;
+    std::filesystem::create_directories(h.project / ".moss");
+    const std::filesystem::path local = h.project / ".moss" / "settings.local.json";
+    chatbot_test::write_file(
+        local, R"json({"permissions": {"allow": ["edit(docs/**)", "edit(src/**)"]}})json");
+    h.start();
+    h.mode->answer(chatbot::cli::ApprovalKey::Yes);
+    chatbot_test::write_file(
+        local, R"json({"permissions": {"allow": ["edit(docs/**)", "edit(src/**)", "edit"]}})json");
+    (void)h.mode->submit("/permisos quitar 1");
+    CHECK(last_notice(h).find("permitir edit · .moss/settings.local.json · ignorada") !=
+          std::string::npos);
+    CHECK(h.mode->clear());
+    CHECK(h.mode->question().has_value());
 }
 
 TEST_CASE("CodeMode: /clear conserva el modo", "[code_mode][comandos]") {

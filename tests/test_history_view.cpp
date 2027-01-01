@@ -1517,6 +1517,12 @@ TEST_CASE("herramienta: el diff plegado, completo y sin romper el ancho", "[hist
     const std::vector<std::string> full = draw_rows(view, {edit}, 40);
     CHECK(full.size() == 2 + 25);
     CHECK(full.back() == "    39 + x");
+    // Un acento sin letra al inicio tampoco se pierde.
+    Entry accent = edit;
+    accent.tool.diff = std::make_shared<const std::vector<DiffRow>>(
+        std::vector<DiffRow>{{DiffRow::Kind::Added, 1, "\xCC\x81x"}});
+    CHECK(draw_rows(view, {accent}, 40).back().find("\xCC\x81x") != std::string::npos);
+
     edit.tool.diff = std::make_shared<const std::vector<DiffRow>>(rows->begin() + 2,
                                                                   rows->begin() + 3);
     complete(draw_rows(view, {edit}, 12));

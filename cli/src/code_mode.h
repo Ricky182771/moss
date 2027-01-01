@@ -82,6 +82,9 @@ struct CodeRules {
 /// los caracteres de dirección a la vista ("\x1B", "\u202E"): lo que se aprueba es lo que se ve.
 [[nodiscard]] std::shared_ptr<const std::vector<DiffRow>>
 diff_rows(const code::PreparedChange& change, const std::vector<std::string>& secrets);
+/// "Editar src/util.cpp", con la ruta real: la que pidió el modelo puede ser un enlace.
+[[nodiscard]] std::string change_summary(const code::ToolCallInfo& call,
+                                         const code::PreparedChange& change);
 /// "+12 −3"; un archivo nuevo, "+12".
 [[nodiscard]] std::string change_counts(const code::PreparedChange& change);
 

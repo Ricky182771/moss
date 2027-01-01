@@ -107,7 +107,7 @@ ToolResult run_read(const json& arguments, ToolContext& context) {
     for (std::size_t number = first; number <= last; ++number) {
         text += numbered(number);
         text += '\t';
-        text += shown_line(lines[number - 1], kMaxLineChars);
+        text += shown_line(hide_secrets(std::string{lines[number - 1]}, context.secrets), kMaxLineChars);
         text += '\n';
     }
     std::string display = lines_es(last - first + 1);

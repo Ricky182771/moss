@@ -334,13 +334,14 @@ Las instrucciones del chat (`system_prompt` de `config.json`) **no** aplican en 
 - **Preparar y aplicar son dos pasos.** La herramienta arma el cambio completo en memoria (`PreparedChange`), la pregunta enseña ese diff y al aprobar se escribe ese mismo texto, si el archivo sigue igual byte por byte. Así no se aplica algo distinto de lo que se enseñó.
 - **Una sola puerta para escribir:** `ProjectRoot::write_file`. Vuelve a resolver la ruta, entra carpeta por carpeta sin seguir enlaces, escribe un temporal al lado y lo cambia por el original.
 - **`.git` y `.moss` no se escriben nunca**, en ningún nivel, modo ni regla (el diseño solo protegía la carpeta de Moss). Un `.git/hooks/…` o un `core.fsmonitor` es ejecutar código, y una regla en `.moss/` es darse permiso. Fuera de la raíz se sigue rechazando, también con permiso.
-- **El orden de los permisos es fijo** (`decide_permission`): ruta, `deny`, modo Plan, lo que solo lee, `exit_plan_mode`, el modo, `allow`, preguntar.
-- **Confianza (no estaba en el diseño):** las `allow` de un proyecto se ignoran hasta que las aceptas, y otra vez si cambian. Sin eso, clonar un repo ajeno bastaría para que se editara sin preguntar. Con `-p` nunca se pregunta: se ignoran con aviso.
+- **El orden de los permisos es fijo** (`decide_permission`): ruta, `deny`, lo que solo lee, modo Plan, `exit_plan_mode`, el modo, `allow`, preguntar.
+- **Confianza (no estaba en el diseño):** las `allow` de un proyecto se ignoran hasta que las aceptas, y otra vez si cambia cualquier regla (quitar una `deny` también permite más). Sin eso, clonar un repo ajeno bastaría para que se editara sin preguntar. Con `-p` nunca se pregunta: se ignoran con aviso.
 - **`[t]` cambia el modo de la sesión** a Aceptar ediciones y no escribe ninguna regla: escribir en `.moss/` por una tecla era más permiso del que se pidió. Las reglas `bash(…)` y `.git/info/exclude` quedan para C4.
 - Una `deny` que no se entiende apaga todas las `allow`: es mejor preguntar de más que dejar pasar lo que se quiso negar.
 - En **Plan** las herramientas de editar no se ofrecen y, si el modelo las inventa, se niegan. `exit_plan_mode` solo existe en Plan y con pantalla.
-- **Las teclas de la pregunta** van en `approval_keys.h`: los primeros 400 ms se ignoran y cada tecla reinicia la cuenta, para que lo que ya ibas escribiendo no apruebe nada.
-- El diff enseña los controles y los cambios de dirección como texto (`\x1B`, `\u202E`), y pasa por `hide_secret`.
+- **Las teclas de la pregunta** van en `approval_keys.h`: los primeros 400 ms se ignoran y cada tecla reinicia la cuenta, para que lo que ya ibas escribiendo no apruebe nada (con pausas más largas entre teclas, sí puede).
+- La pregunta enseña la ruta real, no la que escribió el modelo (puede ser un enlace).
+- El diff enseña los controles, los cambios de dirección y todo lo que no se ve como texto (`\x1B`, `\u202E`), y pasa por `hide_secret`.
 - Cancelar mientras se escribe no deja nada a medias: la escritura termina y su resultado dice que sí se aplicó.
 - **`/deshacer`** compara antes de restaurar: un archivo que cambiaste después no se toca. Guarda un turno, hasta 64 MiB, y el modelo se entera en el siguiente mensaje.
 - Los permisos viven en `CodeSession` y `CodeMode`, sin FTXUI, para que C6 los use por RPC.

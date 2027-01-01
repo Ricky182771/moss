@@ -74,6 +74,11 @@ struct PermissionEngine::Compiled {
             if (!deny) {
                 continue;
             }
+            const std::string& target = candidate.rule.link_target;
+            if (!target.empty() &&
+                (relative == target || relative.starts_with(target + "/"))) {
+                return &candidate.rule;
+            }
             if (relative.size() > GlobPattern::kMaxTextBytes) {
                 return &candidate.rule; // No se puede comparar: se niega.
             }
@@ -136,6 +141,7 @@ PermissionDecision PermissionEngine::decide(const ProjectRoot& root, PermissionM
                           .interactive = interactive};
     const bool edits = is_edit(name);
     std::optional<fs::path> path;
+    std::string requested; // La pedida, sin resolver enlaces, relativa a la raíz.
     if (prepared != nullptr) {
         path = *prepared;
     } else if (edits || (is_read_only(name) && name != "todo_write")) {
@@ -143,12 +149,16 @@ PermissionDecision PermissionEngine::decide(const ProjectRoot& root, PermissionM
         const json parsed = json::parse(arguments, nullptr, false);
         if (const auto field = parsed.is_object() ? parsed.find("path") : parsed.end();
             parsed.is_object() && field != parsed.end() && field->is_string()) {
-            const ResolvedPath resolved = root.resolve(field->get_ref<const std::string&>());
+            const auto& text = field->get_ref<const std::string&>();
+            const ResolvedPath resolved = root.resolve(text);
             if (const auto* error = std::get_if<PathError>(&resolved)) {
                 const ToolResult result = path_error_result(*error);
                 return denied(result.text, result.display);
             }
             path = std::get<fs::path>(resolved);
+            requested = generic_text((root.path() / fs::path{std::u8string{text.begin(), text.end()}})
+                                         .lexically_normal()
+                                         .lexically_relative(root.path()));
         }
     }
     if (path) {
@@ -160,8 +170,13 @@ PermissionDecision PermissionEngine::decide(const ProjectRoot& root, PermissionM
         const std::string relative = generic_text(path->lexically_relative(root.path()));
         const std::string_view group = edits ? "edit" : "read";
         // glob solo da nombres: una regla deny de read no lo toca.
-        const PermissionRule* deny =
-            name == "glob" ? nullptr : compiled_->find(true, group, relative);
+        const PermissionRule* deny = nullptr;
+        if (name != "glob") {
+            deny = compiled_->find(true, group, relative);
+            if (deny == nullptr && !requested.empty()) {
+                deny = compiled_->find(true, group, requested);
+            }
+        }
         if (deny != nullptr) {
             return denied("A permission rule of this project denies it: " + deny->text + " (" +
                               std::string{rule_file(deny->source)} + "). Do not try another way.",

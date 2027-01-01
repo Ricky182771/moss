@@ -240,7 +240,8 @@ TEST_CASE("write_file: un enlace hacia .git o .moss también está protegido", "
     const fs::path swapped = resolved(root, "src/nuevo.txt");
     fs::rename(project.proy / "src", project.proy / "vieja");
     symlink_or_skip(project.proy / ".git", project.proy / "src");
-    CHECK(failure(root.write_file(swapped, "x", std::nullopt)).kind == PathErrorKind::WriteFailed);
+    // "src" ya es la misma carpeta que .git: se niega por identidad, antes de abrir nada.
+    CHECK(failure(root.write_file(swapped, "x", std::nullopt)).kind == PathErrorKind::Protected);
     CHECK(names_in(project.proy / ".git").empty());
 }
 
