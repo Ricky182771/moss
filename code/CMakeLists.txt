@@ -42,6 +42,7 @@ add_library(chatbot_code STATIC
     src/exit_plan_tool.cpp
     src/permissions.cpp
     src/permission_settings.cpp
+    src/shell_command.cpp
     src/undo.cpp
     src/output_cap.cpp
     src/project_root.cpp
