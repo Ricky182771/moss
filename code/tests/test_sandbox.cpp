@@ -182,8 +182,18 @@ TEST_CASE("sandbox: los argumentos de bwrap y su orden", "[sandbox]") {
 TEST_CASE("sandbox: qué se monta en un proyecto", "[sandbox]") {
     const project_root_test::Project project;
     const fs::path home = project.temp.path() / "home";
-    for (const char* dir : {".ssh", ".claude", ".config/gh", ".cargo"}) {
+    const std::vector<std::string> agents{".codex", ".gemini", ".local/share/opencode",
+                                          ".config/opencode", ".config/rclone"};
+    const std::vector<std::string> histories{".bash_history", ".zsh_history",
+                                             ".local/share/fish/fish_history", ".python_history"};
+    for (const char* dir : {".ssh", ".claude", ".config/gh", ".cargo", ".local/share/fish"}) {
         fs::create_directories(home / dir);
+    }
+    for (const std::string& dir : agents) {
+        fs::create_directories(home / dir);
+    }
+    for (const std::string& file : histories) {
+        write_file(home / file, "x");
     }
     for (const char* file : {".claude.json", ".cargo/credentials.toml", ".bashrc"}) {
         write_file(home / file, "x");
@@ -211,11 +221,19 @@ TEST_CASE("sandbox: qué se monta en un proyecto", "[sandbox]") {
     CHECK(hides(home / ".claude.json", false));
     CHECK(hides(home / ".config/gh", true));
     CHECK(hides(home / ".cargo/credentials.toml", false));
+    for (const std::string& dir : agents) {
+        CAPTURE(dir);
+        CHECK(hides(home / dir, true));
+    }
+    for (const std::string& file : histories) {
+        CAPTURE(file);
+        CHECK(hides(home / file, false));
+    }
     CHECK(hides(project.moss, true));
     CHECK(hides(project.proy / ".env", false));
     CHECK(hides(project.proy / "sub" / ".ENV", false)); // Sin '/': a cualquier nivel.
     CHECK(hides(project.proy / "secretos", true));
-    CHECK(locked.hidden.size() == 9);
+    CHECK(locked.hidden.size() == 9 + agents.size() + histories.size());
     CHECK(locked.own == std::vector<fs::path>{base / "sub"}); // Si no, se movería con su .ENV.
     CHECK(locked.read_only == std::vector<fs::path>{base / ".git"}); // .moss no existe.
 

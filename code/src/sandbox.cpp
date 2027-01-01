@@ -54,7 +54,18 @@ constexpr auto kPrivate = std::to_array<std::string_view>({
     // Los datos de las aplicaciones de Snap y Flatpak: entre ellas, los navegadores.
     "snap",
     ".var/app",
+    // Otros agentes: credenciales y conversaciones.
     ".claude*",
+    ".codex",
+    ".gemini",
+    ".local/share/opencode",
+    ".config/opencode",
+    ".config/rclone",
+    // Los historiales suelen traer contraseñas y tokens escritos a mano.
+    ".bash_history",
+    ".zsh_history",
+    ".local/share/fish/fish_history",
+    ".python_history",
     ".Xauthority",
 });
 
