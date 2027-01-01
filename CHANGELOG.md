@@ -5,6 +5,13 @@ Cada versión, con lo que trae para quien la instala. De aquí salen las notas
 del GitHub Release (`tools/release-notes.sh`, `guias/17-empaquetado.md`). El
 detalle de cada hito está en `guias/HISTORIAL.md`.
 
+## Sin publicar
+
+- **Moss Code edita archivos** (`moss code`): crea y cambia archivos del
+  proyecto y te enseña cada cambio antes de aplicarlo. Modos Preguntar,
+  Aceptar ediciones y Plan (Shift+Tab), reglas por proyecto en `.moss/` y
+  `/deshacer`. Nunca escribe fuera del proyecto, en `.git` ni en `.moss`.
+
 ## 1.0.0
 Primera versión estable de Moss
 

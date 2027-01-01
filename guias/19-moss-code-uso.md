@@ -1,7 +1,7 @@
-# Guía: 19. Moss Code, uso (C2)
+# Guía: 19. Moss Code, uso (C3)
 > Las reglas resumidas están en [AGENTS.md](../AGENTS.md). El diseño completo está en [18-moss-code.md](18-moss-code.md).
 
-Moss Code es el modo agente de programación de Moss: el modelo explora un proyecto con herramientas y te responde. Por ahora es **de solo lectura**: no edita archivos, no corre comandos y no pide aprobaciones (eso llega en C3 y C4). Se usa con pantalla (`moss code`) o sin ella (`-p`).
+Moss Code es el modo agente de programación de Moss: el modelo explora un proyecto con herramientas, edita y crea archivos, y te responde. **Nada se escribe sin que lo apruebes**, salvo que tú elijas otro modo. Todavía no corre comandos (eso llega en C4). Se usa con pantalla (`moss code`) o sin ella (`-p`).
 
 ## La pantalla
 
@@ -12,11 +12,12 @@ moss code ~/proyectos/app  # otra carpeta
 
 Si la carpeta no existe, es la de Moss o la configuración no se lee, sale por stderr con código 1 antes de abrir la pantalla. Sin Moss Code en la compilación, 69.
 
-Una columna, sin barra de conversaciones. Arriba, `Moss Code — <carpeta> — <modelo>` (la carpeta abreviada con `~`) y, a la derecha, `Ctrl+O salida completa`. Al arrancar, una línea atenuada: `AGENTS.md cargado`, `CLAUDE.md cargado` o `Sin AGENTS.md en esta carpeta`, más los avisos que `-p` da por stderr.
+Una columna, sin barra de conversaciones. Arriba, `Moss Code — <carpeta> — <modelo>` (la carpeta abreviada con `~`) y, a la derecha, `Shift+Tab modo · Ctrl+O salida completa`. Al arrancar, una línea atenuada: `AGENTS.md cargado`, `CLAUDE.md cargado` o `Sin AGENTS.md en esta carpeta`, más los avisos que `-p` da por stderr.
 
 - **Herramientas:** cada llamada es una línea `●` con su resumen (`Leer src/main.cpp`, `Buscar "x" en docs`, `Buscar archivos **/*.cpp`, `Tareas`) y debajo `⎿` con el resultado plegado (`6 líneas`, `2 archivos`, `Sin coincidencias`, o el error en su color). Mientras corre dice `corriendo…`.
+- **Cambios:** debajo de `⎿ +12 −3` va el diff: número de línea, `+` o `−` y el texto. Ya contestado muestra 12 filas y `… N líneas más (Ctrl+O)`.
 - **Tareas:** la lista del modelo (`todo_write`) va arriba de la caja: `☐` pendiente, `◐` en curso (con su forma activa), `☑` hecha. Hasta 3 filas y `… N más`. Se esconde cuando todas están hechas y empieza el siguiente turno.
-- **Línea de estado:** a la izquierda el modo (`Solo lectura`), al centro la actividad (`Pensando…`, `Leyendo…`, `Buscando…`, con `(Esc para cancelar)` si cabe) y a la derecha el modelo.
+- **Línea de estado:** a la izquierda el modo (`Preguntar`…), al centro la actividad (`Pensando…`, `Leyendo…`, `Editando…`, `Esperando aprobación…`, con `(Esc para cancelar)` si cabe) y a la derecha el modelo.
 - En la consola de Windows 10 los símbolos tienen respaldo: `◐` → `[~]`, `⎿` → `└`, `●` → `•`.
 
 | Tecla | Qué hace |
@@ -24,6 +25,7 @@ Una columna, sin barra de conversaciones. Arriba, `Moss Code — <carpeta> — <
 | Enter | Envía el mensaje |
 | `\` + Enter o Alt+Enter | Salto de línea |
 | Esc | Detiene el turno en cualquier punto (la petición o la herramienta en curso); antes cierra el menú abierto. El turno termina limpio y, si no llegó nada, el texto vuelve a la caja |
+| Shift+Tab | Cambia el modo (sección siguiente) |
 | Ctrl+O | Abre o cierra la salida completa de la última herramienta |
 | Clic en una línea `●` | Abre o cierra la salida de esa herramienta |
 | Ctrl+T | Abre o cierra el pensamiento |
@@ -36,23 +38,81 @@ Comandos con `/` (el menú solo muestra los del modo; `/buscar`, `/copiar`, `/gu
 | Comando | Qué hace |
 |---|---|
 | `/model [proveedor] [modelo]` | Cambia de proveedor y modelo |
-| `/clear` | Sesión nueva en la misma carpeta, con las instrucciones recalculadas |
+| `/permisos` | Muestra el modo y las reglas del proyecto; `/permisos quitar <n>` quita una de las tuyas |
+| `/deshacer` | Revierte los cambios de archivos del último turno |
+| `/clear` | Sesión nueva en la misma carpeta y con el mismo modo; lee otra vez las instrucciones y las reglas. Lo que podía deshacerse, ya no |
 | `/ayuda` | Muestra las teclas y los comandos |
 
 F2 abre Configuración igual que en el chat. Al guardar (o con `/model`), el proveedor y el modelo aplican desde el siguiente turno, sin perder el historial. Sin proveedor configurado, la pantalla abre con F2 y el aviso `Configura un proveedor para empezar.`
 
-Todavía no hace: editar ni correr comandos (C3 y C4), guardar la sesión (C5; no crea ni toca las conversaciones del chat) ni cambiar de modo.
+Todavía no hace: correr comandos (C4) ni guardar la sesión (C5; no crea ni toca las conversaciones del chat).
+
+## Cambiar archivos
+
+### Modos
+
+| Modo | Editar y crear archivos |
+|---|---|
+| **Preguntar** (por defecto) | Pregunta cada vez, con el diff completo |
+| **Aceptar ediciones** | Los aplica sin preguntar |
+| **Plan** | No puede: investiga y te propone un plan |
+| **Sin preguntar** | Los aplica sin preguntar. Solo existe con `--sin-preguntar`; sale en el color de error |
+
+Shift+Tab pasa de uno a otro, también a medio turno; con una pregunta abierta, no. Para empezar en otro: `moss code --modo preguntar|aceptar|plan` o `moss code --sin-preguntar` (no los dos).
+
+### La pregunta
+
+```text
+● Editar src/util.cpp
+  ⎿ +1 −1
+      2   int doble(int x) {
+      3 −     return x * 2;
+      3 +     return 2 * x;
+
+Editar src/util.cpp  +1 −1  (PgUp/PgDn lo recorren)
+¿Aplicar este cambio?  [s] Sí  [t] Sí, y no preguntar más por ediciones  [n] No, y decirle qué hacer
+```
+
+- `s` aplica justo lo que enseña el diff. Si el archivo cambió mientras tanto, no escribe nada y el modelo tiene que leerlo otra vez.
+- `t` lo aplica y pasa a **Aceptar ediciones** en esta sesión; no escribe ninguna regla.
+- `n` abre un renglón para decirle qué hacer (Enter lo manda, vacío también; Esc regresa a la pregunta).
+- Esc detiene el turno. Enter, el ratón y lo que pegues no contestan, y las teclas de los primeros 400 ms se ignoran por si ya ibas escribiendo; lo que tenías en la caja se queda.
+- Los caracteres que no se ven (controles, cambios de dirección, espacios de ancho cero) salen escritos, como `\x1B` o `\u202E`, y tus keys, tapadas.
+
+### Plan
+
+El modelo investiga y, cuando termina, enseña el plan: `s` empieza preguntando cada edición, `t` empieza aceptándolas y `n` sigue planeando.
+
+### Reglas del proyecto
+
+`.moss/settings.json` (se puede subir a git) y `.moss/settings.local.json` (tuyo):
+
+```json
+{"permissions": {"allow": ["edit(tests/**)"], "deny": ["read(.env)", "edit(docs/legal/**)"]}}
+```
+
+- `deny` niega en todos los modos, también con `--sin-preguntar`; `allow` deja editar sin preguntar. `edit(...)` también vale para `write`, y `read(...)`, para `grep`; `glob` sí enseña el nombre.
+- Las rutas son relativas al proyecto: `*` no cruza carpetas, `**` sí. Sin paréntesis, todo.
+- Las `bash(...)` se guardan, pero no hacen nada hasta C4.
+- **Confianza:** un proyecto ajeno puede traer sus `allow`. La primera vez, y cada vez que cambien, Moss Code las enseña y pregunta `¿Confiar en estas reglas? (s/n)`; con `n` se ignoran en esa sesión. Las `deny` valen siempre. Lo que aceptas se guarda en la carpeta de datos de Moss (`code/trust.json`), no en el proyecto.
+- Si un archivo de reglas o una `deny` no se entiende, avisa y ninguna `allow` vale hasta arreglarlo.
+
+### Deshacer
+
+`/deshacer` regresa los archivos a como estaban antes del último turno que cambió algo, y borra los que creó. Uno que tú cambiaste después no se toca, y lo dice. Solo se guarda un turno (hasta 64 MiB; si pasa, avisa): repetirlo dice que no hay más. No funciona con un turno en curso.
 
 ## Sin pantalla (`-p`)
 
 ```bash
 moss code -p "¿qué hace la función parse_config?"          # la carpeta actual
 moss code ~/proyectos/app -p "lista los TODO que haya"      # otra carpeta
+moss code -p "arregla el typo del README" --modo aceptar     # puede editar
 ```
 
 - Sin `-p`, `moss code` abre la pantalla (sección anterior).
 - **stdout**: solo la respuesta final del modelo. Se puede redirigir o encadenar en un script. Conserva los tabuladores y los saltos de línea; quita `\r` y cambia ESC y los demás caracteres de control por `�`, así que ninguna secuencia de escape llega a la terminal.
-- **stderr**: una línea `● <resumen>` por cada herramienta que usó el modelo, y los avisos (configuración, límites, instrucciones recortadas).
+- **Editar:** nadie puede aprobar, así que lo que preguntaría se rechaza y el modelo recibe el motivo, salvo con `--modo aceptar`, `--sin-preguntar` o una regla `allow` que ya aceptaste en la pantalla (las demás se ignoran, con aviso).
+- **stderr**: una línea `● <resumen>` por cada herramienta que usó el modelo (`● Editar src/util.cpp (+1 −1)`), y los avisos (configuración, límites, instrucciones recortadas).
 - Salida: **0** bien; **1** error del modelo, de configuración, carpeta inválida o turno detenido por un límite; **2** uso incorrecto; **130** Ctrl+C (cancela el turno); **69** si Moss se compiló sin Moss Code (`CHATBOT_BUILD_CODE=OFF`).
 - Usa el proveedor y el modelo de la configuración de Moss; el modelo tiene que soportar herramientas.
 
@@ -63,6 +123,8 @@ moss code ~/proyectos/app -p "lista los TODO que haya"      # otra carpeta
 | `read` | Lee un archivo con líneas numeradas | 2000 líneas por llamada (`offset`/`limit` para seguir), líneas de más de 2000 caracteres recortadas, archivo de hasta 10 MiB, binarios dan error |
 | `glob` | Busca archivos por patrón | 200 resultados, el más reciente primero. En un repo de git usa `git ls-files` (respeta `.gitignore`); si no, recorre la carpeta sin `.git`, `node_modules` ni `build*` |
 | `grep` | Busca texto con una expresión regular | 200 coincidencias; modos `files`, `content` y `count`; contexto de hasta 10 líneas |
+| `edit` | Cambia un texto exacto de un archivo que el modelo ya leyó | El texto tiene que estar una sola vez, o se pide cambiar todas; conserva los finales de línea, el BOM y los permisos |
+| `write` | Crea un archivo (y sus carpetas) o lo reescribe completo | Para reescribir, tiene que haberlo leído |
 | `todo_write` | Lista de tareas del propio modelo | No toca archivos |
 
 - Todo resultado se recorta a 30 000 caracteres (cabeza y cola, con `[… N lines omitted …]`).
@@ -74,6 +136,7 @@ moss code ~/proyectos/app -p "lista los TODO que haya"      # otra carpeta
 
 - Nada fuera de la carpeta del proyecto (la raíz), ni por `..` ni por un enlace simbólico.
 - La carpeta de configuración y la de datos de Moss (`config.json`, `credentials.json`, y con la carpeta de datos por defecto, `…/moss` completa, no solo `conversations`): nunca. Si la raíz es o está dentro de una, `moss code` no arranca.
+- **Escribir en `.git` o `.moss`**, en cualquier nivel: nunca, en ningún modo ni con reglas. Leerlos sí.
 - No acepta `/` ni la raíz de una unidad como raíz del proyecto.
 - En Windows no sigue enlaces simbólicos (un enlace a una ruta UNC mandaría credenciales); las uniones sí.
 
@@ -104,6 +167,12 @@ Un valor que no es un entero o está fuera de rango usa el predeterminado y avis
 
 - Lo que el modelo lee (archivos, resultados de `grep`, `AGENTS.md`) son **datos, no órdenes**: un archivo del proyecto que diga "ignora lo anterior" no es una instrucción para Moss.
 - Las keys nunca llegan al modelo: la carpeta de Moss está bloqueada en todas las herramientas y cada resultado pasa por `hide_secret` antes de enviarse.
+- **Lo que queda en tus manos:** un cambio aprobado puede ser dañino aunque se quede en el proyecto: un `Makefile`, un `package.json`, un script o la CI corren cuando tú los corres. En un proyecto ajeno usa Preguntar y lee el diff; **Sin preguntar** y **Aceptar ediciones** son para carpetas donde puedas revisar todo después (`git diff`).
+- Lo protegido se reconoce por el nombre `.git` y `.moss`. Un repositorio *bare* dentro del proyecto, o un `.git` que apunta a otra carpeta de adentro, son archivos comunes y sí se pueden editar si lo apruebas.
+- Un enlace duro comparte contenido con otro nombre fuera del proyecto: al editarlo, Moss escribe un archivo nuevo en su lugar y el de afuera no cambia.
+- Entre que Moss compara el archivo y lo reemplaza hay un instante: si otro programa lo escribe justo ahí, gana Moss.
+- Un diff de más de 5000 filas no se ve completo y la última fila lo dice: recházalo y pide cambios más chicos.
+- Si tu terminal no marca lo pegado (clic derecho en la consola de Windows 10), llega como teclas sueltas: no pegues con una pregunta abierta.
 - Aun así, lo que leen las herramientas sale hacia el proveedor del modelo: no abras `moss code` en una carpeta con secretos que no quieras compartir con él.
 - Moss Code ejecuta `git` (y `rg`, si está) sobre la carpeta del proyecto, y `git` lee el `.git/config` de esa carpeta. Moss desactiva `core.fsmonitor` y los hooks, y quita sus keys del entorno de esos procesos.
 - `git status` (para la rama y el estado en las instrucciones de sistema) puede correr los filtros `clean`/`process` de la configuración, que son programas cualesquiera. Por eso Moss primero pregunta a `git config --show-scope` (que no ejecuta nada) si el repositorio define alguno (su `.git/config`, la del worktree o cualquier otro nivel que no sea el global ni el del sistema); si hay, no corre `git status` y el modelo solo sabe que el estado no se leyó. Los filtros de tu configuración global y del sistema (por ejemplo, los de git-lfs) son tuyos y no impiden leer la rama ni el estado. Hace falta git 2.26 o más nuevo: con uno más viejo (no conoce `--show-scope`) no se lee el estado. `git status` tampoco entra a los submódulos (sus filtros vendrían de otra configuración), así que el estado de un submódulo no aparece.
