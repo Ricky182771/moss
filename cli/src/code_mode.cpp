@@ -85,11 +85,12 @@ bool is_hidden(std::uint32_t code) {
         std::uint32_t first;
         std::uint32_t last;
     };
-    constexpr std::array<Range, 20> kHidden{{
+    constexpr std::array<Range, 23> kHidden{{
         {0x00A0, 0x00A0}, {0x00AD, 0x00AD}, {0x034F, 0x034F},   {0x061C, 0x061C},
         {0x115F, 0x1160}, {0x17B4, 0x17B5}, {0x180B, 0x180F},   {0x2000, 0x200F},
         {0x2028, 0x202F}, {0x205F, 0x206F}, {0x3164, 0x3164},   {0xE000, 0xF8FF},
         {0xFE00, 0xFE0F}, {0xFEFF, 0xFEFF}, {0xFFA0, 0xFFA0},   {0xFFF0, 0xFFFB},
+        {0x1680, 0x1680}, {0x2800, 0x2800}, {0x3000, 0x3000},
         {0x1BCA0, 0x1BCA3}, {0x1D173, 0x1D17A}, {0xE0000, 0xE0FFF}, {0xF0000, 0x10FFFF},
     }};
     return std::any_of(kHidden.begin(), kHidden.end(), [code](const Range& range) {
@@ -101,7 +102,7 @@ bool is_hidden(std::uint32_t code) {
 bool joins_emoji(std::uint32_t code, std::uint32_t previous) {
     constexpr std::uint32_t kSelector = 0xFE0F;
     constexpr std::uint32_t kJoiner = 0x200D;
-    const bool after_symbol = (previous >= 0x203C && previous <= 0x3299) ||
+    const bool after_symbol = (previous >= 0x203C && previous <= 0x2BFF && previous != 0x2800) ||
                               (previous >= 0x1F000 && previous < 0x20000) || previous == kSelector;
     return after_symbol && ((code == kSelector && previous != kSelector) || code == kJoiner);
 }
@@ -543,6 +544,7 @@ void CodeMode::ask_approval() {
     }
     ToolLine& line = tool_entry(pending->call.index, pending->call.name).tool;
     line.asking = true;
+    line.result = "Esperando tu respuesta";
     CodeQuestion question;
     if (pending->change != nullptr) {
         line.diff = diff_rows(*pending->change, code_secrets(session_.config(), code_paths(env_)));

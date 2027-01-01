@@ -223,7 +223,10 @@ TEST_CASE("la carpeta a la que lleva un enlace .moss o .git tampoco se escribe",
     fixture.file("sub/repo/config", "[core]");
     project_root_test::symlink_or_skip("docs", fixture.project.proy / ".moss");
     project_root_test::symlink_or_skip("repo", fixture.project.proy / "sub" / ".git");
-    for (const char* path : {"docs/settings.json", "docs/nuevo.json", "sub/repo/config"}) {
+    fixture.file("datos/git/hooks/x", "");
+    project_root_test::symlink_or_skip("datos/git", fixture.project.proy / ".git");
+    for (const char* path : {"docs/settings.json", "docs/nuevo.json", "sub/repo/config",
+                             "datos/git/hooks/post-commit"}) {
         INFO(path);
         CHECK(decide(PermissionEngine{}, fixture, PermissionMode::NoQuestions, "write", path) ==
               kDeny);
@@ -302,6 +305,11 @@ TEST_CASE("una regla deny rota apaga lo que permite sin preguntar", "[permisos]"
         project_root_test::symlink_or_skip("../docs/reglas.json",
                                            fixture.project.proy / ".moss" / "settings.json");
         warning = ".moss/settings.json: no se pudo leer";
+    }
+    SECTION("una deny sobre un enlace roto") {
+        write_rules(fixture, {"edit"}, {"edit(.env)"});
+        project_root_test::symlink_or_skip("falta.env", fixture.project.proy / ".env");
+        warning = "nombra un enlace roto";
     }
     SECTION("es una carpeta") {
         fs::create_directories(fixture.project.proy / ".moss" / "settings.json");

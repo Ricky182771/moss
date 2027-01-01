@@ -654,6 +654,7 @@ TEST_CASE("plan: se enseña, [n] sigue planeando y [s] empieza", "[code_screen][
     h.ask("planea");
     CHECK(shows(h.draw(), "¿Empezar con este plan?"));
     CHECK(shows(h.draw(), "Mi plan"));
+    CHECK(shows(h.draw(), "⎿ Esperando tu respuesta"));
     (void)h.key("n");
     (void)h.event(ftxui::Event::Return);
     h.wait_question();

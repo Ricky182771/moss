@@ -79,22 +79,23 @@ std::optional<ordered_json> parse_settings(const std::string& text) {
 }
 
 /// Un patrón de ruta sin comodines que nombra un enlace: la ruta real, relativa a la raíz; si no,
-/// vacío.
-std::string link_target(const ProjectRoot& root, std::string_view rule) {
+/// vacío. nullopt si el enlace está roto: no se sabe qué hay que negar.
+std::optional<std::string> link_target(const ProjectRoot& root, std::string_view rule) {
     const std::optional<RuleParts> parts = parse_rule(rule);
     if (!parts || !parts->pattern || parts->tool == "bash") {
-        return {};
+        return std::string{};
     }
     std::string path = *parts->pattern;
     if (path.ends_with("/**")) {
         path.resize(path.size() - 3);
     }
     if (path.find_first_of("*?[{\\") != std::string::npos) {
-        return {};
+        return std::string{};
     }
     const ResolvedPath resolved = root.resolve(path);
-    if (!std::holds_alternative<fs::path>(resolved)) {
-        return {};
+    if (const auto* error = std::get_if<PathError>(&resolved)) {
+        return error->kind == PathErrorKind::Unresolvable ? std::nullopt
+                                                          : std::optional{std::string{}};
     }
     std::string target =
         generic_text(std::get<fs::path>(resolved).lexically_relative(root.path()));
@@ -120,6 +121,11 @@ void load_file(const ProjectRoot& root, RuleSource source, PermissionSettings& s
     if (!parsed) {
         warn("no es JSON válido o repite una llave.", true);
         return;
+    }
+    for (const auto& [key, value] : parsed->items()) {
+        if (key != "permissions") {
+            warn("la llave " + in_quotes(key) + " no se conoce y se ignora.", false);
+        }
     }
     const auto permissions = parsed->find("permissions");
     if (permissions == parsed->end()) {
@@ -147,8 +153,12 @@ void load_file(const ProjectRoot& root, RuleSource source, PermissionSettings& s
                      deny);
                 continue;
             }
-            settings.rules.push_back(
-                PermissionRule{rule, deny, source, deny ? link_target(root, rule) : std::string{}});
+            const std::optional<std::string> target =
+                deny ? link_target(root, rule) : std::string{};
+            if (!target) {
+                warn("la regla deny " + in_quotes(rule) + " nombra un enlace roto.", true);
+            }
+            settings.rules.push_back(PermissionRule{rule, deny, source, target.value_or("")});
         }
     }
 }

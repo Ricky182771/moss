@@ -393,16 +393,21 @@ std::optional<PathError> ProjectRoot::check_writable(const fs::path& resolved) c
     }
     // Y por identidad: un .git o .moss que es un enlace a esta carpeta, o un sistema de archivos
     // con otro nombre para la misma (vfat: GIT~1).
+    std::vector<std::pair<Identity, std::string_view>> found; // Los de cada nivel, desde la raíz.
     fs::path current = root_;
     for (const fs::path& part : resolved.lexically_relative(root_)) {
-        const fs::path parent = current;
+        for (const std::string_view name : kProtectedNames) {
+            if (const std::optional<Identity> id = identity(current / from_utf8(name))) {
+                found.emplace_back(*id, name);
+            }
+        }
         current /= part;
         const std::optional<Identity> id = identity(current);
         if (!id) {
             break; // Aún no existe, ni lo que sigue.
         }
-        for (const std::string_view name : kProtectedNames) {
-            if (identity(parent / from_utf8(name)) == id) {
+        for (const auto& [protected_id, name] : found) {
+            if (protected_id == *id) {
                 return protected_path(name);
             }
         }

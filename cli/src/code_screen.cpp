@@ -254,7 +254,8 @@ ftxui::Element CodeScreen::render() {
         render_task_list(mode_.tasks(), width, palette_),
         std::move(menu),
         asking ? render_question(width) : ftxui::emptyElement(),
-        ftxui::hbox({ftxui::text(draft_.has_value() ? "Motivo: " : "> ") | ftxui::bold | palette_.ink(&Theme::user_label),
+        ftxui::hbox({ftxui::text(draft_.has_value() ? "Motivo: " : "> ") | ftxui::bold |
+                         palette_.ink(&Theme::user_label),
                      input_area_->Render()}),
     });
 }
