@@ -17,8 +17,11 @@ Solo biblioteca estandar.
 """
 import json
 import os
+import select
 import shutil
+import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -374,6 +377,93 @@ def run_acceptance(moss, script, row):
         shutil.rmtree(work, ignore_errors=True)
 
 
+def alive_in(folder):
+    """Los procesos cuya carpeta es folder: {pid: linea de comandos}."""
+    found = {}
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if os.readlink(proc / "cwd") == str(folder):
+                found[int(proc.name)] = text_of((proc / "cmdline").read_bytes()).replace("\0", " ")
+        except OSError:
+            pass
+    return found
+
+
+def drain(master, seconds):
+    """Lee lo que moss dibuja, como lo haria la terminal: si nadie lo lee, se queda escribiendo."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if select.select([master], [], [], 0.05)[0]:
+            os.read(master, 65536)
+
+
+def run_closed(moss, screen):
+    """Moss termina (SIGTERM, o se cierra la terminal) con un comando sin aislar corriendo, que
+    ademas ignora las senales: no queda vivo."""
+    import fcntl
+    import pty
+    import termios
+    work = Path(tempfile.mkdtemp(prefix="moss-code-e2e-"))
+    server = child = master = None
+    try:
+        port = free_port()
+        env = isolated_env(work, port)
+        bin_dir = portable_copy(moss, work)
+        (bin_dir / "datos" / "config.json").write_text('{"code": {"sandbox": {"mode": "off"}}}')
+        project = work / "proyecto"
+        shutil.copytree(PROJECT, project)
+        (project / "terco.sh").write_text(
+            "trap '' HUP TERM\ntouch listo\nwhile :; do sleep 0.1; done\n")
+        server = start_server(work, env, port, "code-largo.json", work / "peticiones.jsonl")
+        argv = [str(bin_dir / moss.name), "code", str(project), "--sin-preguntar"]
+        if screen:
+            pid, master = pty.fork()
+            if pid == 0:
+                os.execve(argv[0], argv, {**env, "TERM": "xterm-256color"})
+            child = pid
+            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+            drain(master, 2)
+            os.write(master, b"corre")
+            drain(master, 1)
+            os.write(master, b"\r")
+        else:
+            process = subprocess.Popen(argv + ["-p", "corre"], env=env, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            child = process.pid
+        end = time.monotonic() + LIMIT
+        while not (project / "listo").exists():
+            if time.monotonic() > end:
+                raise Fail("el comando no arranco")
+            if screen:
+                drain(master, 0.05)
+            else:
+                time.sleep(0.05)
+        if screen:
+            os.close(master)
+            master = None
+        else:
+            os.kill(child, signal.SIGTERM)
+        end = time.monotonic() + 10
+        while os.waitpid(child, os.WNOHANG)[0] == 0:
+            if time.monotonic() > end:
+                raise Fail("moss no termino")
+            time.sleep(0.05)
+        child = None
+        left = alive_in(project)
+        if left:
+            raise Fail("quedaron vivos: %s" % list(left.values()))
+    finally:
+        if child is not None:
+            os.kill(child, signal.SIGKILL)
+        if master is not None:
+            os.close(master)
+        if server is not None:
+            stop(server)
+        for pid in alive_in(work / "proyecto"):
+            os.kill(pid, signal.SIGKILL)
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def run_case(moss, case):
     work = Path(tempfile.mkdtemp(prefix="moss-code-e2e-"))
     server = None
@@ -435,6 +525,10 @@ def main():
                 print("   SALTADO: bwrap no arranca aqui")
                 continue
             run_case(moss, case)
+        for screen in (False, True) if LINUX else ():
+            print("== se cierra %s con un comando corriendo" % ("la terminal" if screen else "moss -p"),
+                  flush=True)
+            run_closed(moss, screen)
         for script, row in ACCEPTANCE if LINUX else []:
             print("== aceptacion: %s" % script, flush=True)
             run_acceptance(moss, script, row)

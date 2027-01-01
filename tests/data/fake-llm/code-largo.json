@@ -1,0 +1,4 @@
+[
+  {"reasoning": "Corro algo.", "tool_calls": [{"id": "call_0_bash", "name": "bash", "arguments": {"command": "sh terco.sh", "description": "Una prueba"}}]},
+  {"content": "No llega."}
+]

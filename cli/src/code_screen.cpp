@@ -6,6 +6,7 @@
 #include "code_command.h"
 #include "command_menu_view.h"
 #include "input_edit.h"
+#include "interrupt.h"
 #include "markdown_view.h"
 #include "model_picker_view.h"
 #include "status_line.h"
@@ -198,7 +199,8 @@ ftxui::Element CodeScreen::render() {
 
     const CodeStatus status = mode_.status();
     StatusZones zones;
-    zones.left = {status.mode + (status.alert.empty() ? "" : " · " + status.alert), palette_.ink(status.warn ? &Theme::error : &Theme::notice)};
+    zones.left = {status.mode + (status.alert.empty() ? "" : " · " + status.alert),
+                  palette_.ink(status.warn ? &Theme::error : &Theme::notice)};
     zones.activity = status.activity;
     zones.hint = std::string{kCancelHint};
     if (!flash_.empty()) {
@@ -456,6 +458,7 @@ bool CodeScreen::handle_event(ftxui::Event event) {
 }
 
 int run_code_screen(const CommandLine& line) {
+    const InterruptGuard guard; // Hasta que CodeMode detenga el comando en curso.
     // Se destruye al último: CodeMode (su hilo usa post) y lo de F2 se destruyen antes. Construir
     // la App no toca la terminal; Loop sí.
     ftxui::App app = ftxui::App::Fullscreen();
