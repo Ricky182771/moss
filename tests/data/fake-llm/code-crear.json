@@ -1,0 +1,4 @@
+[
+  {"reasoning": "Creo el archivo y su carpeta.", "tool_calls": [{"id": "call_0_write", "name": "write", "arguments": {"path": "docs/notas/nueva.md", "content": "# Notas\n\nÑandú.\n"}}]},
+  {"content": "Creé las notas."}
+]
