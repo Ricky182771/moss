@@ -8,7 +8,14 @@ else()
     set(CHATBOT_PROCESS_SOURCE src/child_process_posix.cpp)
 endif()
 
-add_library(chatbot_process STATIC ${CHATBOT_PROCESS_SOURCE})
+# Los comandos de Moss Code: solo Linux (Termux dice Android).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(CHATBOT_COMMAND_SOURCE src/command_linux.cpp)
+else()
+    set(CHATBOT_COMMAND_SOURCE src/command_none.cpp)
+endif()
+
+add_library(chatbot_process STATIC ${CHATBOT_PROCESS_SOURCE} ${CHATBOT_COMMAND_SOURCE})
 add_library(chatbot::process ALIAS chatbot_process)
 target_compile_features(chatbot_process PUBLIC cxx_std_20)
 target_include_directories(chatbot_process PUBLIC

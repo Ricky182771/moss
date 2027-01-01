@@ -45,6 +45,7 @@ TEST_CASE("run_process: en Windows no lanza nada", "[process]") {
     }
     CHECK(run_process({"cmd", "/c", "echo"}).status == ProcessResult::Status::Failed);
     CHECK(run_command({"cmd", "/c", "echo"}, {}).status == CommandResult::Status::Failed);
+    CHECK_FALSE(chatbot::process::commands_supported());
     CHECK_FALSE(find_in_path("cmd").has_value());
 }
 
@@ -306,9 +307,11 @@ TEST_CASE("run_command: salida junta en orden, código y carpeta", "[command]") 
     CHECK(result.head == expected); // También bytes que no son UTF-8.
     CHECK(result.tail.empty());
     CHECK(result.dropped == 0);
-    CHECK_FALSE(result.background_killed);
+    CHECK_FALSE(result.background_left);
     CHECK(pieces == expected);
     CHECK(run_command({"/no/existe/x"}, {}).status == CommandResult::Status::NotFound);
+    options.directory = "/no/existe";
+    CHECK(bash("echo x", options).status == CommandResult::Status::Failed);
 }
 
 TEST_CASE("run_command: muerto por una señal", "[command]") {
@@ -341,7 +344,7 @@ TEST_CASE("run_command: el tiempo y la cancelación matan al hijo y al nieto", "
     options.directory = dir.string();
     const std::string script = "(sleep 300 & echo $! > nieto; wait) & "
                                "while [ ! -s nieto ]; do sleep 0.01; done; "
-                               "echo $$ $! $(cat nieto) > pids; echo antes; wait";
+                               "echo antes; echo $$ $! $(cat nieto) > pids; wait";
     SECTION("tiempo") {
         options.timeout = 2500ms;
         const CommandResult result = bash(script, options);
@@ -388,10 +391,10 @@ TEST_CASE("run_command: un script que ignora SIGTERM", "[command]") {
     const auto elapsed = std::chrono::steady_clock::now() - cancelled;
     CHECK(result.status == CommandResult::Status::Cancelled);
     CHECK(all_dead(pids));
-    if (kill) {
-        chatbot_test::report_latency("matar un comando al cerrar", elapsed);
-    } else {
-        CHECK(elapsed >= 1900ms); // Tuvo sus 2 s.
+    chatbot_test::report_latency(kill ? "matar un comando al cerrar" : "cancelar uno terco",
+                                 elapsed);
+    if (!kill) {
+        CHECK(elapsed >= 1400ms); // Tuvo su tiempo para salir.
     }
 }
 
@@ -403,7 +406,9 @@ TEST_CASE("run_command: lo que queda en segundo plano se mata", "[command]") {
     const std::string script =
         GENERATE(as<std::string>{}, "sleep 300 & echo $! > pids; echo listo",
                  "sleep 300 > /dev/null 2>&1 & echo $! > pids; echo listo",
-                 "set -m; sleep 300 & echo $! > pids; echo listo");
+                 "set -m; sleep 300 & echo $! > pids; echo listo",
+                 // Uno en otro grupo que crea procesos sin parar.
+                 "set -m; (while :; do sleep 300 & done) & echo $! > pids; echo listo");
     INFO(script);
     const auto started = std::chrono::steady_clock::now();
     const CommandResult result = bash(script, options);
@@ -412,8 +417,27 @@ TEST_CASE("run_command: lo que queda en segundo plano se mata", "[command]") {
     CHECK(result.status == CommandResult::Status::Exited);
     CHECK(result.exit_code == 0);
     CHECK(result.head == "listo\n");
-    CHECK(result.background_killed);
+    CHECK(result.background_left);
     CHECK(all_dead(wait_for_line(dir.path() / "pids")));
+}
+
+TEST_CASE("run_command: un nieto con setsid se escapa, pero no lo cuelga", "[command]") {
+    const chatbot_test::ScopedTempDir dir;
+    CommandOptions options;
+    options.directory = dir.string();
+    const auto started = std::chrono::steady_clock::now();
+    const CommandResult result =
+        bash("setsid sh -c 'echo $$ > pids; exec sleep 20' & "
+             "while [ ! -s pids ]; do sleep 0.01; done; echo listo",
+             options);
+    chatbot_test::report_latency("comando con un nieto que se escapa",
+                                 std::chrono::steady_clock::now() - started);
+    CHECK(result.status == CommandResult::Status::Exited);
+    CHECK(result.head == "listo\n");
+    CHECK(result.background_left);
+    const std::string pid = wait_for_line(dir.path() / "pids");
+    REQUIRE_FALSE(pid.empty());
+    CHECK(::kill(std::stoi(pid), SIGKILL) == 0); // La guía lo dice: sin bwrap no se persigue.
 }
 
 TEST_CASE("run_command: la salida enorme se acota y guarda el principio y el final", "[command]") {

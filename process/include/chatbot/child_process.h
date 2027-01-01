@@ -78,16 +78,17 @@ inline constexpr std::size_t kCommandKeep = 512 * 1024;
 
 struct CommandOptions {
     std::string directory; ///< Carpeta de trabajo (ruta absoluta); vacía, la de este proceso.
-    /// Al pasarse: SIGTERM al grupo, hasta 2 s para que salga y SIGKILL.
+    /// Al pasarse: SIGTERM al grupo, hasta 1.5 s para que salga y SIGKILL.
     std::chrono::milliseconds timeout{120000};
     /// Al cancelarse, lo mismo. Quien los pasa los mantiene vivos mientras corre.
     const CancelToken* cancel = nullptr;
-    /// Al cancelarse: SIGKILL ya, sin los 2 s (al cerrar la app).
+    /// Al cancelarse: SIGKILL ya, sin esa espera (al cerrar la app).
     const CancelToken* kill = nullptr;
     /// Como en ProcessOptions.
     std::vector<std::string> env_remove_prefixes{};
     std::map<std::string, std::string> env_set{};
-    /// Cada pedazo de salida conforme llega, desde el hilo que llamó a run_command.
+    /// Cada pedazo de salida conforme llega, desde el hilo que llamó a run_command; cada 20 ms sin
+    /// salida, uno vacío (para quien junta los avisos).
     std::function<void(std::string_view piece)> on_output{};
 };
 
@@ -98,13 +99,13 @@ struct CommandResult {
         TimedOut,  ///< Se pasó del tope y se mató.
         Cancelled, ///< Se canceló y se mató.
         NotFound,  ///< No existe el programa.
-        Failed,    ///< No se pudo lanzar (o en Windows).
+        Failed,    ///< No se pudo lanzar, no existe la carpeta o no es Linux.
     };
     Status status = Status::Failed;
     int exit_code = -1; ///< Solo con Exited.
     int signal = 0;     ///< Solo con Signaled.
-    /// Terminó, pero dejó procesos en segundo plano, que se mataron.
-    bool background_killed = false;
+    /// Terminó, pero dejó procesos en segundo plano. Se mataron, salvo el que llamó a setsid.
+    bool background_left = false;
     /// stdout y stderr juntos, en el orden en que llegaron: los primeros kCommandKeep bytes, los
     /// últimos y cuántos se tiraron entre los dos.
     std::string head;
@@ -116,9 +117,13 @@ struct CommandResult {
 /// que no tiene terminal que abrir para pedir una contraseña; stdin es /dev/null, stdout y stderr
 /// van al mismo pipe y no hereda ningún otro descriptor. Las señales van al grupo entero, y al
 /// terminar se mata lo que siga vivo en su sesión: si algo se queda con la salida abierta, espera
-/// como mucho 200 ms. Un nieto que llama a setsid se escapa. En Windows no lanza nada.
+/// como mucho 200 ms. Un nieto que llama a setsid se escapa. Donde commands_supported() es
+/// false no lanza nada.
 [[nodiscard]] CommandResult run_command(const std::vector<std::string>& argv,
                                         const CommandOptions& options);
+
+/// true en Linux: run_command funciona.
+[[nodiscard]] bool commands_supported();
 
 /// Un archivo normal (no carpeta) que se puede ejecutar. En Windows, false.
 [[nodiscard]] bool is_executable_file(const std::string& path);

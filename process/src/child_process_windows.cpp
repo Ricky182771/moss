@@ -12,11 +12,6 @@ ProcessResult run_process(const std::vector<std::string>& /*argv*/,
     return ProcessResult{};
 }
 
-CommandResult run_command(const std::vector<std::string>& /*argv*/,
-                          const CommandOptions& /*options*/) {
-    return CommandResult{};
-}
-
 bool is_executable_file(const std::string& /*path*/) {
     return false;
 }
