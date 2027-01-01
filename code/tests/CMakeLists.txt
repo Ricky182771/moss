@@ -1,5 +1,6 @@
 # Pruebas de chatbot_code, sin red. Usan los helpers de tests/.
 add_executable(chatbot_code_tests
+    test_change_tools.cpp
     test_code_limits.cpp
     test_code_session.cpp
     test_diff.cpp

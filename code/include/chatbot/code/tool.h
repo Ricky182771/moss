@@ -4,6 +4,7 @@
 #include "chatbot/cancel_token.h"
 #include "chatbot/chat_client.h"
 #include "chatbot/child_process.h"
+#include "chatbot/code/diff.h"
 #include "chatbot/code/project_root.h"
 
 #include <cstdint>
@@ -15,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace chatbot::code {
@@ -28,18 +30,31 @@ enum class ToolStatus {
     UnknownTool,      ///< El modelo pidió una herramienta que no está en el registro.
 };
 
+/// Un cambio de un archivo, validado y calculado pero sin escribir. Lo que enseña la aprobación
+/// (diff) y lo que escribe apply_change son los mismos bytes: diff.before es lo que tiene que
+/// haber en el disco y diff.after lo que queda.
+struct PreparedChange {
+    std::filesystem::path path; ///< Canónica, de ProjectRoot::resolve.
+    std::string shown;          ///< ProjectRoot::display(path).
+    bool creates = false;       ///< El archivo no existe.
+    FileDiff diff;
+};
+
 /// Resultado de una herramienta (sección 4).
 struct ToolResult {
     std::string text;    ///< Lo que recibe el modelo: en inglés, nunca vacío.
     std::string display; ///< Para la pantalla: español, una línea ("180 líneas"). Puede traer
                          ///< texto del modelo (una ruta): quien dibuja lo pasa por md::sanitize.
     ToolStatus status = ToolStatus::Ok;
+    /// El cambio que se escribió (edit y write); nullptr en lo demás y si no se escribió nada.
+    /// Trae el archivo sin ocultar las keys: quien lo dibuja pasa cada línea por hide_secret.
+    std::shared_ptr<const PreparedChange> change{};
 
     [[nodiscard]] bool is_error() const { return status != ToolStatus::Ok; }
 };
 
-/// Lo que anota read de un archivo leído bien: "leer antes de editar" (C3) lo compara con un
-/// read_file nuevo.
+/// Lo que anota read de un archivo leído bien, y edit y write del que escribieron: "leer antes de
+/// editar" lo compara con un read_file nuevo.
 struct ReadRecord {
     std::uint64_t size = 0;
     std::int64_t modified = 0;
@@ -79,11 +94,15 @@ struct ToolContext {
 /// Una herramienta; se define en src/ (usa nlohmann::json, dependencia privada).
 struct Tool;
 
+/// El cambio listo, o el resultado para el modelo si no hay nada que aplicar: un error, o que el
+/// archivo ya estaba así.
+using PrepareResult = std::variant<std::shared_ptr<const PreparedChange>, ToolResult>;
+
 /// Registro de herramientas: inmutable, se puede usar desde varios hilos. Nada lanza
 /// excepciones hacia fuera.
 class ToolRegistry {
 public:
-    /// Las herramientas del modo código: read, glob, grep y todo_write (C1).
+    /// Las herramientas del modo código: read, glob, grep, todo_write, edit y write.
     [[nodiscard]] static ToolRegistry standard();
 
     explicit ToolRegistry(std::vector<std::shared_ptr<const Tool>> tools)
@@ -101,6 +120,13 @@ public:
     [[nodiscard]] std::string summarize(std::string_view name,
                                         std::string_view raw_arguments) const;
 
+    /// true si la herramienta cambia archivos (edit y write): pasa por prepare y apply_change.
+    [[nodiscard]] bool changes_files(std::string_view name) const;
+
+    /// Lo que hace execute con una herramienta que cambia archivos, sin escribir todavía.
+    [[nodiscard]] PrepareResult prepare(std::string_view name, std::string_view raw_arguments,
+                                        ToolContext& context) const;
+
     /// Parsea raw_arguments, lo valida contra el esquema, ejecuta, y al resultado le aplica
     /// hide_secret (context.secrets) y cap_tool_output.
     [[nodiscard]] ToolResult execute(std::string_view name, std::string_view raw_arguments,
@@ -111,6 +137,11 @@ private:
 
     std::vector<std::shared_ptr<const Tool>> tools_;
 };
+
+/// Escribe change con ProjectRoot::write_file, si el archivo sigue como se preparó, y lo anota como
+/// leído. No mira context.cancel: una escritura empezada se termina. Resultado como el de execute.
+[[nodiscard]] ToolResult apply_change(std::shared_ptr<const PreparedChange> change,
+                                      ToolContext& context);
 
 } // namespace chatbot::code
 

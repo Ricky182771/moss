@@ -120,8 +120,11 @@ TEST_CASE("system prompt: el texto fijo está embebido y nombra las herramientas
     CHECK(contains(fixed, "Spanish"));
     CHECK_FALSE(contains(fixed, "\r"));
     const auto specs = chatbot::code::ToolRegistry::standard().specs();
-    REQUIRE(specs.size() == 4);
+    REQUIRE(specs.size() == 6);
     for (const auto& spec : specs) {
+        if (spec.name == "edit" || spec.name == "write") {
+            continue; // El texto las nombra cuando el ciclo las use.
+        }
         INFO(spec.name);
         CHECK(contains(fixed, "`" + spec.name + "`"));
     }
