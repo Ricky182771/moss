@@ -217,7 +217,7 @@ Result<CodeProject> open_code_project(const std::string& folder, const CodePaths
     std::vector<std::string> notices;
     if (!paths.home.empty() && root.value().is_same_directory(paths.home)) {
         notices.emplace_back("Aviso: la carpeta del proyecto es tu carpeta personal; el modelo "
-                             "podrá leer todo lo que hay en ella.");
+                             "podrá leer todo lo que hay en ella, y los comandos, cambiarlo.");
     }
 
     // Límites e instrucciones personales (junto a config.json).

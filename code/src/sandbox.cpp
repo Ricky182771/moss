@@ -42,10 +42,16 @@ constexpr auto kPrivate = std::to_array<std::string_view>({
     ".cargo/credentials*",
     ".password-store",
     ".local/share/keyrings",
+    ".local/share/kwalletd",
     ".mozilla",
+    ".config/mozilla",
+    ".thunderbird",
     ".config/google-chrome*",
     ".config/chromium*",
     ".config/BraveSoftware",
+    // Los datos de las aplicaciones de Snap y Flatpak: entre ellas, los navegadores.
+    "snap",
+    ".var/app",
     ".claude*",
     ".Xauthority",
 });
@@ -143,6 +149,11 @@ std::vector<fs::path> private_paths(const SandboxSettings& settings, const std::
                 paths.push_back(std::move(path));
             }
         }
+    }
+    std::error_code error;
+    if (const char* agent = std::getenv("SSH_AUTH_SOCK");
+        agent != nullptr && fs::is_socket(path_of(agent), error)) {
+        paths.push_back(path_of(agent)); // Puede estar en la carpeta personal (1Password).
     }
     for (const std::string& text : settings.hidden) {
         if (std::optional<fs::path> path = expand(text, home)) {

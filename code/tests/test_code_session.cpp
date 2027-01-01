@@ -1628,7 +1628,7 @@ TEST_CASE("comandos: dos en una respuesta y el segundo rechazado", "[code_sessio
     h.finish_turn();
     CHECK(h.tool_contents() ==
           std::vector<std::string>{"(no output)\nExit code: 0",
-                                   "The user rejected this action. Reason: no hace falta Do not "
+                                   "The user rejected this action. Reason: no hace falta\nDo not "
                                    "run it in another form."});
     CHECK(project_root_test::disk(h.project.proy / "a.txt") == "a\n");
     CHECK_FALSE(std::filesystem::exists(h.project.proy / "b.txt"));

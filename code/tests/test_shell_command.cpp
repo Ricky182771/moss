@@ -191,7 +191,8 @@ TEST_CASE("lo que siempre pregunta", "[shell]") {
         "git filter-branch x", "git reflog expire --all", "git config user.name x",
         "git config --global alias.x '!ls'", "git config --unset x.y", "git config set a.b c",
         "git config -e", "git -c core.pager=x log", "git --exec-path=x log", "git -ca=b log",
-        "git rebase -x ls main", "git rebase --continue", "git rebase --skip",
+        "git log -1 --output=x", "git diff --output x", "git archive -o x HEAD",
+        "git format-patch -o x HEAD~1", "git rebase -x ls main", "git rebase --continue", "git rebase --skip",
         "git rebase --edit-todo", "git bisect run ls", "git submodule foreach ls",
         "git grep -O x", "git fetch --upload-pack=x y", "git clone 'ext::sh x'", "git pu*",
         "git switch -f x", "git update-ref -d x", "git remote set-url origin x", "git rm -rf x",
@@ -421,18 +422,25 @@ TEST_CASE("textos al azar: ni se cae, ni tarda, ni entiende de más", "[shell]")
         (void)always_ask_reason(text, parse_shell_command(text));
         (void)always_ask_reason(text + text + "$", std::nullopt);
     }
-    chatbot_test::report_latency("analizar textos al azar",
-                                 std::chrono::steady_clock::now() - started);
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started)
+            .count();
+    WARN("analizar textos al azar: " << ms << " ms");
+    CHECK(ms < 60000.0); // Solo dice que no se colgó.
+    if (chatbot_test::strict_performance()) {
+        CHECK(ms < 2000.0);
+    }
 }
 
 TEST_CASE("only_git: solo git, sin nada que pueda correr otra cosa", "[shell]") {
     using chatbot::code::only_git;
-    for (const char* text : {"git commit -m x", "git add . && git commit -m x", "cd sub && git add ."}) {
+    for (const char* text : {"git commit -m x", "git add . && git commit -m x", "git --no-pager log"}) {
         INFO(text);
         CHECK(only_git(text));
     }
     for (const char* text : {"cmake --build b && git add .", "env git add .", "./git add .",
-                             "git add $x", "git log | cat", ""}) {
+                             "git add $x", "git log | cat", "", "cd sub && git add .", "git -C sub status",
+                             "git --git-dir=x --work-tree=. status"}) {
         INFO(text);
         CHECK_FALSE(only_git(text));
     }

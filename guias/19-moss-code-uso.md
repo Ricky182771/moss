@@ -137,12 +137,12 @@ Comando de 1 línea  (PgUp/PgDn lo recorren)
 
 - `bash(comando)` es exactamente ese; `bash(prefijo:*)`, los que empiezan con esas palabras completas (`bash(git status:*)` no cubre `git statusx`); `bash` sola, todos.
 - En un comando compuesto (`a && b | c`), cada parte tiene que estar permitida. Para negar basta una, también dentro de `env`, `timeout`, `xargs` y parecidos.
-- Una regla que permite nunca cubre lo que Moss no puede analizar (`$`, comillas invertidas, `(…)`, `&`, ciclos, asignaciones) ni una redirección a un archivo. Después de un `cd` solo cuentan las de prefijo, y git pregunta: en otra carpeta, `make` o `bash build.sh` son otros archivos.
+- Una regla que permite nunca cubre lo que Moss no puede analizar (`$`, comillas invertidas, `(…)`, `&`, ciclos, asignaciones) ni una redirección a un archivo. Después de un `cd` solo cuentan las de prefijo, y git pregunta (también con `-C` o `--git-dir`): en otra carpeta, `make` o `bash build.sh` son otros archivos.
 - `/permisos quitar <n>` quita una de las tuyas.
 
 ### Los que siempre preguntan
 
-Aunque haya una regla y también en Sin preguntar (con `-p`, se rechazan): `sudo` y parecidos; lo de git que publica, tira trabajo o cambia su configuración (`push`, `reset --hard`, `clean -f`, `checkout` de archivos, `branch -D`, `stash drop`…, y los subcomandos que Moss no conoce); `rm` con `-r` o `-f`, `find -delete` o `-exec`, `shred`; `ssh`, `scp`, `gh` que cambia algo, `npm publish`; código bajado de internet que se ejecuta; `dd`, `mkfs`, `chmod -R`, `systemctl`, `crontab`, `kill`, `shutdown`; `docker`, `podman` y parecidos.
+Aunque haya una regla y también en Sin preguntar (con `-p`, se rechazan): `sudo` y parecidos; lo de git que publica, tira trabajo o cambia su configuración (`push`, `reset --hard`, `clean -f`, `checkout` de archivos, `branch -D`, `stash drop`…, y los subcomandos que Moss no conoce); `rm` con `-r` o `-f`, `find -delete` o `-exec`, `shred`; `ssh`, `scp`, `gh` que cambia algo, `npm publish`; lo que se baja con `curl` o `wget` y se ejecuta (`npx` y `uvx` no están en la lista); `dd`, `mkfs`, `chmod -R`, `systemctl`, `crontab`, `kill`, `shutdown`; `docker`, `podman` y parecidos.
 
 **Es una red de seguridad, no una garantía.** Un comando se puede escribir de mil formas, y un script del proyecto puede hacer cualquiera de esas cosas por dentro. Lo que de verdad protege es que leas lo que apruebas y el aislamiento.
 
@@ -152,7 +152,7 @@ Con [bubblewrap](https://github.com/containers/bubblewrap) instalado, lo que cor
 
 - Solo puede escribir en la carpeta del proyecto y en `~/.cache/ccache`. `.git` y `.moss` son de solo lectura; si lo permite una regla tuya y es solo git, `.git` sí se puede escribir (para un commit), menos su configuración y sus hooks.
 - `/tmp`, `/var/tmp` y `/run` empiezan vacíos y se tiran al terminar.
-- No puede leer la carpeta de Moss, `~/.ssh`, `~/.gnupg`, las credenciales de AWS, Azure, Google Cloud, GitHub, Kubernetes, Docker, npm, PyPI, Cargo y git, tus llaveros, los perfiles de Firefox, Chrome, Chromium y Brave, ni `~/.claude`. Tampoco lo que niegue una regla `read(…)` sin comodines. **Las que llevan `*` no se tapan**, ni lo demás de tu carpeta personal: agrégalo en `hidden`.
+- No puede leer la carpeta de Moss, `~/.ssh`, `~/.gnupg`, las credenciales de AWS, Azure, Google Cloud, GitHub, Kubernetes, Docker, npm, PyPI, Cargo y git, tus llaveros (GNOME y KDE), los perfiles de Firefox, Thunderbird, Chrome, Chromium y Brave, los datos de las aplicaciones de Snap y Flatpak, ni `~/.claude`. Tampoco lo que niegue una regla `read(…)` sin comodines. **Las que llevan `*` no se tapan**, ni lo demás de tu carpeta personal: agrégalo en `hidden`.
 - No ve tus procesos ni los servicios de tu sesión (D-Bus, el agente de SSH, la pantalla), ni recibe las variables cuyo nombre dice que llevan una credencial (`…TOKEN…`, `…SECRET…`, `…PASSWORD…`, `…API_KEY…`).
 - Sí tiene **red**: puede mandar afuera lo que lea, y alcanza los servicios de tu máquina en `localhost`. Se corta con `"network": false`. Con un kernel anterior a Linux 6.12 no se puede separar la red de algunos programas de tu sesión (X11): si hay alguno, el comando aislado corre **sin red**, y `/permisos` lo dice.
 
@@ -173,7 +173,7 @@ Un valor que no se entiende usa el predeterminado, con aviso; nunca `off`.
 
 Instalarlo: `sudo dnf install bubblewrap` (Fedora) o `sudo apt install bubblewrap` (Debian y Ubuntu). `/permisos` dice si funciona. Si está pero no arranca, en Ubuntu 24.04 suele ser AppArmor, que no deja crear espacios de usuario a programas sin perfil (`kernel.apparmor_restrict_unprivileged_userns`): se arregla con un perfil para `bwrap` o, para todo el sistema, `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`.
 
-**Sin aislamiento**, en `auto`, las reglas que aceptaste siguen valiendo, sin aislar, y en Sin preguntar solo corre solo lo que Moss puede analizar completo; lo demás pregunta. La línea de estado lo avisa.
+**Sin aislamiento**, en `auto`, las reglas que aceptaste siguen valiendo, sin aislar, y en Sin preguntar solo corre lo que Moss puede analizar completo; lo demás pregunta. La línea de estado lo avisa.
 
 ### `!comando`
 
@@ -254,7 +254,7 @@ Un valor que no es un entero o está fuera de rango usa el predeterminado y avis
 - **Aislado, con red**, puede mandar afuera lo que lea del proyecto y de lo que no esté tapado en tu carpeta personal. Si el proyecto es delicado, `"network": false`.
 - **Compilar un proyecto ajeno es ejecutar su código** (`CMakeLists.txt`, `package.json`, las pruebas). Una regla como `cmake --build:*` lo permite sin volver a preguntar, aunque el modelo cambie antes esos archivos. Con bubblewrap va aislado; sin él, no.
 - Lo que un comando aislado escribe en el proyecto se queda ahí y corre sin aislar cuando lo corres tú: revísalo con `git diff`. También puede escribir en repositorios anidados (`sub/.git`, submódulos), convertir una subcarpeta en uno, o dejar programas en `.venv/bin` o `node_modules/.bin`, si los tienes en tu `PATH`: no uses git dentro de una subcarpeta sin revisarla.
-- Sin bubblewrap, un proceso que crea su propia sesión (`setsid`) puede sobrevivir al comando y a Esc. Aislado, muere con él. Si cierras la ventana de la terminal con un comando sin aislar corriendo, puede quedar vivo; sal con Ctrl+C.
+- Sin bubblewrap, un proceso que crea su propia sesión (`setsid`) puede sobrevivir al comando y a Esc. Aislado, muere con él. También puede sobrevivir un comando sin aislar si Moss muere de golpe (`kill -9`, o un segundo Ctrl+C con `-p`); al cerrar la terminal, no.
 - **Lo que queda en tus manos:** un cambio aprobado puede ser dañino aunque se quede en el proyecto: un `Makefile`, un `package.json`, un script o la CI corren cuando tú los corres. En un proyecto ajeno usa Preguntar y lee el diff; **Sin preguntar** y **Aceptar ediciones** son para carpetas donde puedas revisar todo después (`git diff`).
 - Lo protegido se reconoce por el nombre `.git` y `.moss` (y por su destino, si el enlace está en la misma carpeta del destino o más arriba, dentro del proyecto; un `sub/.git` que apunta fuera de `sub`, no). Si ese enlace está roto (o es un enlace simbólico en Windows, que no se sigue), no se escribe nada en la carpeta que lo tiene. Un repositorio *bare* dentro del proyecto, o la carpeta a la que apunta un **archivo** `.git` (`gitdir:`), son archivos comunes y sí se pueden editar si lo apruebas.
 - Un enlace duro comparte contenido con otro nombre fuera del proyecto: al editarlo, Moss escribe un archivo nuevo en su lugar y el de afuera no cambia.

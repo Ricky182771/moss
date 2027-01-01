@@ -371,8 +371,8 @@ Las instrucciones del chat (`system_prompt` de `config.json`) **no** aplican en 
 - El entorno se filtra al lanzar bwrap, no con `--clearenv`: adentro, `/proc/1/environ` enseña el del propio bwrap.
 - **Los sockets abstractos no se tapan con montajes:** con red, el aislado podía conectarse a X11 (`@/tmp/.X11-unix/X0`). Landlock lo impide sin quitar la red (`without_abstract_sockets`, Linux 6.12); con un kernel más viejo y algún socket abstracto escuchando, el comando corre sin red.
 - **Ningún programa sale del proyecto:** `git`, `rg`, `bash` y `bwrap` se buscan en el `PATH` saltando lo que esté en la raíz (un `.venv/bin` activado). Si no, un comando aislado podía dejar ahí un `bwrap` falso.
-- **`safe.bareRepository=explicit`** en todo git que lanza Moss o un comando: una carpeta con `HEAD`, `config`, `objects` y `refs` hacía que `git status` ejecutara su `core.fsmonitor`. Por lo mismo `write` no crea archivos `HEAD`.
-- Después de un `cd`, una regla exacta no cubre nada: `cd otra && make` no es el `make` que se aceptó.
+- **`safe.bareRepository=explicit`** en todo git que lanza Moss o un comando: una carpeta con `HEAD`, `config`, `objects` y `refs` hacía que `git status` ejecutara su `core.fsmonitor`. Por lo mismo `write` no crea archivos `HEAD`. Hace falta git 2.38: el de Ubuntu 22.04 no la conoce.
+- Después de un `cd`, una regla exacta no cubre nada: `cd otra && make` no es el `make` que se aceptó. `git -C` y `--git-dir` cuentan igual.
 - Las rutas que se tapan se resuelven antes: bwrap no monta sobre un enlace. Las `deny` con comodines no se tapan.
 - Crear `.git` o `.moss` donde no los había no se puede impedir sin dejar basura en el proyecto, así que se avisa en pantalla y al modelo.
 - **La prueba de bwrap** corre en el hilo de trabajo al abrir la sesión: no traba la pantalla, y el primer mensaje la espera.

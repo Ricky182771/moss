@@ -141,6 +141,10 @@ bool enters_project_folder(const ShellPart& part, const ProjectRoot& root) {
            std::holds_alternative<fs::path>(root.resolve(words[1].text));
 }
 
+bool changes_folder(const ShellPart& part) {
+    return part.words().front().text == "cd";
+}
+
 /// "./x.sh" es otro archivo después de un cd.
 bool depends_on_folder(const ShellPart& part) {
     const std::string& program = part.words().front().text;
@@ -217,12 +221,15 @@ PermissionDecision PermissionEngine::decide_command(const ProjectRoot& root, Per
     facts.understood = command.has_value();
     std::vector<const ShellPart*> missing; // Las partes que no cubre ninguna regla.
     if (command) {
-        const bool moved = enters_project_folder(command->front(), root);
+        bool moved = false; // Ya pasó un cd, a donde sea.
         for (const ShellPart& part : *command) {
-            if (!(moved && &part == &command->front()) &&
-                ((moved && depends_on_folder(part)) || !compiled_->allows_part(part, trusted_, moved))) {
+            const bool elsewhere = moved || git_elsewhere(part);
+            if (!(&part == &command->front() && enters_project_folder(part, root)) &&
+                ((moved && depends_on_folder(part)) ||
+                 !compiled_->allows_part(part, trusted_, elsewhere))) {
                 missing.push_back(&part);
             }
+            moved = moved || changes_folder(part);
         }
         facts.allowed = missing.empty();
     }
@@ -234,6 +241,7 @@ PermissionDecision PermissionEngine::decide_command(const ProjectRoot& root, Per
         decision.warning = "Moss no puede analizar este comando; léelo completo.";
     }
     if (decision.permission == Permission::Ask && !always && command && !settings_.broken) {
+        const bool enters = enters_project_folder(command->front(), root);
         for (const ShellPart* part : missing) {
             const std::optional<std::string> pattern = suggested_pattern(*part);
             const std::string rule = "bash(" + pattern.value_or("") + ")";
@@ -241,8 +249,8 @@ PermissionDecision PermissionEngine::decide_command(const ProjectRoot& root, Per
             const std::optional<ShellRule> parsed =
                 pattern ? parse_shell_rule(*pattern) : std::nullopt;
             if (!parsed || !rule_allows(*parsed, *part) || rule.size() > kMaxOfferBytes ||
-                (enters_project_folder(command->front(), root) &&
-                 (depends_on_folder(*part) || !parsed->prefix))) {
+                changes_folder(*part) || git_elsewhere(*part) ||
+                (enters && (depends_on_folder(*part) || !parsed->prefix))) {
                 decision.offers.clear();
                 return decision;
             }

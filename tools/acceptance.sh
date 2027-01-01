@@ -28,7 +28,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 confined() {
     local -a wrap=()
     if bwrap --ro-bind / / --dev /dev --proc /proc --unshare-pid true 2> /dev/null; then
-        wrap=(bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --bind "$1" "$1"
+        wrap=(bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run --bind "$1" "$1"
             --unshare-all --die-with-parent --chdir "$1")
     fi
     (
@@ -89,8 +89,8 @@ for model in "$@"; do
         builds=true
 
     # La prueba oculta, y las de antes tal como estaban, contra la biblioteca del modelo.
-    cp "$fixture/hidden_test.cpp" "$check/hidden_test.cpp"
-    cp "$fixture/project/$test_file" "$check/original_test.cpp"
+    cp --remove-destination "$fixture/hidden_test.cpp" "$check/hidden_test.cpp"
+    cp --remove-destination "$fixture/project/$test_file" "$check/original_test.cpp"
     edge=false
     confined "$check" 'c++ -std=c++20 -Iinclude hidden_test.cpp src/*.cpp -o hidden && ./hidden' &&
         edge=true

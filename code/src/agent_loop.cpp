@@ -114,7 +114,8 @@ std::string mode_block(PermissionMode mode, bool interactive, bool commands) {
 /// la raíz en un repositorio sin .git.
 std::vector<std::pair<std::string, std::string>> watched_paths(const std::filesystem::path& root) {
     std::vector<std::pair<std::string, std::string>> seen;
-    for (const char* name : {".git", ".moss", ".git/commondir", ".git/config.worktree", "HEAD"}) {
+    for (const char* name : {".git", ".moss", ".git/commondir", ".git/config.worktree", ".git/rebase-merge",
+                             ".git/rebase-apply", "HEAD"}) {
         std::error_code error;
         const std::filesystem::file_status status =
             std::filesystem::symlink_status(root / name, error);
@@ -228,7 +229,7 @@ bool AgentLoop::respond_approval(ApprovalDecision decision, const std::string& r
     if (decision == ApprovalDecision::Reject) {
         ToolResult result = rejected(reason);
         if (command_) {
-            result.text += " Do not run it in another form.";
+            result.text += "\nDo not run it in another form.";
         }
         if (plan) {
             result.text = "The user wants to keep planning; plan mode is still on.";

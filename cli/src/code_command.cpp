@@ -141,18 +141,16 @@ int run_code(const CommandLine& line, CodeEnvironment& environment) {
     std::optional<code::TurnOutcome> outcome;
     code::CodeObserver observer;
     const code::ToolRegistry registry = code_registry();
-    // Antes del primer comando, si va a correr sin aislar y nadie lo aprueba.
+    // Antes del primer comando, si va a correr sin aislar: aquí nadie los aprueba.
     std::optional<std::string> unprotected;
-    if (mode == code::PermissionMode::NoQuestions) {
-        observer.on_isolation = [&unprotected](const code::Isolation& isolation) {
-            if (!isolation.works()) {
-                unprotected = isolation_text(isolation);
-            }
-        };
-    }
+    observer.on_isolation = [&unprotected](const code::Isolation& isolation) {
+        if (!isolation.works()) {
+            unprotected = isolation_text(isolation);
+        }
+    };
     observer.on_tool_ready = [&err, &registry, &unprotected](const code::ToolCallInfo& call) {
         if (unprotected && call.name == "bash") {
-            err << "Aviso: los comandos corren sin aislar. " << one_line(*unprotected) << '\n';
+            err << "Aviso: no hay aislamiento para los comandos. " << one_line(*unprotected) << '\n';
             unprotected.reset();
         }
         if (!registry.changes_files(call.name)) { // Las que cambian archivos, con su resultado.

@@ -64,7 +64,12 @@ struct ShellRule {
 [[nodiscard]] bool rule_denies(const ShellRule& rule, std::string_view text,
                                const std::optional<ShellCommand>& parsed);
 
-/// true si el comando se entiende y cada parte es git, tal cual, sin envoltorios (o un cd).
+/// true si part es git con opciones globales que pueden llevarlo a otro repositorio (-C, --git-dir,
+/// --work-tree): ejecuta lo que diga la configuración de ese.
+[[nodiscard]] bool git_elsewhere(const ShellPart& part);
+
+/// true si el comando se entiende y cada parte es git en el repositorio del proyecto, sin
+/// envoltorios.
 [[nodiscard]] bool only_git(std::string_view text);
 
 /// El patrón que se le ofrece al usuario para permitir part siempre: "cmake --build:*", o el comando

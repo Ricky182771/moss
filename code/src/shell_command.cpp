@@ -51,7 +51,7 @@ constexpr auto kNotSimple = std::to_array<std::string_view>(
      "declare", "typeset", "readonly", "local",    "set",       "shopt",  "unset",    "alias",
      "unalias", "hash",    "enable",   "bind",     "complete",  "let",    "jobs",     "compgen",
      "compopt", "mapfile", "readarray", "read",    "getopts",   "fc",     "history",  "bg",
-     "fg",      "disown",  "suspend"});
+     "fg",      "disown",  "suspend",  "pushd",    "popd"});
 
 /// Corren otro comando con argumentos que Moss no sabe leer.
 constexpr auto kLaunchers = std::to_array<std::string_view>(
@@ -104,7 +104,7 @@ bool simple_program(const ShellWord& word) {
 bool assigns(const Words& words) {
     return (words.front().text == "printf" || words.front().text == "test") &&
            std::any_of(words.begin() + 1, words.end(), [](const ShellWord& word) {
-               return word.expands || word.text.starts_with("-v");
+               return word.expands || word.text.starts_with("-v") || contains(word.text, "%n");
            });
 }
 
@@ -411,6 +411,7 @@ private:
 constexpr std::string_view kPrivileges = "usa privilegios de administrador";
 constexpr std::string_view kGit = "publica, tira trabajo o cambia la configuración de git";
 constexpr std::string_view kGitRuns = "git puede correr otro programa con esto";
+constexpr std::string_view kGitWrites = "git escribe en el archivo que se le diga";
 constexpr std::string_view kDeletes = "borra de forma recursiva o forzada";
 constexpr std::string_view kRunsMore = "puede borrar archivos o correr otros comandos";
 constexpr std::string_view kRemote = "actúa en otra máquina o publica";
@@ -612,6 +613,10 @@ std::optional<std::string_view> git_reason(const Words& words, bool unknown_args
     // "git add *": ninguna de sus opciones hace daño.
     if (unknown_args || (args.unknown && verb != "add") || (!checked && !one_of(verb, kGitFree))) {
         return kGit;
+    }
+    if (args.has_long("--output") || args.has_long("--output-directory") ||
+        ((verb == "archive" || verb == "format-patch") && args.has_short("o"))) {
+        return kGitWrites;
     }
     if (args.has_long("--upload-pack") || args.has_long("--receive-pack") ||
         args.has_long("--exec") ||
@@ -1012,11 +1017,25 @@ std::optional<ShellRule> parse_shell_rule(std::string_view pattern) {
     return rule;
 }
 
+bool git_elsewhere(const ShellPart& part) {
+    const Words& words = part.words();
+    if (program_name(words.front().text) != "git") {
+        return false;
+    }
+    for (std::size_t i = 1; i < words.size() && words[i].text.starts_with('-'); ++i) {
+        if (words[i].text != "--no-pager" && words[i].text != "-P" &&
+            words[i].text != "--no-optional-locks") {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool only_git(std::string_view text) {
     const std::optional<ShellCommand> parsed = parse_shell_command(text);
     return parsed && std::all_of(parsed->begin(), parsed->end(), [](const ShellPart& part) {
-               const std::string& program = part.words().front().text;
-               return part.commands.size() == 1 && (program == "git" || program == "cd");
+               return part.commands.size() == 1 && part.words().front().text == "git" &&
+                      !git_elsewhere(part);
            });
 }
 
