@@ -103,12 +103,21 @@ inline std::vector<char*> c_pointers(std::vector<std::string>& storage) {
 /// El entorno del hijo (ProcessOptions::env_*): punteros a las cadenas de storage.
 inline std::vector<char*> child_environment(const std::vector<std::string>& remove_prefixes,
                                      const std::map<std::string, std::string>& set,
-                                     std::vector<std::string>& storage) {
+                                     std::vector<std::string>& storage,
+                                     const std::vector<std::string>& remove_containing = {}) {
     for (char** entry = environ; *entry != nullptr; ++entry) {
         const std::string_view text{*entry};
         const std::string name{text.substr(0, text.find('='))};
+        std::string upper = name;
+        std::transform(upper.begin(), upper.end(), upper.begin(), [](unsigned char c) {
+            return static_cast<char>(c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c);
+        });
         const bool removed =
             set.contains(name) ||
+            std::any_of(remove_containing.begin(), remove_containing.end(),
+                        [&upper](const std::string& part) {
+                            return upper.find(part) != std::string::npos;
+                        }) ||
             std::any_of(remove_prefixes.begin(), remove_prefixes.end(),
                         [text](const std::string& prefix) { return text.starts_with(prefix); });
         if (!removed) {

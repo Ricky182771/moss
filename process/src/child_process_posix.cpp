@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <filesystem>
 
 #include <fcntl.h>
 #include <poll.h>
@@ -285,7 +286,22 @@ std::string exec_program(const std::string& path, const std::vector<std::string>
     return std::strerror(errno);
 }
 
+namespace {
+
+bool is_in_folder(const std::string& path, const std::string& folder) {
+    std::error_code error;
+    const std::string real = std::filesystem::canonical(path, error).string();
+    return error || real == folder || real.starts_with(folder + "/");
+}
+
+} // namespace
+
 std::optional<std::string> find_in_path(std::string_view program) {
+    return find_in_path_outside(program, {});
+}
+
+std::optional<std::string> find_in_path_outside(std::string_view program,
+                                                const std::string& avoid) {
     const char* path = std::getenv("PATH");
     if (path == nullptr || program.empty() || program.find('/') != std::string_view::npos) {
         return std::nullopt;
@@ -297,7 +313,9 @@ std::optional<std::string> find_in_path(std::string_view program) {
         // Una carpeta vacía o relativa ("." o "bin") depende de la carpeta actual: no se usa.
         if (dir.starts_with('/')) {
             std::string candidate = std::string{dir} + "/" + std::string{program};
-            if (is_executable_file(candidate)) {
+            if (is_executable_file(candidate) &&
+                (avoid.empty() ||
+                 (!is_in_folder(std::string{dir}, avoid) && !is_in_folder(candidate, avoid)))) {
                 return candidate;
             }
         }

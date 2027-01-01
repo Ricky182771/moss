@@ -13,4 +13,12 @@ bool commands_supported() {
     return false;
 }
 
+void without_abstract_sockets(const std::function<void(bool scoped)>& work) {
+    work(false);
+}
+
+bool abstract_sockets_listening() {
+    return false;
+}
+
 } // namespace chatbot::process

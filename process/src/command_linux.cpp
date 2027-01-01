@@ -7,13 +7,19 @@
 
 #include <cerrno>
 #include <csignal>
+#include <cstdint>
 #include <cstdlib>
+#include <fstream>
+#include <future>
 #include <memory>
 #include <optional>
+#include <sstream>
+#include <string>
 #include <utility>
 
 #include <dirent.h>
 #include <poll.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 
@@ -159,7 +165,52 @@ bool prepare_command(SpawnSetup& setup, int output, const std::string& directory
                                                        POSIX_SPAWN_SETSID)) == 0;
 }
 
+/// Landlock para este hilo y lo que lance: ningún socket abstracto de afuera. Los números y la forma
+/// van aquí porque los encabezados de Ubuntu 22.04 no los traen; un kernel que no lo conoce responde
+/// con un error.
+bool scope_abstract_sockets() {
+    constexpr long kCreateRuleset = 444;
+    constexpr long kRestrictSelf = 446;
+    struct {
+        std::uint64_t handled_access_fs = 0;
+        std::uint64_t handled_access_net = 0;
+        std::uint64_t scoped = 1; // LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET
+    } ruleset;
+    Fd fd{static_cast<int>(::syscall(kCreateRuleset, &ruleset, sizeof ruleset, 0))};
+    return fd.open() && ::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 &&
+           ::syscall(kRestrictSelf, fd.get(), 0) == 0;
+}
+
 } // namespace
+
+void without_abstract_sockets(const std::function<void(bool scoped)>& work) {
+    // El límite es del hilo y no se puede quitar. El hilo vive hasta el final: bwrap muere con él.
+    std::async(std::launch::async, [&work] { work(scope_abstract_sockets()); }).get();
+}
+
+bool abstract_sockets_listening() {
+    std::ifstream sockets{"/proc/self/net/unix"};
+    std::string line;
+    if (!std::getline(sockets, line)) {
+        return true;
+    }
+    while (std::getline(sockets, line)) {
+        // Num RefCount Protocol Flags Type St Inode Path; 00010000 es __SO_ACCEPTCON.
+        std::istringstream fields{line};
+        std::string field;
+        std::string flags;
+        for (int i = 0; i < 7; ++i) {
+            fields >> field;
+            if (i == 3) {
+                flags = field;
+            }
+        }
+        if (fields >> field && field.starts_with('@') && flags == "00010000") {
+            return true;
+        }
+    }
+    return false;
+}
 
 CommandResult run_command(const std::vector<std::string>& argv, const CommandOptions& options) {
     CommandResult result;
@@ -175,7 +226,8 @@ CommandResult run_command(const std::vector<std::string>& argv, const CommandOpt
     const std::vector<char*> c_args = c_pointers(args);
     std::vector<std::string> env_storage;
     const std::vector<char*> c_env =
-        child_environment(options.env_remove_prefixes, options.env_set, env_storage);
+        child_environment(options.env_remove_prefixes, options.env_set, env_storage,
+                          options.env_remove_containing);
     pid_t pid = -1;
     const int spawned = posix_spawnp(&pid, c_args.front(), &setup.actions, &setup.attributes,
                                      c_args.data(), c_env.data());

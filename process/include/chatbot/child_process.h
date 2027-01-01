@@ -86,6 +86,8 @@ struct CommandOptions {
     const CancelToken* kill = nullptr;
     /// Como en ProcessOptions.
     std::vector<std::string> env_remove_prefixes{};
+    /// Además, las variables cuyo nombre (en mayúsculas) contiene alguno.
+    std::vector<std::string> env_remove_containing{};
     std::map<std::string, std::string> env_set{};
     /// Cada pedazo de salida conforme llega, desde el hilo que llamó a run_command; cada 20 ms sin
     /// salida, uno vacío (para quien junta los avisos).
@@ -125,6 +127,14 @@ struct CommandResult {
 /// true en Linux: run_command funciona.
 [[nodiscard]] bool commands_supported();
 
+/// Corre work en un hilo propio, y espera, sin que lo que lance pueda conectarse a los sockets
+/// abstractos de afuera (X11, IBus…), que un espacio de montajes no tapa. scoped: false si el kernel
+/// no sabe hacerlo (Landlock, Linux 6.12); entonces work corre igual y decide. Relanza lo que lance.
+void without_abstract_sockets(const std::function<void(bool scoped)>& work);
+
+/// true si alguien escucha en un socket abstracto de esta red, o si no se pudo saber.
+[[nodiscard]] bool abstract_sockets_listening();
+
 /// Un archivo normal (no carpeta) que se puede ejecutar. En Windows, false.
 [[nodiscard]] bool is_executable_file(const std::string& path);
 
@@ -142,6 +152,11 @@ struct CommandResult {
 /// '/' no se busca.
 /// En Windows, siempre nullopt: ahí no se lanzan programas.
 [[nodiscard]] std::optional<std::string> find_in_path(std::string_view program);
+
+/// Igual, pero salta los programas que están en avoid, una carpeta canónica, o que se alcanzan por
+/// ella (un entorno virtual o node_modules/.bin del proyecto en el PATH). Vacía: ninguno.
+[[nodiscard]] std::optional<std::string> find_in_path_outside(std::string_view program,
+                                                              const std::string& avoid);
 
 } // namespace chatbot::process
 
