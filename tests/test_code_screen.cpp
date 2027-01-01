@@ -453,7 +453,10 @@ struct QuestionHarness : ScreenHarness {
         wait_question();
     }
     void wait_end(std::size_t turns = 1) {
-        REQUIRE(code.queue.run_until([&] { return code.finished.size() == turns; }));
+        // Guardar un cambio hace fsync, y con el disco ocupado tarda segundos. El tope solo dice que
+        // no se colgó.
+        REQUIRE(code.queue.run_until([&] { return code.finished.size() == turns; },
+                                     std::chrono::seconds{30}));
     }
     /// Lo que recibió el modelo como resultado de la última llamada.
     [[nodiscard]] std::string last_result() const {

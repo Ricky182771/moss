@@ -20,7 +20,8 @@ DIR="${MOSS_REMOTE_DIR:-/workspaces/moss}"
 ROOT="$(git rev-parse --show-toplevel)"
 HOST=moss-codespace
 # Codespaces le pone a /tmp una ACL por defecto que gana a la umask de las pruebas.
-TEST_ENV="export TMPDIR=/var/tmp"
+# sync: con los binarios de asan a medio escribir, un fsync de las pruebas tardó hasta 23 s.
+TEST_ENV="sync; export TMPDIR=/var/tmp"
 STATE="${XDG_CACHE_HOME:-$HOME/.cache}/moss-remote"
 mkdir -p "$STATE"
 chmod 700 "$STATE"
