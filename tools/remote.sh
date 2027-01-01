@@ -45,7 +45,9 @@ connect() {
 remote() { "${SSH[@]}" "$HOST" "cd $(printf %q "$DIR") && $1" < /dev/null; }
 
 sync_tree() {
-    rsync -a --delete --exclude=/.git --exclude='/build*/' --filter=':- .gitignore' \
+    # Por contenido y sin conservar fechas: un archivo que cambió pero trae fecha vieja (otra rama,
+    # otro árbol) no haría que Ninja recompilara.
+    rsync -rlp --checksum --delete --exclude=/.git --exclude='/build*/' --filter=':- .gitignore' \
         -e "$(printf '%q ' "${SSH[@]}")" "$ROOT/" "$HOST:$DIR/"
 }
 
