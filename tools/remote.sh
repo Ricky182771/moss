@@ -19,6 +19,8 @@ MACHINE="${MOSS_REMOTE_MACHINE:-standardLinux32gb}"
 DIR="${MOSS_REMOTE_DIR:-/workspaces/moss}"
 ROOT="$(git rev-parse --show-toplevel)"
 HOST=moss-codespace
+# Codespaces le pone a /tmp una ACL por defecto que gana a la umask de las pruebas.
+TEST_ENV="export TMPDIR=/var/tmp"
 STATE="${XDG_CACHE_HOME:-$HOME/.cache}/moss-remote"
 mkdir -p "$STATE"
 chmod 700 "$STATE"
@@ -69,12 +71,12 @@ run_tests() {
     local filter="" prepare=""
     flags "$1" > /dev/null
     [ -z "${2:-}" ] || filter="-R $(printf %q "$2")"
-    # TSan falla con vm.mmap_rnd_bits > 28; si no se puede bajar, sin ASLR.
+    # TSan falla al arrancar con vm.mmap_rnd_bits > 28, y en el contenedor no se puede bajar: sin
+    # ASLR (setarch necesita el seccomp=unconfined de devcontainer.json).
     if [ "$1" = tsan ]; then
-        # shellcheck disable=SC2016  # Se expande en el codespace.
-        prepare='if [ "$(cat /proc/sys/vm/mmap_rnd_bits)" -gt 28 ] && ! sudo -n sysctl -qw vm.mmap_rnd_bits=28 2>/dev/null; then run="setarch -R"; fi; '
+        prepare='run="setarch -R"; '
     fi
-    remote "run=; $prepare\$run ctest --test-dir build/$1 -j2 --output-on-failure $filter"
+    remote "$TEST_ENV; run=; $prepare\$run ctest --test-dir build/$1 -j2 --output-on-failure $filter"
 }
 
 commits() {
@@ -84,11 +86,11 @@ commits() {
     for sha in $(git rev-list --reverse "$base..HEAD"); do
         echo "== $(git log -1 --format='%h %s' "$sha")"
         # El commit tiene que estar en el remoto (push antes).
-        remote "git worktree add -qf --detach /tmp/moss-commits $sha 2>/dev/null \
-                || git -C /tmp/moss-commits checkout -q --detach $sha; \
-                cd /tmp/moss-commits && test \"\$(git rev-parse HEAD)\" = $sha \
+        remote "git worktree add -qf --detach /var/tmp/moss-commits $sha 2>/dev/null \
+                || git -C /var/tmp/moss-commits checkout -q --detach $sha; \
+                cd /var/tmp/moss-commits && test \"\$(git rev-parse HEAD)\" = $sha \
                 && cmake --preset dev > /dev/null && cmake --build --preset dev -j\$(nproc) \
-                && ctest --preset dev -j2" || die "no pasa: $sha"
+                && $TEST_ENV && ctest --preset dev -j2" || die "no pasa: $sha"
     done
 }
 

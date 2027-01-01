@@ -9,5 +9,8 @@
         "ghcr.io/devcontainers/features/sshd:1": {}
     },
     "hostRequirements": { "cpus": 4, "memory": "8gb" },
+    // ThreadSanitizer no arranca con el ASLR del kernel de Codespaces; el seccomp de Docker impide
+    // quitarlo por proceso (setarch -R).
+    "runArgs": ["--security-opt", "seccomp=unconfined"],
     "postCreateCommand": ".devcontainer/setup.sh"
 }
