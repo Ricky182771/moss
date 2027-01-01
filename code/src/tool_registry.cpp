@@ -65,7 +65,8 @@ checked_arguments(const Tool* tool, std::string_view name, std::string_view raw,
     if (std::optional<std::string> error = validate_arguments(tool->schema, arguments)) {
         return invalid_arguments(*tool, *error);
     }
-    return arguments;
+    // GCC 11 avisa de la conversión implícita de json al variant.
+    return std::variant<json, ToolResult>{std::in_place_type<json>, std::move(arguments)};
 }
 
 ToolResult internal_error() {
