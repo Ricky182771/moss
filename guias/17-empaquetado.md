@@ -47,6 +47,8 @@ Lo genera el script en cada corrida, para que no se quede viejo: FTXUI y md4c de
 
 Solo las bibliotecas que los ejecutables enlazan (`NEEDED` de `objdump -p`) y no van en `lib/`, con nombres de Fedora y de Debian en `packaging/nfpm.yaml`: glibc, libstdc++, libgcc, zlib, libcurl, GTK 3 (que trae pango, cairo, atk, harfbuzz, gdk-pixbuf y glib), libepoxy y fontconfig; además EGL y GLES (`libglvnd-egl`/`libglvnd-gles` y `libegl1`/`libgles2`), que Flutter abre con `dlopen` y por eso no salen en `NEEDED` ni en `ldd`: sin ellas `moss-gui` aborta al arrancar, y solo lo atrapa la prueba que arranca la GUI. En Debian, `libcurl4 | libcurl4t64` y `libgtk-3-0 | libgtk-3-0t64` (los nombres después de la transición a `time_t` de 64 bits). La versión mínima de glibc la calcula el script (la más alta de `GLIBC_x.y` en los símbolos) y la pasa a nfpm. Si aparece una biblioteca nueva, el script falla hasta que se agregue a su lista (`known_sonames`) y a `nfpm.yaml`.
 
+`bubblewrap` va como recomendado (`recommends`), no obligatorio: aísla los comandos de Moss Code y sin él todo lo demás funciona igual.
+
 ### Compatibilidad
 
 Un binario hecho con una glibc nueva no corre con una más vieja. La CI arma en un contenedor `ubuntu:22.04` (glibc 2.35), así los paquetes corren en Debian 12, Ubuntu 22.04 o más nuevos y Fedora reciente. Ahí se usa el GCC del sistema, CMake de `pip` (los presets piden 3.25 y 22.04 trae 3.22) y Flutter 3.47.9.

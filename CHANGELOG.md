@@ -11,6 +11,11 @@ detalle de cada hito está en `guias/HISTORIAL.md`.
   proyecto y te enseña cada cambio antes de aplicarlo. Modos Preguntar,
   Aceptar ediciones y Plan (Shift+Tab), reglas por proyecto en `.moss/` y
   `/deshacer`. Nunca escribe fuera del proyecto, en `.git` ni en `.moss`.
+- **Moss Code corre comandos** (solo en Linux): el modelo compila y prueba lo
+  que cambia. Cada comando se pregunta, completo, y puedes permitirlo para
+  siempre en ese proyecto. Borrar, publicar o usar `sudo` siempre pregunta. Lo
+  que corre sin preguntar va aislado si tienes `bubblewrap`. `!comando` corre
+  uno tuyo.
 
 ## 1.0.0
 Primera versión estable de Moss

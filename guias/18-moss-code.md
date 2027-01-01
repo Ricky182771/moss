@@ -358,6 +358,31 @@ Las instrucciones del chat (`system_prompt` de `config.json`) **no** aplican en 
 - **`/deshacer`** compara antes de restaurar: un archivo que cambiaste después no se toca. Guarda un turno, hasta 64 MiB, y el modelo se entera en el siguiente mensaje.
 - Los permisos viven en `CodeSession` y `CodeMode`, sin FTXUI, para que C6 los use por RPC.
 - Riesgos que quedan: `19-moss-code-uso.md`, sección Seguridad.
+
+### Lo que cambió al implementarlo (C4)
+
+- **`run_command` es una función aparte de `run_process`** (`process/`), que no cambió: lo usan el portapapeles, systemd, git y rg. Cada comando va en su propia sesión (`setsid`), así no tiene terminal a la cual escribir ni pedir contraseña, y se mata la sesión completa, no solo el grupo: bash con `set -m` crea grupos nuevos. Se señala antes de recoger al hijo (`waitid` con `WNOWAIT`), para no tocar un PID reciclado.
+- Al cancelar, SIGTERM y 1.5 s antes de SIGKILL (no 2 s): así todo el apagado cabe en los 2 s que promete AGENTS.md. Al destruir la sesión, SIGKILL ya.
+- **El analizador es una lista de lo que sí entiende.** En git y `gh` también: un subcomando que no conoce, o un alias, siempre pregunta. `git checkout X` siempre pregunta, porque sin mirar el disco no se sabe si `X` es una rama o un archivo.
+- **Más envoltorios y más comandos** que los del diseño (`unshare`, `parallel`, `watch`, `script`, intérpretes con versión…), de una revisión hecha para esquivarlo. Sigue teniendo huecos: la protección de verdad es la aprobación y el aislamiento.
+- **`[t]` solo ofrece prefijos para unos cuantos** programas de compilar y probar (`cmake --build:*`, `ctest --preset:*`, `npm test:*`, `cargo test:*`…); para todo lo demás, el comando exacto. Un prefijo genérico (programa y primera palabra) permitía demasiado.
+- **La confianza no se regala:** con `[t]`, las reglas quedan aceptadas solo si las de antes ya lo estaban y el archivo releído trae justo lo que se esperaba.
+- **El comando de bwrap cambió.** El del diseño no arrancaba con el proyecto en `/tmp`, dejaba leer `~/.ssh` y conectarse a los sockets de `/run`, y proteger solo `.git/hooks` y `.git/config` se saltaba con `mv .git .g2`. Ahora `.git` y `.moss` son montajes propios (no se pueden mover) y de solo lectura completos; con permiso del usuario `.git` se escribe, menos lo que git ejecuta o lee como configuración, y solo si el comando es git: el script de un `cmake --build` permitido podía dejar un `git-rebase-todo` con `exec`. Lo privado se tapa al final, por si queda dentro de la raíz.
+- El entorno se filtra al lanzar bwrap, no con `--clearenv`: adentro, `/proc/1/environ` enseña el del propio bwrap.
+- **Los sockets abstractos no se tapan con montajes:** con red, el aislado podía conectarse a X11 (`@/tmp/.X11-unix/X0`). Landlock lo impide sin quitar la red (`without_abstract_sockets`, Linux 6.12); con un kernel más viejo y algún socket abstracto escuchando, el comando corre sin red.
+- **Ningún programa sale del proyecto:** `git`, `rg`, `bash` y `bwrap` se buscan en el `PATH` saltando lo que esté en la raíz (un `.venv/bin` activado). Si no, un comando aislado podía dejar ahí un `bwrap` falso.
+- **`safe.bareRepository=explicit`** en todo git que lanza Moss o un comando: una carpeta con `HEAD`, `config`, `objects` y `refs` hacía que `git status` ejecutara su `core.fsmonitor`. Por lo mismo `write` no crea archivos `HEAD`.
+- Después de un `cd`, una regla exacta no cubre nada: `cd otra && make` no es el `make` que se aceptó.
+- Las rutas que se tapan se resuelven antes: bwrap no monta sobre un enlace. Las `deny` con comodines no se tapan.
+- Crear `.git` o `.moss` donde no los había no se puede impedir sin dejar basura en el proyecto, así que se avisa en pantalla y al modelo.
+- **La prueba de bwrap** corre en el hilo de trabajo al abrir la sesión: no traba la pantalla, y el primer mensaje la espera.
+- **Un comando cancelado contesta con lo que alcanzó a hacer**, no con un "cancelado" genérico.
+- **Tope de 32 KiB y 500 líneas por comando:** lo que se aprueba se tiene que poder ver completo.
+- La pregunta enseña el comando en líneas numeradas, también si es una sola, para que no se confunda con la descripción del modelo.
+- Las instrucciones fijas (`system_prompt.md`) tienen una parte con comandos y otra sin ellos; en Plan, el bloque del modo dice que no se pueden correr.
+- El plan queda arriba de su línea `● Plan`: antes parecía que se aprobaba sin verlo.
+- **`tools/acceptance.sh`** mide con una tarea fija qué modelos sirven. El caso límite está en el enunciado, pero no es obvio (1 048 575 bytes redondean a `1024.0 KiB`).
+- Lo que queda sin cubrir: `19-moss-code-uso.md`, Seguridad.
 ---
  
 ## 10. RPC y GUI (C6, boceto)

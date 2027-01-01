@@ -94,9 +94,10 @@ moss/
 │   │                        # protocol_stdio.h con stdio_posix.cpp o stdio_windows.cpp (CMake elige)
 │   └── tests/               # chatbot_rpc_tests: puras, Dispatcher con session_fakes.hpp y,
 │                            # solo POSIX, el ejecutable real con pipes (test_rpc_process.cpp)
-├── process/                 # chatbot::process (chatbot_process): programas externos sin shell; solo depende del núcleo
-│   ├── CMakeLists.txt       # CMake elige child_process_posix.cpp o child_process_windows.cpp
-│   ├── include/chatbot/child_process.h # run_process (salida con tope de 1 MiB, cancelación), find_in_path
+├── process/                 # chatbot::process (chatbot_process): programas externos sin shell, y los comandos de Moss Code; solo depende del núcleo
+│   ├── CMakeLists.txt       # CMake elige child_process_posix/windows.cpp y command_linux.cpp o command_none.cpp
+│   ├── include/chatbot/child_process.h # run_process (salida con tope de 1 MiB, cancelación), find_in_path y
+│   │                        # run_command (solo Linux: su propia sesión, salida en vivo, mata lo que deje vivo)
 │   └── src/                 # child_process_posix.cpp (posix_spawnp, sin shell) y
 │                            # child_process_windows.cpp (lo mínimo para compilar: no lanza nada)
 ├── code/                    # chatbot::code (chatbot_code, namespace chatbot::code): el motor de Moss Code
@@ -105,9 +106,11 @@ moss/
 │   ├── include/chatbot/code/ # project_root.h (ProjectRoot: resolve, walk, read_file y write_file, la única que escribe), tool.h (Tool,
 │   │                        # ToolResult, ProcessLauncher), system_prompt.h, code_session.h
 │   │                        # (CodeSession, TurnOutcome, PendingApproval), permissions.h (modos, reglas y confianza),
-│   │                        # diff.h, undo.h (UndoLog), code_limits.h (CodeLimits)
+│   │                        # diff.h, undo.h (UndoLog), code_limits.h (CodeLimits), sandbox.h (SandboxSettings, Isolation)
 │   ├── src/                 # output_cap.h (interno), read/glob/grep/todo_write/exit_plan_tool.cpp, change_tools.cpp (edit y write), permission_settings.cpp, agent_loop (interno: el ciclo del agente),
-│   │                        # tool_registry, tool_schema, glob_match, system_prompt.md
+│   │                        # tool_registry, tool_schema, glob_match, system_prompt.md; comandos: shell_command (el analizador, puro: qué se
+│   │                        # entiende, qué siempre pregunta y las reglas bash), bash_tool.cpp, command_runner (entorno, salida y resultado)
+│   │                        # y sandbox.cpp/sandbox_mounts.h (qué se monta y los argumentos de bwrap)
 │   └── tests/               # chatbot_code_tests
 ├── cli/
 │   ├── CMakeLists.txt       # FTXUI, chatbot_cli_lib, chatbot_cli_ui y ejecutable moss

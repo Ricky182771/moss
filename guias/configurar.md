@@ -169,6 +169,16 @@ Cada conversación se guarda sola después de cada respuesta completa, en un arc
 
 Los archivos contienen **el texto completo de tus conversaciones**. Por eso la carpeta se crea con permisos 0700 y los archivos con 0600 (solo tu usuario puede leerlos). Para borrar una conversación, usa Supr (o el clic derecho → Borrar) en la barra de conversaciones (Ctrl+O); para borrarlas todas, borra la carpeta. Si un archivo está dañado o es de una versión más nueva del programa, aparece en la barra como ilegible y el programa nunca lo modifica.
 
+## Moss Code
+
+`moss code` lee de `config.json` la sección `"code"` (se escribe a mano; F2 no la enseña):
+
+```json
+{ "code": { "max_steps": 50, "sandbox": { "mode": "auto", "network": true, "writable": ["~/.cache/ccache"], "hidden": [] } } }
+```
+
+`sandbox` decide cómo se aíslan los comandos que corre el modelo (solo en Linux, con `bubblewrap`): `mode` es `auto` (lo que corre sin que nadie lo apruebe), `always` u `off`; `network: false` les quita la red; `writable` son las carpetas de fuera del proyecto donde pueden escribir y `hidden`, lo que no pueden leer. Los detalles y los límites del turno están en [19-moss-code-uso.md](19-moss-code-uso.md).
+
 ## Modo portable
 
 Si junto al ejecutable hay un archivo llamado `moss.portable` (puede estar vacío; el ZIP de Windows trae `moss.portable.ejemplo` para renombrarlo), la configuración (`config.json`), la key (`credentials.json`) y las conversaciones (`conversations/`) van a la carpeta `datos/`, también junto al ejecutable, en lugar de la carpeta de tu usuario. Sirve para las PC que se restauran al reiniciar (Deep Freeze y similares), donde se perdería lo de `%APPDATA%`, y para llevar Moss en una memoria USB. Funciona en Windows y en Linux.

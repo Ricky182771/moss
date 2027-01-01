@@ -11,8 +11,8 @@ Moss es un chatbot tipo asistente general que corre en la terminal (pantalla com
 - **Interfaz (`cli/`)**: ejecutable con FTXUI. **No se toca hasta el hito 3.**
 - **RPC (`rpc/`)**: ejecutable `moss-rpc`, la app sin pantalla por JSON-RPC 2.0 sobre stdin/stdout, para la interfaz gráfica (Flutter) y otras interfaces. Usa la misma lógica que la TUI (`Session`), sin FTXUI ni addons. Protocolo en `rpc/PROTOCOL.md`.
 - **Addons (`addons/`)**: bots que usan el mismo núcleo (hoy, Telegram), compilados por defecto solo en Linux; la app los arranca (`moss telegram`) y los configura en F2 → Addons (sección 14). `core` no sabe que existen; de `addons/`, `cli/` solo usa `chatbot::addon_settings`.
-- **Procesos (`process/`)**: `chatbot::process`, programas externos sin shell (`run_process`, `find_in_path`); la usan `cli/` y `code/`.
-- **Moss Code (`code/`)**: `chatbot::code`, el motor del modo agente de programación (herramientas de leer y editar, `ProjectRoot`, permisos, `AgentLoop`), sin terminal; `moss code -p` corre sin pantalla y `moss code` abre la suya (`cli/src/code_screen.cpp` y `CodeMode`). Opción `CHATBOT_BUILD_CODE` (ON). Diseño: `guias/18-moss-code.md`; uso: `guias/19-moss-code-uso.md`.
+- **Procesos (`process/`)**: `chatbot::process`, programas externos sin shell (`run_process`, `find_in_path`) y, solo en Linux, los comandos de Moss Code (`run_command`); la usan `cli/` y `code/`.
+- **Moss Code (`code/`)**: `chatbot::code`, el motor del modo agente de programación (herramientas de leer, editar y correr comandos, `ProjectRoot`, permisos, aislamiento, `AgentLoop`), sin terminal; `moss code -p` corre sin pantalla y `moss code` abre la suya (`cli/src/code_screen.cpp` y `CodeMode`). Opción `CHATBOT_BUILD_CODE` (ON). Diseño: `guias/18-moss-code.md`; uso: `guias/19-moss-code-uso.md`.
 - **Interfaz gráfica (`gui/`)**: app de Flutter (`moss-gui`) que arranca `moss-rpc` como proceso hijo; sin lógica del núcleo (sección 16).
 - **Servidor**: API de NVIDIA NIM (plan gratuito), compatible con OpenAI: `POST {base_url}/chat/completions`.
 
@@ -112,7 +112,8 @@ moss/
 
 - `chatbot_core` (namespace `moss`) no depende de FTXUI ni addons, ni usa la terminal. `chatbot_markdown` (`chatbot::markdown`, namespace `chatbot::md`) no depende de core ni FTXUI; md4c en privado. El dibujo de markdown también usa `chatbot::md`.
 - `chatbot_process` solo depende de core. `chatbot_code` solo de `chatbot::core`, `chatbot::process` y nlohmann/json privado: nunca FTXUI, `cli/` ni addons; no calcula las carpetas de Moss (se le pasan).
-- Moss Code: toda ruta que pide el modelo pasa por `ProjectRoot` y los archivos se abren solo con `read_file`/`walk` y se escriben solo con `write_file` (nunca en `.git` ni `.moss`; solo `/permisos quitar` cambia `.moss/settings.local.json`), tras `PermissionEngine`; `git` y `rg` por ruta absoluta y sin shell; resultados con `hide_secret` y tope.
+- Moss Code: toda ruta que pide el modelo pasa por `ProjectRoot` y los archivos se abren solo con `read_file`/`walk` y se escriben solo con `write_file` (nunca en `.git` ni `.moss`; solo `/permisos quitar` y `[t]` en la pregunta de un comando cambian `.moss/settings.local.json`), tras `PermissionEngine`; `git` y `rg` por ruta absoluta y sin shell; resultados con `hide_secret` y tope.
+- Comandos de Moss Code (solo Linux): `bash -c` únicamente para lo que pidió el modelo y se permitió, o lo que el usuario escribió con `!`, siempre por `run_shell_command`. Lo que nadie aprueba va aislado con bwrap si lo hay; `.moss/` no puede cambiar el aislamiento. La lista que siempre pregunta gana sobre las reglas y los modos; ante la duda, un comando no se entiende y pregunta.
 - `chatbot_cli_lib` solo depende de `chatbot::core`, `chatbot::markdown`, `chatbot::addon_settings`, `chatbot::process`, `chatbot::code` (con `CHATBOT_BUILD_CODE`) y nlohmann/json privado; sin FTXUI ni includes de `core/src`.
 - RPC solo depende de `chatbot_cli_lib` (con su `chatbot::addon_settings`, como `cli/`) y nlohmann/json; nunca FTXUI, `chatbot_cli_ui` ni addons (`chatbot::bot`, Telegram). Siempre se compila, también en Windows y sin addons. **Todo cambio de protocolo se documenta en `rpc/PROTOCOL.md` en el mismo PR**, incluida su tabla de estado.
 - `gui/` no es target de CMake: habla con `moss-rpc` solo por `rpc/PROTOCOL.md` (sección 16).
@@ -121,7 +122,7 @@ moss/
 - Plataforma elegida por CMake, sin `#ifdef` en lógica; `<windows.h>` solo en `.cpp` de Windows. Strings UTF-8, llamadas Win32 W; escritura atómica común.
 - Colores solo en `Theme`/`Palette`, símbolos por su tabla; nunca sustituir símbolos del texto externo. La caché incluye `Palette::key()`. Texto externo por `md::sanitize`, URL además por `hyperlink_target`.
 - Preguntas s/n: `yes_no_answer`, s/S sí, n/N no, Esc cancela con aviso; lo demás se ignora y ningún atajo las salta. `kCommands` es el registro único. `hit_test` usa el cuadro anterior, sin `render` intermedio.
-- Descargas sin sobrescribir ni hacer ejecutables, nombres válidos también en Windows; procesos sin shell. Exportar solo pares guardados, sin sistema, resultados, avisos ni errores.
+- Descargas sin sobrescribir ni hacer ejecutables, nombres válidos también en Windows; procesos sin shell (excepción: los comandos de Moss Code). Exportar solo pares guardados, sin sistema, resultados, avisos ni errores.
 
 Detalle: guias/05-estructura.md
 
