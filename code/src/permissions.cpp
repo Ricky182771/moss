@@ -32,7 +32,7 @@ PermissionDecision denied(std::string message, std::string display) {
 } // namespace
 
 Permission decide_permission(const PermissionFacts& facts) {
-    const bool plan_exit = facts.tool == "exit_plan_mode";
+    const bool plan_exit = facts.tool == kExitPlanTool;
     if (facts.path_refused || facts.denied) {
         return Permission::Deny;
     }
@@ -173,9 +173,15 @@ PermissionDecision PermissionEngine::decide(const ProjectRoot& root, PermissionM
     if (decision.permission != Permission::Deny) {
         return decision;
     }
-    if (mode == PermissionMode::Plan && name != "exit_plan_mode") {
+    if (mode == PermissionMode::Plan && name != kExitPlanTool) {
         return denied("Plan mode is on: nothing can be changed. Research and propose a plan.",
                       "En modo Plan no se cambia nada");
+    }
+    if (settings_.broken) {
+        return denied("The permission rules in .moss/ have an error, so nothing can be changed "
+                      "without the user's approval, and nobody can give it in non-interactive "
+                      "mode. Tell the user to fix them.",
+                      "Las reglas de .moss/ tienen un error: nada se cambia sin aprobación");
     }
     return denied("It needs the user's approval and nobody can approve it in non-interactive mode. "
                   "Describe the change instead.",

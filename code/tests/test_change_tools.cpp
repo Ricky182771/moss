@@ -76,7 +76,8 @@ TEST_CASE("write crea archivos y carpetas, y no reescribe lo mismo", "[edit]") {
     ToolFixture fixture;
     const ToolResult created = fixture.run("write", write_args("nueva carpeta/ñ/a.txt", "a\nb\n"));
     CHECK(created.status == ToolStatus::Ok);
-    CHECK(created.text == "Created nueva carpeta/ñ/a.txt (2 lines).");
+    CHECK(created.text == "Created nueva carpeta/ñ/a.txt (2 lines). New folders: nueva carpeta/ "
+                          "nueva carpeta/ñ/");
     CHECK(created.display == "+2");
     REQUIRE(created.change != nullptr);
     CHECK(created.change->creates);

@@ -17,9 +17,9 @@ CodeSystemPrompt initial_prompt(const CodeSessionEnvironment& env) {
 
 CodeSession::CodeSession(CodeSessionEnvironment environment, Post post, CodeObserver observer)
     : env_(std::move(environment)), instructions_(initial_prompt(env_)),
-      history_{Message{Role::System, instructions_.text}},
-      loop_(std::make_unique<AgentLoop>(env_, history_, tools_, std::move(post),
-                                        std::move(observer))) {}
+      history_{Message{Role::System, {}}},
+      loop_(std::make_unique<AgentLoop>(env_, instructions_.text, history_, tools_,
+                                        std::move(post), std::move(observer))) {}
 
 CodeSession::~CodeSession() = default;
 
@@ -39,7 +39,28 @@ LoopState CodeSession::state() const {
     return loop_->state();
 }
 
-std::optional<ToolCallInfo> CodeSession::pending_approval() const {
+bool CodeSession::set_mode(PermissionMode mode) {
+    if (state() == LoopState::AwaitingApproval ||
+        (mode == PermissionMode::NoQuestions && !env_.no_questions)) {
+        return false;
+    }
+    env_.mode = mode;
+    return true;
+}
+
+bool CodeSession::set_permissions(PermissionEngine permissions) {
+    if (busy()) {
+        return false; // grep la usa desde el hilo de trabajo.
+    }
+    env_.permissions = std::move(permissions);
+    return true;
+}
+
+std::optional<UndoReport> CodeSession::undo() {
+    return loop_->undo();
+}
+
+std::optional<PendingApproval> CodeSession::pending_approval() const {
     return loop_->pending_approval();
 }
 

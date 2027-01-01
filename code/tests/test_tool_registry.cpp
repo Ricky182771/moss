@@ -39,13 +39,14 @@ std::shared_ptr<const Tool> fake_tool(std::string name, std::string output, bool
 TEST_CASE("El registro estándar ofrece read con su esquema en inglés", "[tool_registry]") {
     const ToolRegistry registry = ToolRegistry::standard();
     const std::vector<chatbot::ToolSpec> specs = registry.specs();
-    REQUIRE(specs.size() == 6);
+    REQUIRE(specs.size() == 7);
     CHECK(specs[0].name == "read");
     CHECK(specs[1].name == "glob");
     CHECK(specs[2].name == "grep");
     CHECK(specs[3].name == "todo_write");
     CHECK(specs[4].name == "edit");
     CHECK(specs[5].name == "write");
+    CHECK(specs[6].name == "exit_plan_mode");
     CHECK(registry.changes_files("edit"));
     CHECK_FALSE(registry.changes_files("read"));
     CHECK_FALSE(registry.changes_files("nada"));

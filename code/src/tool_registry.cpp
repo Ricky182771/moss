@@ -48,6 +48,9 @@ checked_arguments(const Tool* tool, std::string_view name, std::string_view raw,
     if (tool == nullptr) {
         std::string available;
         for (const auto& known : tools) {
+            if (known->name == kExitPlanTool) {
+                continue; // Fuera del modo Plan no existe.
+            }
             available += available.empty() ? "" : ", ";
             available += known->name;
         }
@@ -119,7 +122,7 @@ ToolResult path_error_result(const PathError& error) {
 ToolRegistry ToolRegistry::standard() {
     return ToolRegistry{
         {make_read_tool(), make_glob_tool(), make_grep_tool(), make_todo_write_tool(),
-         make_edit_tool(), make_write_tool()}};
+         make_edit_tool(), make_write_tool(), make_exit_plan_tool()}};
 }
 
 const Tool* ToolRegistry::find(std::string_view name) const {

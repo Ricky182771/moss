@@ -49,6 +49,7 @@ struct ToolResult {
     /// El cambio que se escribió (edit y write); nullptr en lo demás y si no se escribió nada.
     /// Trae el archivo sin ocultar las keys: quien lo dibuja pasa cada línea por hide_secret.
     std::shared_ptr<const PreparedChange> change{};
+    std::vector<std::filesystem::path> created_folders{}; ///< WrittenFile::created_folders.
 
     [[nodiscard]] bool is_error() const { return status != ToolStatus::Ok; }
 };
@@ -104,7 +105,8 @@ using PrepareResult = std::variant<std::shared_ptr<const PreparedChange>, ToolRe
 /// excepciones hacia fuera.
 class ToolRegistry {
 public:
-    /// Las herramientas del modo código: read, glob, grep, todo_write, edit y write.
+    /// Las herramientas del modo código: read, glob, grep, todo_write, edit, write y
+    /// exit_plan_mode.
     [[nodiscard]] static ToolRegistry standard();
 
     explicit ToolRegistry(std::vector<std::shared_ptr<const Tool>> tools)

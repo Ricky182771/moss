@@ -7,6 +7,7 @@
 #include "chatbot/code/project_root.h"
 #include "chatbot/code/system_prompt.h"
 #include "chatbot/code/tool.h"
+#include "chatbot/code/undo.h"
 #include "chatbot/error.h"
 #include "chatbot/types.h"
 
@@ -23,7 +24,7 @@ namespace chatbot::code {
 enum class LoopState {
     Idle,             ///< Sin turno: send() acepta un mensaje.
     Requesting,       ///< Petición al modelo, en el hilo de trabajo.
-    Checking,         ///< Decidiendo el permiso de una llamada (no espera nada).
+    Checking,         ///< Decidiendo el permiso de una llamada, o preparando su cambio.
     Running,          ///< Herramienta en el hilo de trabajo.
     AwaitingApproval, ///< Esperando respond_approval; pending_approval() dice qué llamada.
 };
@@ -39,7 +40,11 @@ enum class TurnEnd {
 };
 
 /// La respuesta a una llamada que espera aprobación.
-enum class ApprovalDecision { Allow, AllowAlways, Reject };
+enum class ApprovalDecision {
+    Allow,       ///< Aplica el cambio; con un plan, empieza en modo Preguntar.
+    AllowAlways, ///< Lo mismo, y la sesión pasa a Aceptar ediciones.
+    Reject,      ///< No se aplica y el turno sigue; con un plan, se sigue planeando.
+};
 
 /// Una llamada del modelo, para la pantalla.
 struct ToolCallInfo {
@@ -48,6 +53,22 @@ struct ToolCallInfo {
     std::string name;    ///< El que quedó en el historial (un nombre inválido, cambiado).
     std::string label;   ///< "Leer"; vacío si la herramienta no existe.
     std::string summary; ///< ToolRegistry::summarize. Texto del modelo: md::sanitize al dibujar.
+};
+
+enum class ApprovalKind {
+    Edit,   ///< Cambiar un archivo que existe (change).
+    Create, ///< Crear un archivo (change).
+    Plan,   ///< El plan de exit_plan_mode (plan).
+    Other,  ///< Una herramienta que no cambia archivos.
+};
+
+/// La pregunta que espera respuesta.
+struct PendingApproval {
+    ToolCallInfo call;
+    ApprovalKind kind = ApprovalKind::Other;
+    /// Exactamente lo que se va a escribir. Trae las keys sin ocultar (ToolResult::change).
+    std::shared_ptr<const PreparedChange> change{};
+    std::string plan{}; ///< En Markdown, sin keys. Texto del modelo: md::sanitize al dibujar.
 };
 
 /// Cómo terminó un turno.
@@ -97,8 +118,8 @@ struct CodeSessionEnvironment {
     std::vector<std::string> secrets{};
     CodeLimits limits{};
     PermissionEngine permissions{};
-    /// El modo con que empieza la sesión.
-    PermissionMode mode = PermissionMode::Ask;
+    PermissionMode mode = PermissionMode::Ask; ///< El modo con que empieza la sesión.
+    bool no_questions = false; ///< set_mode acepta NoQuestions (--sin-preguntar).
     /// false (moss code -p): lo que haya que preguntar se rechaza sin esperar.
     bool interactive = true;
 };
@@ -137,8 +158,8 @@ public:
     [[nodiscard]] bool send(std::string text);
 
     /// Cancela el turno: en Requesting se descarta la respuesta a medias; en Running la
-    /// herramienta recibe la cancelación; en ambos, el turno termina cuando regresa el hilo de
-    /// trabajo. En AwaitingApproval termina ya: la llamada queda rechazada. Las llamadas sin
+    /// herramienta recibe la cancelación, salvo un cambio que ya se está escribiendo, que se
+    /// termina y se reporta; en ambos, el turno termina cuando regresa el hilo de trabajo. En AwaitingApproval termina ya: la llamada queda rechazada. Las llamadas sin
     /// resultado reciben "Cancelled by the user.".
     void cancel();
 
@@ -146,8 +167,22 @@ public:
     [[nodiscard]] bool busy() const;
     [[nodiscard]] LoopState state() const;
 
-    /// La llamada que espera aprobación, solo en AwaitingApproval.
-    [[nodiscard]] std::optional<ToolCallInfo> pending_approval() const;
+    /// El modo de permisos. Se puede cambiar a medio turno: vale desde la siguiente decisión, y las
+    /// herramientas y las instrucciones cambian en la siguiente petición. false, sin cambiar nada,
+    /// con una pregunta abierta o al pedir NoQuestions sin CodeSessionEnvironment::no_questions.
+    [[nodiscard]] PermissionMode mode() const { return env_.mode; }
+    [[nodiscard]] bool set_mode(PermissionMode mode);
+
+    /// Las reglas de la sesión. set_permissions las cambia; false si hay un turno en curso.
+    [[nodiscard]] const PermissionEngine& permissions() const { return env_.permissions; }
+    [[nodiscard]] bool set_permissions(PermissionEngine permissions);
+
+    /// Deshace los cambios de archivos del último turno que cambió algo (undo.h); el siguiente
+    /// mensaje se lo dice al modelo. nullopt si hay un turno en curso; nothing() si no hay nada.
+    [[nodiscard]] std::optional<UndoReport> undo();
+
+    /// La pregunta que espera respuesta, solo en AwaitingApproval.
+    [[nodiscard]] std::optional<PendingApproval> pending_approval() const;
 
     /// Responde la aprobación pendiente. Reject le dice al modelo "The user rejected this
     /// action." (y " Reason: <reason>" si no está vacío) y el turno sigue. false si no hay
@@ -164,7 +199,8 @@ public:
 
     [[nodiscard]] const std::vector<Message>& history() const { return history_; }
     [[nodiscard]] const std::vector<TodoItem>& todos() const;
-    /// Las instrucciones de sistema y qué archivos se cargaron.
+    /// Las instrucciones de sistema y qué archivos se cargaron. El mensaje System del historial es
+    /// este texto más el bloque del modo de permisos.
     [[nodiscard]] const CodeSystemPrompt& instructions() const { return instructions_; }
 
 private:

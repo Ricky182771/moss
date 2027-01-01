@@ -24,8 +24,10 @@ namespace chatbot::code {
 /// herramientas), que vive más que ella. La API es la de CodeSession.
 class AgentLoop {
 public:
-    AgentLoop(CodeSessionEnvironment& env, std::vector<Message>& history, ToolState& tools,
-              CodeSession::Post post, CodeObserver observer);
+    /// instructions: las de sistema, sin el bloque del modo. Pone el System de history.
+    AgentLoop(CodeSessionEnvironment& env, const std::string& instructions,
+              std::vector<Message>& history, ToolState& tools, CodeSession::Post post,
+              CodeObserver observer);
     ~AgentLoop();
 
     AgentLoop(const AgentLoop&) = delete;
@@ -36,7 +38,8 @@ public:
     bool send(std::string text);
     void cancel();
     [[nodiscard]] LoopState state() const { return state_; }
-    [[nodiscard]] std::optional<ToolCallInfo> pending_approval() const;
+    [[nodiscard]] std::optional<PendingApproval> pending_approval() const;
+    [[nodiscard]] std::optional<UndoReport> undo();
     bool respond_approval(ApprovalDecision decision, const std::string& reason);
     bool set_client(std::unique_ptr<ChatClient> client, std::vector<std::string> secrets);
     [[nodiscard]] const std::vector<TodoItem>& todos() const { return todos_; }
@@ -57,6 +60,19 @@ private:
     /// aprobación); con todas respondidas, la siguiente petición.
     void next_call();
     void run_call();
+    /// Calcula el cambio de la llamada actual en el hilo de trabajo, sin escribir nada.
+    void prepare_call();
+    void on_prepared(PrepareResult result);
+    /// Escribe change_ en el hilo de trabajo.
+    void apply();
+    /// Decide el permiso de la llamada actual; prepared: la ruta que se va a escribir.
+    [[nodiscard]] PermissionDecision decide(const std::filesystem::path* prepared) const;
+    [[nodiscard]] ToolContext tool_context() const;
+    /// Las instrucciones y las herramientas según el modo de este momento.
+    void apply_mode();
+    /// Fin de turno sin respuesta: si fue en la primera petición, el User sale del historial y
+    /// regresa en unsent_input.
+    [[nodiscard]] TurnOutcome unsent(TurnOutcome outcome);
     void on_tool_done(ToolResult result, std::vector<TodoItem> todos);
     /// La llamada actual (nombre o argumentos inválidos, herramienta desconocida) sin ejecutar
     /// nada: el error que da el registro.
@@ -74,6 +90,7 @@ private:
     void launch(std::function<void()> job);
 
     CodeSessionEnvironment& env_;
+    const std::string& instructions_;
     std::vector<Message>& history_;
     ToolState& tools_; ///< Solo lo toca el hilo de trabajo mientras corre una herramienta.
     CodeSession::Post post_;
@@ -91,6 +108,12 @@ private:
     std::size_t repeated_ = 0;
     std::size_t invalid_ = 0;
     bool cancel_requested_ = false;
+    bool rejected_ = false; ///< El usuario rechazó la llamada anterior.
+    std::shared_ptr<const PreparedChange> change_; ///< El de la llamada actual, ya preparado.
+    std::string plan_;                             ///< El de exit_plan_mode, esperando respuesta.
+    UndoLog undo_;
+    std::string undo_note_; ///< Lo que se deshizo, para el siguiente mensaje.
+    std::string sent_note_; ///< La que lleva el User de este turno.
     std::vector<TodoItem> todos_; ///< Copia para la interfaz.
 
     /// Un token por turno. Vive hasta el siguiente send() o el destructor, que antes hacen join.

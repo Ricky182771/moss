@@ -253,14 +253,21 @@ ToolResult apply_change(std::shared_ptr<const PreparedChange> change, ToolContex
         if (const auto* error = std::get_if<PathError>(&result)) {
             return finished(path_error_result(*error), context);
         }
-        context.state.reads[change->path] =
-            ReadRecord{diff.after->size(), std::get<WrittenFile>(result).modified};
+        const WrittenFile& file = std::get<WrittenFile>(result);
+        context.state.reads[change->path] = ReadRecord{diff.after->size(), file.modified};
 
         const std::string added = std::to_string(diff.added);
         const std::string removed = std::to_string(diff.removed);
         ToolResult done;
         if (change->creates) {
             done.text = "Created " + change->shown + " (" + added + " lines).";
+            if (!file.created_folders.empty()) {
+                done.text += " New folders:";
+                for (const fs::path& folder : file.created_folders) {
+                    done.text += " " + context.root.display(folder) + "/";
+                }
+            }
+            done.created_folders = file.created_folders;
             done.display = "+" + added;
         } else {
             done.text = "Edited " + change->shown + " (+" + added + " -" + removed +

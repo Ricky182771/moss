@@ -15,6 +15,7 @@ add_executable(chatbot_code_tests
     test_read_tool.cpp
     test_system_prompt.cpp
     test_tool_registry.cpp
+    test_undo.cpp
     test_todo_write_tool.cpp
     test_tool_schema.cpp)
 # Uniones y enlaces simbólicos creados con Win32: solo en Windows.

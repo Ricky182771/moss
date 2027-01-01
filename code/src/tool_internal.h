@@ -39,6 +39,10 @@ struct Tool {
 [[nodiscard]] std::shared_ptr<const Tool> make_todo_write_tool();
 [[nodiscard]] std::shared_ptr<const Tool> make_edit_tool();
 [[nodiscard]] std::shared_ptr<const Tool> make_write_tool();
+[[nodiscard]] std::shared_ptr<const Tool> make_exit_plan_tool();
+
+/// La herramienta que presenta el plan: solo existe en modo Plan.
+inline constexpr std::string_view kExitPlanTool = "exit_plan_mode";
 
 /// glob y grep con los programas en estas rutas absolutas (nullopt: sin git, se recorre la
 /// carpeta; sin rg, solo la búsqueda propia). Las herramientas los llaman con find_program; las
