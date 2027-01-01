@@ -7,21 +7,35 @@
 #include "chatbot/platform.h"
 
 #include "env_guard.hpp"
+#include "performance.hpp"
 #include "temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <csignal>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <vector>
 
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
+using chatbot::process::CommandOptions;
+using chatbot::process::CommandResult;
 using chatbot::process::find_in_path;
 using chatbot::process::ProcessOptions;
 using chatbot::process::ProcessResult;
+using chatbot::process::run_command;
 using chatbot::process::run_process;
 using namespace std::chrono_literals;
 
@@ -30,6 +44,7 @@ TEST_CASE("run_process: en Windows no lanza nada", "[process]") {
         SKIP("solo Windows");
     }
     CHECK(run_process({"cmd", "/c", "echo"}).status == ProcessResult::Status::Failed);
+    CHECK(run_command({"cmd", "/c", "echo"}, {}).status == CommandResult::Status::Failed);
     CHECK_FALSE(find_in_path("cmd").has_value());
 }
 
@@ -227,6 +242,210 @@ TEST_CASE("find_in_path: salta las entradas vacías y relativas del PATH", "[pro
         const auto found = find_in_path("rg");
         CHECK((!found || found->starts_with("/usr/bin/")));
     }
+}
+
+// --- run_command: los comandos de Moss Code ---
+
+namespace {
+
+CommandResult bash(const std::string& script, const CommandOptions& options = {}) {
+    return run_command({"/bin/bash", "-c", script}, options);
+}
+
+/// Espera a que file tenga una línea completa (los PID que escribe un script). Hasta 10 s, por si
+/// la máquina está cargada.
+std::string wait_for_line(const std::filesystem::path& file) {
+    for (int i = 0; i < 1000; ++i) {
+        std::ifstream in{file};
+        std::string line;
+        if (std::getline(in, line) && !in.eof()) {
+            return line;
+        }
+        std::this_thread::sleep_for(10ms);
+    }
+    return {};
+}
+
+/// true si los procesos de pids ("12 34") ya no existen o son zombis; espera hasta 5 s.
+bool all_dead(const std::string& pids) {
+    std::istringstream list{pids};
+    std::string pid;
+    while (list >> pid) {
+        bool alive = true;
+        for (int i = 0; i < 500 && alive; ++i) {
+            std::ifstream stat{"/proc/" + pid + "/stat"};
+            std::string text;
+            std::getline(stat, text);
+            const std::size_t name_end = text.rfind(')');
+            alive = name_end != std::string::npos && text.substr(name_end + 2, 1) != "Z";
+            if (alive) {
+                std::this_thread::sleep_for(10ms);
+            }
+        }
+        if (alive) {
+            return false;
+        }
+    }
+    return !pids.empty();
+}
+
+} // namespace
+
+TEST_CASE("run_command: salida junta en orden, código y carpeta", "[command]") {
+    const chatbot_test::ScopedTempDir dir;
+    CommandOptions options;
+    options.directory = std::filesystem::canonical(dir.path()).string();
+    std::string pieces;
+    options.on_output = [&pieces](std::string_view piece) { pieces += piece; };
+    const CommandResult result =
+        bash("echo uno; echo dos >&2; echo tres; printf '\\xff\\x00z'; pwd; exit 7", options);
+    CHECK(result.status == CommandResult::Status::Exited);
+    CHECK(result.exit_code == 7);
+    const std::string expected =
+        "uno\ndos\ntres\n" + std::string{"\xff\0z", 3} + options.directory + "\n";
+    CHECK(result.head == expected); // También bytes que no son UTF-8.
+    CHECK(result.tail.empty());
+    CHECK(result.dropped == 0);
+    CHECK_FALSE(result.background_killed);
+    CHECK(pieces == expected);
+    CHECK(run_command({"/no/existe/x"}, {}).status == CommandResult::Status::NotFound);
+}
+
+TEST_CASE("run_command: muerto por una señal", "[command]") {
+    const CommandResult result = bash("kill -SEGV $$");
+    CHECK(result.status == CommandResult::Status::Signaled);
+    CHECK(result.signal == SIGSEGV);
+}
+
+TEST_CASE("run_command: sin terminal, stdin vacío y sin descriptores heredados", "[command]") {
+    // En su propia sesión y sin terminal de control (campos 6 y 7 de stat).
+    const CommandResult session = bash("read -r _ _ _ _ _ sid tty _ < /proc/$$/stat; "
+                                       "[ $sid = $$ ] && echo \"propia $tty\"");
+    CHECK(session.head == "propia 0\n");
+    const CommandResult tty = bash("exec 3</dev/tty");
+    CHECK(tty.status == CommandResult::Status::Exited);
+    CHECK(tty.exit_code != 0);
+    CHECK(bash("cat; echo fin").head == "fin\n");
+
+    // Uno sin O_CLOEXEC, como el que podría dejar cualquier biblioteca.
+    const int leaked = ::fcntl(STDERR_FILENO, F_DUPFD, 50);
+    REQUIRE(leaked >= 50);
+    const CommandResult fds = bash("exec ls /proc/self/fd");
+    ::close(leaked);
+    CHECK(fds.head == "0\n1\n2\n3\n"); // El 3 es la carpeta que lista ls.
+}
+
+TEST_CASE("run_command: el tiempo y la cancelación matan al hijo y al nieto", "[command]") {
+    const chatbot_test::ScopedTempDir dir;
+    CommandOptions options;
+    options.directory = dir.string();
+    const std::string script = "(sleep 300 & echo $! > nieto; wait) & "
+                               "while [ ! -s nieto ]; do sleep 0.01; done; "
+                               "echo $$ $! $(cat nieto) > pids; echo antes; wait";
+    SECTION("tiempo") {
+        options.timeout = 2500ms;
+        const CommandResult result = bash(script, options);
+        CHECK(result.status == CommandResult::Status::TimedOut);
+        CHECK(all_dead(wait_for_line(dir.path() / "pids")));
+    }
+    SECTION("cancelar") {
+        chatbot::CancelToken cancel;
+        options.cancel = &cancel;
+        std::string pids;
+        std::chrono::steady_clock::time_point cancelled;
+        std::thread canceller{[&] {
+            pids = wait_for_line(dir.path() / "pids");
+            cancelled = std::chrono::steady_clock::now();
+            cancel.cancel();
+        }};
+        const CommandResult result = bash(script, options);
+        canceller.join();
+        chatbot_test::report_latency("cancelar un comando",
+                                     std::chrono::steady_clock::now() - cancelled);
+        CHECK(result.status == CommandResult::Status::Cancelled);
+        CHECK(result.head == "antes\n");
+        CHECK(all_dead(pids));
+    }
+}
+
+TEST_CASE("run_command: un script que ignora SIGTERM", "[command]") {
+    const chatbot_test::ScopedTempDir dir;
+    chatbot::CancelToken cancel;
+    CommandOptions options;
+    options.directory = dir.string();
+    const bool kill = GENERATE(false, true);
+    (kill ? options.kill : options.cancel) = &cancel;
+    std::string pids;
+    std::chrono::steady_clock::time_point cancelled;
+    std::thread canceller{[&] {
+        pids = wait_for_line(dir.path() / "pids");
+        cancelled = std::chrono::steady_clock::now();
+        cancel.cancel();
+    }};
+    const CommandResult result =
+        bash("trap '' TERM; echo $$ > pids; while :; do sleep 0.05; done", options);
+    canceller.join();
+    const auto elapsed = std::chrono::steady_clock::now() - cancelled;
+    CHECK(result.status == CommandResult::Status::Cancelled);
+    CHECK(all_dead(pids));
+    if (kill) {
+        chatbot_test::report_latency("matar un comando al cerrar", elapsed);
+    } else {
+        CHECK(elapsed >= 1900ms); // Tuvo sus 2 s.
+    }
+}
+
+TEST_CASE("run_command: lo que queda en segundo plano se mata", "[command]") {
+    const chatbot_test::ScopedTempDir dir;
+    CommandOptions options;
+    options.directory = dir.string();
+    // Con la salida abierta, con la salida a otra parte y en otro grupo de la misma sesión.
+    const std::string script =
+        GENERATE(as<std::string>{}, "sleep 300 & echo $! > pids; echo listo",
+                 "sleep 300 > /dev/null 2>&1 & echo $! > pids; echo listo",
+                 "set -m; sleep 300 & echo $! > pids; echo listo");
+    INFO(script);
+    const auto started = std::chrono::steady_clock::now();
+    const CommandResult result = bash(script, options);
+    chatbot_test::report_latency("comando con segundo plano",
+                                 std::chrono::steady_clock::now() - started);
+    CHECK(result.status == CommandResult::Status::Exited);
+    CHECK(result.exit_code == 0);
+    CHECK(result.head == "listo\n");
+    CHECK(result.background_killed);
+    CHECK(all_dead(wait_for_line(dir.path() / "pids")));
+}
+
+TEST_CASE("run_command: la salida enorme se acota y guarda el principio y el final", "[command]") {
+    using chatbot::process::kCommandKeep;
+    const std::size_t lines = 400000;
+    const CommandResult result = bash("echo inicio; yes 1234567 | head -n " +
+                                      std::to_string(lines) + "; echo fin");
+    REQUIRE(result.status == CommandResult::Status::Exited);
+    CHECK(result.head.size() == kCommandKeep);
+    CHECK(result.head.starts_with("inicio\n1234567\n"));
+    CHECK(result.tail.size() == kCommandKeep);
+    CHECK(result.tail.ends_with("1234567\nfin\n"));
+    CHECK(result.dropped == 7 + lines * 8 + 4 - 2 * kCommandKeep);
+
+    // Uno que no para de escribir no tapa el tiempo límite.
+    CommandOptions options;
+    options.timeout = 300ms;
+    const auto started = std::chrono::steady_clock::now();
+    const CommandResult endless = bash("yes", options);
+    chatbot_test::report_latency("yes con tiempo límite",
+                                 std::chrono::steady_clock::now() - started);
+    CHECK(endless.status == CommandResult::Status::TimedOut);
+    CHECK(endless.head.size() + endless.tail.size() <= 2 * kCommandKeep);
+}
+
+TEST_CASE("run_command: el entorno, con nombres exactos", "[command]") {
+    const chatbot_test::EnvGuard env{"ENV", "uno"};
+    const chatbot_test::EnvGuard other{"ENVIO", "dos"};
+    CommandOptions options;
+    options.env_remove_prefixes = {"ENV="};
+    options.env_set = {{"MOSS_CODE", "1"}};
+    CHECK(bash("echo ${ENV-x} ${ENVIO-x} $MOSS_CODE", options).head == "x dos 1\n");
 }
 
 #endif

@@ -5,6 +5,8 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -14,7 +16,8 @@
 /// Programas externos. Los usan cli/ (el portapapeles: wl-copy, xclip…;
 /// systemctl, loginctl, journalctl y moss-telegram --config-version) y
 /// chatbot_code (git y rg). Sin shell: posix_spawnp con los argumentos tal
-/// cual. CMake compila child_process_posix.cpp o child_process_windows.cpp
+/// cual; run_command, además, aísla al hijo en su sesión para los comandos de
+/// Moss Code. CMake compila child_process_posix.cpp o child_process_windows.cpp
 /// (ahí solo lo mínimo para compilar: no se lanzan programas). Nunca desde el
 /// hilo de la interfaz si puede tardar.
 namespace chatbot::process {
@@ -37,7 +40,7 @@ struct ProcessOptions {
     /// Entorno del hijo. Con los dos vacíos (por defecto) hereda el de este
     /// proceso tal cual. Si no, el de este proceso sin las variables cuyo
     /// nombre empieza con alguno de env_remove_prefixes (un nombre completo
-    /// también sirve), más env_set, que reemplaza a las que ya estén. En
+    /// también sirve; "ENV=" es exactamente ENV), más env_set, que reemplaza a las que ya estén. En
     /// Windows no aplica: run_process no lanza nada.
     std::vector<std::string> env_remove_prefixes{};
     std::map<std::string, std::string> env_set{};
@@ -68,6 +71,54 @@ struct ProcessResult {
 /// abierta), al pasar el tope o al cancelarse.
 [[nodiscard]] ProcessResult run_process(const std::vector<std::string>& argv,
                                         const ProcessOptions& options = {});
+
+/// Lo que run_command guarda del principio y del final de la salida; lo de en
+/// medio se lee y se tira.
+inline constexpr std::size_t kCommandKeep = 512 * 1024;
+
+struct CommandOptions {
+    std::string directory; ///< Carpeta de trabajo (ruta absoluta); vacía, la de este proceso.
+    /// Al pasarse: SIGTERM al grupo, hasta 2 s para que salga y SIGKILL.
+    std::chrono::milliseconds timeout{120000};
+    /// Al cancelarse, lo mismo. Quien los pasa los mantiene vivos mientras corre.
+    const CancelToken* cancel = nullptr;
+    /// Al cancelarse: SIGKILL ya, sin los 2 s (al cerrar la app).
+    const CancelToken* kill = nullptr;
+    /// Como en ProcessOptions.
+    std::vector<std::string> env_remove_prefixes{};
+    std::map<std::string, std::string> env_set{};
+    /// Cada pedazo de salida conforme llega, desde el hilo que llamó a run_command.
+    std::function<void(std::string_view piece)> on_output{};
+};
+
+struct CommandResult {
+    enum class Status {
+        Exited,    ///< Terminó (exit_code).
+        Signaled,  ///< Lo mató una señal (signal).
+        TimedOut,  ///< Se pasó del tope y se mató.
+        Cancelled, ///< Se canceló y se mató.
+        NotFound,  ///< No existe el programa.
+        Failed,    ///< No se pudo lanzar (o en Windows).
+    };
+    Status status = Status::Failed;
+    int exit_code = -1; ///< Solo con Exited.
+    int signal = 0;     ///< Solo con Signaled.
+    /// Terminó, pero dejó procesos en segundo plano, que se mataron.
+    bool background_killed = false;
+    /// stdout y stderr juntos, en el orden en que llegaron: los primeros kCommandKeep bytes, los
+    /// últimos y cuántos se tiraron entre los dos.
+    std::string head;
+    std::string tail;
+    std::uint64_t dropped = 0;
+};
+
+/// Lanza argv[0] con argv para un comando de Moss Code (Linux): en una sesión nueva (setsid), así
+/// que no tiene terminal que abrir para pedir una contraseña; stdin es /dev/null, stdout y stderr
+/// van al mismo pipe y no hereda ningún otro descriptor. Las señales van al grupo entero, y al
+/// terminar se mata lo que siga vivo en su sesión: si algo se queda con la salida abierta, espera
+/// como mucho 200 ms. Un nieto que llama a setsid se escapa. En Windows no lanza nada.
+[[nodiscard]] CommandResult run_command(const std::vector<std::string>& argv,
+                                        const CommandOptions& options);
 
 /// Un archivo normal (no carpeta) que se puede ejecutar. En Windows, false.
 [[nodiscard]] bool is_executable_file(const std::string& path);
