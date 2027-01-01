@@ -11,7 +11,7 @@ namespace {
 
 /// Tope de trabajo de Myers, en comparaciones de líneas cortas (una larga cuenta más). Con 1 MiB
 /// por lado deja el diff completo por debajo de 100 ms.
-constexpr std::size_t kMaxWork = 2'000'000;
+constexpr std::size_t kMaxWork = 1'000'000;
 /// Tope de diferencias: lo que se guarda para reconstruir el camino crece con su cuadrado.
 constexpr std::size_t kMaxDifferences = 1500;
 
@@ -22,6 +22,7 @@ struct Line {
 
 std::vector<std::string_view> split_lines(std::string_view text) {
     std::vector<std::string_view> lines;
+    lines.reserve(static_cast<std::size_t>(std::ranges::count(text, '\n')) + 1);
     while (!text.empty()) {
         const std::size_t end = text.find('\n');
         const std::size_t size = end == std::string_view::npos ? text.size() : end + 1;
@@ -179,7 +180,10 @@ FileDiff diff_text(std::string before, std::string after) {
     const std::size_t old_middle = a.size() - prefix - suffix;
     const std::size_t new_middle = b.size() - prefix - suffix;
     std::optional<Changes> changes;
-    if (old_middle != 0 && new_middle != 0) {
+    // Hacen falta al menos tantas diferencias como líneas le sobran a un lado: si ya se pasa del
+    // tope, ni se intenta.
+    const std::size_t at_least = std::max(old_middle, new_middle) - std::min(old_middle, new_middle);
+    if (old_middle != 0 && new_middle != 0 && at_least <= kMaxDifferences) {
         changes = myers(hashed(a, prefix, a.size() - suffix), hashed(b, prefix, b.size() - suffix));
     }
     if (!changes) {
@@ -196,6 +200,9 @@ FileDiff diff_text(std::string before, std::string after) {
         if (!joined) {
             diff.hunks.emplace_back();
             context_from = block.old_first - std::min(block.old_first, kDiffContextLines);
+            diff.hunks.back().lines.reserve((block.old_last - block.old_first) +
+                                            (block.new_last - block.new_first) +
+                                            2 * kDiffContextLines);
         }
         std::vector<DiffLine>& lines = diff.hunks.back().lines;
         for (std::size_t line = context_from; line < block.old_first; ++line) {

@@ -410,7 +410,9 @@ fs::path ProjectRoot::canonical(const fs::path& absolute, std::error_code& error
         HANDLE find = ::FindFirstFileW(next.c_str(), &data);
         if (find == INVALID_HANDLE_VALUE) {
             const DWORD code = ::GetLastError();
-            if (code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND) {
+            // ERROR_DIRECTORY: el tramo anterior es un archivo, así que dentro no hay nada.
+            if (code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND ||
+                code == ERROR_DIRECTORY) {
                 break; // De aquí en adelante no existe.
             }
             error = windows_error(code);

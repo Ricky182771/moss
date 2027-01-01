@@ -58,7 +58,7 @@ MakeClient scripted(std::vector<HttpResponse> responses) {
 }
 
 void write_file(const fs::path& path, const std::string& text) {
-    std::ofstream{path} << text;
+    std::ofstream{path, std::ios::binary} << text;
 }
 
 /// Un proyecto, la carpeta de configuración y la de datos, hermanos en una carpeta temporal.
@@ -401,7 +401,6 @@ TEST_CASE("moss code -p: Ctrl+C con una herramienta pendiente sale con 130", "[c
     CHECK(code == 130);
     CHECK(out.str().empty());
 }
-
 
 TEST_CASE("moss code -p: editar con cada modo", "[code][cli][editar]") {
     const Layout layout;
