@@ -88,9 +88,10 @@ commits() {
     for sha in $(git rev-list --reverse "$base..HEAD"); do
         echo "== $(git log -1 --format='%h %s' "$sha")"
         # El commit tiene que estar en el remoto (push antes).
-        remote "git worktree add -qf --detach /var/tmp/moss-commits $sha 2>/dev/null \
-                || git -C /var/tmp/moss-commits checkout -q --detach $sha; \
-                cd /var/tmp/moss-commits && test \"\$(git rev-parse HEAD)\" = $sha \
+        # Fuera de /tmp y /var/tmp: un comando aislado los ve vacíos, y las pruebas de bwrap fallarían.
+        remote "git worktree add -qf --detach /workspaces/moss-commits $sha 2>/dev/null \
+                || git -C /workspaces/moss-commits checkout -q --detach $sha; \
+                cd /workspaces/moss-commits && test \"\$(git rev-parse HEAD)\" = $sha \
                 && cmake --preset dev > /dev/null && cmake --build --preset dev -j\$(nproc) \
                 && $TEST_ENV && ctest --preset dev -j2" || die "no pasa: $sha"
     done
