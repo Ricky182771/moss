@@ -1729,13 +1729,31 @@ TEST_CASE("comandos: lo que se niega sin preguntar", "[code_session][comandos]")
         }
     }
     SECTION("siempre aislado, sin bwrap") {
-        const chatbot_test::ScopedTempDir bin;
+        const std::optional<std::string> bash = chatbot::process::find_in_path("bash");
+        if (!bash || !chatbot::code::commands_available()) {
+            SKIP("aquí no hay comandos");
+        }
+        const chatbot_test::ScopedTempDir bin; // Un PATH con bash y sin bwrap.
+        std::filesystem::create_symlink(*bash, std::filesystem::path{bin.string()} / "bash");
         const chatbot_test::EnvGuard path{"PATH", bin.string().c_str()};
         CommandHarness h{PermissionMode::NoQuestions, true, SandboxMode::Always};
         h.respond({command_response("echo x > x.txt"), answer_response("Bien.")});
         CHECK(h.run_turn("corre").reason == TurnEnd::Answered);
         CHECK(h.session->isolation().state == Isolation::State::Missing);
         CHECK(h.tool_contents()[0].find("bubblewrap") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(h.project.proy / "x.txt"));
+    }
+    SECTION("sin poder revisar qué tapar") {
+        CommandHarness h{PermissionMode::NoQuestions, true, SandboxMode::Always};
+        std::filesystem::permissions(h.project.proy, std::filesystem::perms::owner_write |
+                                                         std::filesystem::perms::owner_exec);
+        h.respond({command_response("echo x > x.txt"), answer_response("Bien.")});
+        const TurnEnd end = h.run_turn("corre").reason;
+        std::filesystem::permissions(h.project.proy, std::filesystem::perms::owner_all);
+        CHECK(end == TurnEnd::Answered);
+        if (h.session->isolation().works()) {
+            CHECK(h.tool_contents()[0].find("could not check") != std::string::npos);
+        }
         CHECK_FALSE(std::filesystem::exists(h.project.proy / "x.txt"));
     }
 }

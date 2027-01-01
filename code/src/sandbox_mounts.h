@@ -24,7 +24,8 @@ struct SandboxMounts {
     std::filesystem::path root;
     std::vector<Hidden> hidden;                   ///< No se puede leer ni cambiar.
     std::vector<std::filesystem::path> writable;  ///< Además de la raíz.
-    std::vector<std::filesystem::path> own;       ///< Montaje aparte: se escribe, no se mueve.
+    /// Montaje aparte: se escribe, no se mueve. Ordenadas: la de afuera, antes.
+    std::vector<std::filesystem::path> own;
     std::vector<std::filesystem::path> read_only; ///< Dentro de la raíz.
     std::vector<std::filesystem::path> empty;     ///< Carpetas que faltan: se escribe en el aire.
     bool network = true;
@@ -42,7 +43,8 @@ struct SandboxProject {
     bool git_writable = false;
 };
 
-/// Mira el disco ahora: lo que se tapa es lo que existe en este momento.
+/// Mira el disco ahora: lo que se tapa es lo que existe en este momento. Lanza si no se pudo revisar:
+/// entonces el comando no debe correr.
 [[nodiscard]] SandboxMounts find_mounts(const SandboxProject& project);
 
 /// Los argumentos de bwrap para correr command (un programa y sus argumentos) con mounts. Pura.
@@ -56,7 +58,7 @@ struct SandboxProject {
 /// Y las que por su nombre llevan una credencial, para env_remove_containing.
 [[nodiscard]] std::vector<std::string> sandbox_secret_names();
 
-/// Busca bwrap en el PATH y corre true con los montajes de project. Hasta 5 s.
+/// Busca bwrap en el PATH y corre true aislado, sin nada del proyecto. Hasta 5 s.
 [[nodiscard]] Isolation check_isolation(const SandboxProject& project,
                                         const ProcessLauncher& launch, const CancelToken& cancel);
 

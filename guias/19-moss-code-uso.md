@@ -150,9 +150,11 @@ Aunque haya una regla y también en Sin preguntar (con `-p`, se rechazan): `sudo
 
 Con [bubblewrap](https://github.com/containers/bubblewrap) instalado, lo que corre **sin que nadie lo apruebe** (Sin preguntar o una regla) va aislado:
 
-- Solo puede escribir en la carpeta del proyecto y en `~/.cache/ccache`. `.git` y `.moss` son de solo lectura; si lo permite una regla tuya y es solo git, `.git` sí se puede escribir (para un commit), menos su configuración y sus hooks.
+- Solo puede escribir en la carpeta del proyecto y en `~/.cache/ccache`. `.git` y `.moss` son de solo lectura; si lo permite una regla tuya y es solo git, `.git` sí se puede escribir (para un commit), menos su configuración y sus hooks; si `.git` es un archivo (worktree, submódulo), no.
 - `/tmp`, `/var/tmp` y `/run` empiezan vacíos y se tiran al terminar.
-- No puede leer la carpeta de Moss, `~/.ssh`, `~/.gnupg`, las credenciales de AWS, Azure, Google Cloud, GitHub, Kubernetes, Docker, npm, PyPI, Cargo y git, tus llaveros (GNOME y KDE), los perfiles de Firefox, Thunderbird, Chrome, Chromium y Brave, los datos de las aplicaciones de Snap y Flatpak, ni `~/.claude`. Tampoco lo que niegue una regla `read(…)` sin comodines. **Las que llevan `*` no se tapan**, ni lo demás de tu carpeta personal: agrégalo en `hidden`.
+- No puede leer la carpeta de Moss, `~/.ssh`, `~/.gnupg`, las credenciales de AWS, Azure, Google Cloud, GitHub, Kubernetes, Docker, npm, PyPI, Cargo y git, tus llaveros (GNOME y KDE), los perfiles de Firefox, Thunderbird, Chrome, Chromium y Brave, los datos de las aplicaciones de Snap y Flatpak, ni `~/.claude`. Tampoco lo que niegue una regla `read(…)` sin comodines. **Las que llevan `*` no se tapan**, ni lo demás de tu carpeta personal: agrégalo en `hidden`. Lo que ya guardaste en git se puede leer de ahí (`git show HEAD:.env`), y un archivo tapado que git sigue hace fallar `git commit -a`.
+- Lo tapado se busca al empezar cada comando: un `.env` que guardas mientras corre uno, ese comando lo puede ver. **Nombra la ruta real, no un enlace** que esté dentro del proyecto: el comando puede borrar el enlace, y el siguiente ya no sabe qué tapar. Por lo mismo, antes de guardar un secreto nuevo mira que su carpeta no sea un enlace que puso un comando. Si `.git` o `.moss` son enlaces, se protege su destino, no el enlace; si cambia, Moss avisa.
+- Una carpeta del proyecto que contiene algo tapado no se puede mover ni borrar, y una sin permisos, donde podría haber algo tapado, se tapa completa. Si Moss no puede revisar lo demás (la raíz, `.git`, un enlace que no se puede seguir), el comando no corre.
 - No ve tus procesos ni los servicios de tu sesión (D-Bus, el agente de SSH, la pantalla), ni recibe las variables cuyo nombre dice que llevan una credencial (`…TOKEN…`, `…SECRET…`, `…PASSWORD…`, `…API_KEY…`).
 - Sí tiene **red**: puede mandar afuera lo que lea, y alcanza los servicios de tu máquina en `localhost`. Se corta con `"network": false`. Con un kernel anterior a Linux 6.12 no se puede separar la red de algunos programas de tu sesión (X11): si hay alguno, el comando aislado corre **sin red**, y `/permisos` lo dice.
 
@@ -169,7 +171,7 @@ Lo que tú apruebas corre **sin aislar**, como si lo escribieras en tu terminal.
 | `writable` | Carpetas de fuera del proyecto donde se puede escribir; una que contenga algo tapado o una carpeta de tu `PATH` se ignora, con aviso. Lo que escriba ahí lo usan tus otros proyectos (la caché de ccache): con `[]`, nada |
 | `hidden` | Lo que se tapa además de lo de siempre |
 
-Un valor que no se entiende usa el predeterminado, con aviso; nunca `off`.
+Un valor que no se entiende usa lo más seguro, con aviso: `mode`, `auto`; `network`, sin red; una ruta, se ignora.
 
 Instalarlo: `sudo dnf install bubblewrap` (Fedora) o `sudo apt install bubblewrap` (Debian y Ubuntu). `/permisos` dice si funciona. Si está pero no arranca, en Ubuntu 24.04 suele ser AppArmor, que no deja crear espacios de usuario a programas sin perfil (`kernel.apparmor_restrict_unprivileged_userns`): se arregla con un perfil para `bwrap` o, para todo el sistema, `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`.
 

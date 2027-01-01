@@ -51,7 +51,7 @@ constexpr auto kNotSimple = std::to_array<std::string_view>(
      "declare", "typeset", "readonly", "local",    "set",       "shopt",  "unset",    "alias",
      "unalias", "hash",    "enable",   "bind",     "complete",  "let",    "jobs",     "compgen",
      "compopt", "mapfile", "readarray", "read",    "getopts",   "fc",     "history",  "bg",
-     "fg",      "disown",  "suspend",  "pushd",    "popd"});
+     "fg",      "disown",  "suspend",  "pushd",    "popd",   "wait"});
 
 /// Corren otro comando con argumentos que Moss no sabe leer.
 constexpr auto kLaunchers = std::to_array<std::string_view>(
@@ -100,11 +100,23 @@ bool simple_program(const ShellWord& word) {
            !one_of(word.text, kNotSimple) && !one_of(name, kLaunchers);
 }
 
+/// printf con %n ("%5n", "%ln") guarda un número en una variable.
+bool stores_count(std::string_view format) {
+    for (std::size_t at = format.find('%'); at != std::string_view::npos;
+         at = format.find('%', at + 1)) {
+        const std::size_t end = format.find_first_not_of("-+ #0123456789.*'hlLqjzt", at + 1);
+        if (end != std::string_view::npos && format[end] == 'n') {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// Órdenes de bash que con -v cambian una variable o evalúan un texto.
 bool assigns(const Words& words) {
     return (words.front().text == "printf" || words.front().text == "test") &&
            std::any_of(words.begin() + 1, words.end(), [](const ShellWord& word) {
-               return word.expands || word.text.starts_with("-v") || contains(word.text, "%n");
+               return word.expands || word.text.starts_with("-v") || stores_count(word.text);
            });
 }
 
@@ -489,13 +501,14 @@ bool is_interpreter(std::string_view program) {
 
 /// Las opciones y los demás argumentos de un comando, desde from.
 struct Arguments {
-    std::vector<std::string_view> options; ///< Con sus guiones, hasta "--".
+    std::vector<std::string_view> options; ///< Con sus guiones, hasta "--" (o todas, all_options).
     std::vector<std::string_view> others;
     bool separator = false; ///< Hay un "--".
     /// Algún argumento no se ve: un comodín que puede dar una opción, o lo que agrega xargs.
     bool unknown = false;
 
-    Arguments(const Words& words, std::size_t from, bool unknown_args) : unknown(unknown_args) {
+    Arguments(const Words& words, std::size_t from, bool unknown_args, bool all_options = false)
+        : unknown(unknown_args) {
         for (std::size_t i = from; i < words.size(); ++i) {
             const std::string& word = words[i].text;
             unknown = unknown || (words[i].expands && word.find_first_of("*?[-") == 0);
@@ -505,6 +518,9 @@ struct Arguments {
                 options.push_back(word);
             } else {
                 others.push_back(word);
+                if (all_options && word.size() > 1 && word.front() == '-') {
+                    options.push_back(word);
+                }
             }
         }
     }
@@ -598,7 +614,9 @@ bool git_config_reads(const Arguments& args) {
                            args.other(0) == "get" || args.other(0) == "list");
 }
 
-std::optional<std::string_view> git_reason(const Words& words, bool unknown_args) {
+/// all_options: lo que sigue a un "--" también son opciones.
+std::optional<std::string_view> git_reason(const Words& words, bool unknown_args,
+                                           bool all_options) {
     bool known = true;
     const std::size_t at = git_subcommand(words, known);
     if (!known) {
@@ -608,7 +626,7 @@ std::optional<std::string_view> git_reason(const Words& words, bool unknown_args
         return unknown_args ? std::optional{kGit} : std::nullopt;
     }
     const std::string_view verb = words[at].text;
-    const Arguments args{words, at + 1, unknown_args};
+    const Arguments args{words, at + 1, unknown_args, all_options};
     const bool checked = one_of(verb, kGitChecked);
     // "git add *": ninguna de sus opciones hace daño.
     if (unknown_args || (args.unknown && verb != "add") || (!checked && !one_of(verb, kGitFree))) {
@@ -635,7 +653,9 @@ std::optional<std::string_view> git_reason(const Words& words, bool unknown_args
     if (!checked) {
         return std::nullopt;
     }
-    if (std::any_of(words.begin(), words.end(), [](const ShellWord& word) { return word.expands; })) {
+    // Con --pathspec-from-file, el valor puede parecer la opción que evita la pregunta.
+    if (args.has_long("--pathspec-from-file") ||
+        std::any_of(words.begin(), words.end(), [](const ShellWord& word) { return word.expands; })) {
         return kGit;
     }
     const bool force = args.has_short("f") || args.has_long("--force");
@@ -711,7 +731,10 @@ std::optional<std::string_view> command_reason(const Words& words, bool unknown_
         return reason;
     }
     if (program == "git") {
-        return git_reason(words, unknown_args);
+        // Un "--" puede ser el valor de una opción ("git clean -e -- -fd"). Se mira de las dos
+        // formas: lo peligroso cuenta siempre, y lo que evita la pregunta, solo antes de él.
+        const std::optional<std::string_view> reason = git_reason(words, unknown_args, false);
+        return reason ? reason : git_reason(words, unknown_args, true);
     }
     if (program == "gh") {
         return unknown_args || !gh_reads(words) ? std::optional{kRemote} : std::nullopt;
@@ -1017,18 +1040,25 @@ std::optional<ShellRule> parse_shell_rule(std::string_view pattern) {
     return rule;
 }
 
+bool runs_git(const ShellPart& part) {
+    return std::any_of(part.commands.begin(), part.commands.end(), [](const Words& words) {
+        return program_name(words.front().text) == "git";
+    });
+}
+
 bool git_elsewhere(const ShellPart& part) {
-    const Words& words = part.words();
-    if (program_name(words.front().text) != "git") {
-        return false;
-    }
-    for (std::size_t i = 1; i < words.size() && words[i].text.starts_with('-'); ++i) {
-        if (words[i].text != "--no-pager" && words[i].text != "-P" &&
-            words[i].text != "--no-optional-locks") {
-            return true;
+    return std::any_of(part.commands.begin(), part.commands.end(), [](const Words& words) {
+        if (program_name(words.front().text) != "git") {
+            return false;
         }
-    }
-    return false;
+        for (std::size_t i = 1; i < words.size() && words[i].text.starts_with('-'); ++i) {
+            if (words[i].text != "--no-pager" && words[i].text != "-P" &&
+                words[i].text != "--no-optional-locks") {
+                return true;
+            }
+        }
+        return false;
+    });
 }
 
 bool only_git(std::string_view text) {

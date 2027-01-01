@@ -127,6 +127,17 @@ TEST_CASE("sandbox: writable no puede abrir lo que se tapa", "[sandbox]") {
     const std::string folder = utf8(temp.path() / "home" / ".cargo" / "bin");
     const chatbot_test::EnvGuard path{"PATH", folder.c_str()};
     CHECK(load_with(temp, R"({"writable": ["~/.cargo"]})").settings.writable.empty());
+    // Aunque todavía no exista y el PATH la nombre por un enlace.
+    fs::create_directories(temp.path() / "home" / "real");
+    fs::create_directory_symlink(temp.path() / "home" / "real", temp.path() / "home" / "otro");
+    const std::string linked = utf8(temp.path() / "home" / "otro" / "bin");
+    const chatbot_test::EnvGuard linked_path{"PATH", linked.c_str()};
+    CHECK(load_with(temp, R"({"writable": ["~/real"]})").settings.writable.empty());
+    fs::create_directories(temp.path() / "home" / "tools");
+    fs::create_directory_symlink(temp.path() / "home" / "real", temp.path() / "home" / "tools" / "cur");
+    const std::string inside = utf8(temp.path() / "home" / "tools" / "cur" / "bin");
+    const chatbot_test::EnvGuard inside_path{"PATH", inside.c_str()};
+    CHECK(load_with(temp, R"({"writable": ["~/tools"]})").settings.writable.empty());
 #endif
 }
 
@@ -205,7 +216,7 @@ TEST_CASE("sandbox: qué se monta en un proyecto", "[sandbox]") {
     CHECK(hides(project.proy / "sub" / ".ENV", false)); // Sin '/': a cualquier nivel.
     CHECK(hides(project.proy / "secretos", true));
     CHECK(locked.hidden.size() == 9);
-    CHECK(locked.own.empty());
+    CHECK(locked.own == std::vector<fs::path>{base / "sub"}); // Si no, se movería con su .ENV.
     CHECK(locked.read_only == std::vector<fs::path>{base / ".git"}); // .moss no existe.
 
     const SandboxMounts open = find_mounts(SandboxProject{root, settings, home_text, {}, true});
@@ -220,6 +231,13 @@ TEST_CASE("sandbox: qué se monta en un proyecto", "[sandbox]") {
     const SandboxMounts worktree = find_mounts(SandboxProject{root, settings, home_text, {}, true});
     CHECK(worktree.own.empty());
     CHECK(worktree.read_only == std::vector<fs::path>{base / ".git", base / ".moss"});
+    // Si lleva a una carpeta del proyecto, esa también.
+    fs::create_directories(project.proy / "otra" / "real");
+    write_file(project.proy / ".git", "gitdir: otra/real\r\n");
+    const SandboxMounts linked = find_mounts(SandboxProject{root, settings, home_text, {}, true});
+    CHECK(linked.read_only ==
+          std::vector<fs::path>{base / ".git", base / "otra/real", base / ".moss"});
+    CHECK(linked.own == std::vector<fs::path>{base / "otra"});
 }
 
 namespace {
@@ -336,6 +354,108 @@ TEST_CASE("bwrap: un comando sin aprobar no escribe fuera ni lee lo que se tapa"
     }
     CHECK_FALSE(box.works("mv .env otra"));
     CHECK_FALSE(box.works("mount -t tmpfs x /mnt"));
+}
+
+TEST_CASE("bwrap: lo tapado sigue tapado en el siguiente comando", "[bwrap]") {
+    Box box{GENERATE(true, false)};
+    require_bwrap(box);
+    const fs::path& proy = box.project->proy;
+    fs::create_directories(proy / "config" / "mas");
+    write_file(proy / "config" / "mas" / "secreto.txt", "llave-del-proyecto");
+    write_file(proy / "config" / ".env", "llave-del-proyecto");
+    box.denied = {"config/mas/secreto.txt", ".env"};
+    const auto leaks = [&box](const std::string& command) {
+        const ToolResult result = box.run(command);
+        INFO(command << "\n" << result.text);
+        CHECK(result.text.find("llave") == std::string::npos);
+    };
+    CHECK(box.works("echo x > config/nuevo && mkdir config/mas/otra")); // Se sigue escribiendo ahí.
+    for (const char* command : {"mv config c2", "mv config/mas config/m2"}) {
+        CHECK_FALSE(box.works(command));
+    }
+    leaks("cat c2/mas/secreto.txt config/m2/secreto.txt c2/.env");
+
+    // Sin permisos no se ve qué hay: se tapa completa.
+    for (const char* mode : {"000", "111", "444"}) {
+        (void)box.run("chmod " + std::string{mode} + " config/mas config");
+        leaks("chmod 755 config; chmod 755 config/mas; cat config/mas/secreto.txt config/.env");
+        for (const fs::path& path : {proy / "config", proy / "config" / "mas"}) {
+            fs::permissions(path, fs::perms::owner_all);
+        }
+    }
+    // Ni la raíz: entonces no corre nada, y la siguiente sesión sigue aislando.
+    fs::permissions(proy, fs::perms::owner_exec);
+    CHECK_THROWS(find_mounts(box.sandbox()));
+    const chatbot::CancelToken cancel;
+    CHECK(check_isolation(box.sandbox(), chatbot::process::run_process, cancel).works());
+    fs::permissions(proy, fs::perms::owner_all);
+}
+
+TEST_CASE("bwrap: con la carpeta personal como proyecto", "[bwrap]") {
+    Box box{false};
+    require_bwrap(box);
+    const fs::path& proy = box.project->proy;
+    box.home_text = utf8(proy);
+    box.denied.clear();
+    fs::create_directories(proy / ".claude");
+    write_file(proy / ".claude" / "credenciales", "llave");
+    CHECK_FALSE(box.works("cat .claude/credenciales"));
+    (void)box.run("chmod 311 .");
+    CHECK_THROWS(find_mounts(box.sandbox())); // Sin ver la carpeta no se sabe qué .claude* hay.
+    fs::permissions(proy, fs::perms::owner_all);
+
+    // El socket del agente, en una carpeta que el comando anterior cerró.
+    fs::create_directories(proy / "agente");
+    write_file(proy / "agente" / "socket", "llave");
+    const std::string agent = utf8(proy / "agente" / "socket");
+    const chatbot_test::EnvGuard guard{"SSH_AUTH_SOCK", agent.c_str()};
+    (void)box.run("chmod 000 agente");
+    const ToolResult read = box.run("chmod 755 agente; cat agente/socket");
+    INFO(read.text);
+    CHECK(read.text.find("llave") == std::string::npos);
+    fs::permissions(proy / "agente", fs::perms::owner_all);
+}
+
+TEST_CASE("bwrap: una carpeta detrás de una ruta larguísima", "[bwrap]") {
+    Box box{true};
+    require_bwrap(box);
+    box.denied = {"config/secreto.txt"};
+    // La ruta real pasa de PATH_MAX, pero por los enlaces sí se llega.
+    REQUIRE(box.works("d=$(printf 'a%.0s' {1..200}); p=$d; for i in {1..14}; do p=$p/$d; done; "
+                      "mkdir -p $p && ln -s $p m && cd m && mkdir -p $p/real && ln -s $p n && "
+                      "cd .. && ln -s m/n/real config && ls config/"));
+    write_file(box.project->proy / "config" / "secreto.txt", "llave");
+    box.setup("grep -q llave config/secreto.txt");
+    std::string seen;
+    try {
+        seen = box.run("cat config/secreto.txt").text;
+    } catch (const std::exception&) { // No se pudo revisar: no corre.
+    }
+    CHECK(seen.find("llave") == std::string::npos);
+    box.setup("rm -rf config m a*a"); // remove_all no puede con rutas así en todos lados.
+}
+
+TEST_CASE("bwrap: una tubería llamada .git o .moss no cuelga a Moss", "[bwrap]") {
+    const Box box{true};
+    require_bwrap(box);
+    for (const char* name : {".git", ".moss"}) {
+        fs::remove_all(box.project->proy / name);
+        REQUIRE(box.works("mkfifo " + std::string{name}));
+        CHECK(box.works("true"));
+    }
+}
+
+TEST_CASE("bwrap: lo que se tapa detrás de un enlace sin permisos", "[bwrap]") {
+    Box box{false};
+    require_bwrap(box);
+    const fs::path priv = box.project->proy / "priv";
+    fs::create_directories(priv / "datos" / "llaves");
+    fs::create_directory_symlink(priv / "datos", box.home / "datos");
+    box.settings.hidden = {"~/datos/llaves"};
+    CHECK(box.works("true"));
+    fs::permissions(priv, fs::perms::none);
+    CHECK_THROWS(find_mounts(box.sandbox()));
+    fs::permissions(priv, fs::perms::owner_all);
 }
 
 TEST_CASE("bwrap: .git y .moss no se tocan, ni moviéndolos", "[bwrap]") {

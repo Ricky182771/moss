@@ -498,7 +498,8 @@ TEST_CASE("las reglas bash(…) en un comando completo", "[permisos]") {
     fs::create_directories(fixture.project.proy / "sub");
     write_rules(fixture, {"bash(cmake --build:*)", "bash(ctest:*)", "bash(ls)", "bash(./x.sh)",
                           "bash(bash build.sh)", "bash(make)", "bash(git status:*)", "bash(git:*)",
-                          "bash(cd evil)", "bash(pushd sub)", "bash(printf:*)"},
+                          "bash(cd evil)", "bash(pushd sub)", "bash(printf:*)",
+                          "bash(/usr/bin/git:*)", "bash(timeout 60 git:*)"},
                 {"bash(npm:*)", "bash(eval:*)"});
     const PermissionEngine engine = engine_for(fixture);
     REQUIRE(engine.settings().warnings.empty());
@@ -519,7 +520,9 @@ TEST_CASE("las reglas bash(…) en un comando completo", "[permisos]") {
           // En otra carpeta, una regla exacta nombra otra cosa.
           "cd sub && ls", "cd sub && bash build.sh", "cd sub && make", "cd sub && git status", "ls && cd evil && make",
           "ctest && cd evil ; make", "git -C sub status", "git --git-dir=x --work-tree=. status",
-          "pushd sub && make", "printf '%n' PATH", "cd sub > x && ls", "cd .moss/../.. && ls",
+          "pushd sub && make", "printf '%n' PATH", "printf '%12s%ln' x PATH",
+          "cd sub && /usr/bin/git status", "/usr/bin/git -C sub status",
+          "cd sub && timeout 60 git status", "timeout 60 git -C sub status", "cd sub > x && ls", "cd .moss/../.. && ls",
           "/tmp/ctest", "env ctest"}) {
         INFO(command);
         CHECK(asking(command) == kAsk);

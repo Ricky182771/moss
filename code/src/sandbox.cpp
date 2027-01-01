@@ -12,8 +12,10 @@
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
+#include <fstream>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <system_error>
 #include <utility>
 
@@ -87,6 +89,63 @@ std::optional<fs::path> real_path(const fs::path& path) {
     return error ? std::nullopt : std::optional{std::move(real)};
 }
 
+/// Lo único que significa "ahí no hay nada". Cualquier otro error (una ruta demasiado larga, que el
+/// kernel sí puede seguir por enlaces) es no saber.
+bool not_there(const std::error_code& error) {
+    return error == std::errc::no_such_file_or_directory || error == std::errc::not_a_directory;
+}
+
+[[noreturn]] void cannot_check(const fs::path& path) {
+    throw std::runtime_error{"no se pudo revisar " + utf8_text(path)};
+}
+
+/// Una carpeta que no se puede ver: se tapa completa, porque un comando le pudo quitar los permisos
+/// para devolvérselos en el siguiente. Si es la raíz, no hay cómo: lanza.
+const fs::path& closed(const fs::path& folder, const fs::path& root) {
+    if (folder == root) {
+        cannot_check(folder);
+    }
+    return folder;
+}
+
+/// Lo que hay que tapar para que path no se lea: su ruta real o, si no se puede llegar, la carpeta
+/// de la raíz que lo impide. nullopt si no existe, o si eso está fuera de la raíz, donde un comando
+/// aislado no cambia permisos.
+std::optional<fs::path> reachable(const fs::path& path, const fs::path& root) {
+    std::error_code error;
+    fs::path real = fs::canonical(path, error);
+    if (!error) {
+        return real;
+    }
+    if (not_there(error)) {
+        return std::nullopt;
+    }
+    fs::path folder;
+    for (const fs::path& part : path) {
+        (void)fs::symlink_status(folder / part, error);
+        if (error == std::errc::permission_denied) {
+            const std::optional<fs::path> stopped = real_path(folder);
+            if (!stopped) {
+                break;
+            }
+            return is_inside(*stopped, root) ? std::optional{closed(*stopped, root)} : std::nullopt;
+        }
+        folder /= part;
+    }
+    // Un enlace hacia algo que no se puede ver, u otro error.
+    cannot_check(path);
+}
+
+/// Como real_path, pero lanza si no se sabe si existe.
+std::optional<fs::path> real_path_or_throw(const fs::path& path) {
+    std::error_code error;
+    fs::path real = fs::canonical(path, error);
+    if (error && !not_there(error)) {
+        cannot_check(path);
+    }
+    return error ? std::nullopt : std::optional{std::move(real)};
+}
+
 /// Las entradas de la carpeta de pattern que empiezan con su nombre (sin el '*'), o pattern.
 std::vector<fs::path> expand_star(const fs::path& base, std::string_view pattern) {
     if (!pattern.ends_with('*')) {
@@ -101,6 +160,9 @@ std::vector<fs::path> expand_star(const fs::path& base, std::string_view pattern
         if (utf8_text(entry->path().filename()).starts_with(name)) {
             found.push_back(entry->path());
         }
+    }
+    if (error && error != std::errc::no_such_file_or_directory) {
+        found.push_back(prefix.parent_path()); // No se ve qué hay: completa.
     }
     std::sort(found.begin(), found.end());
     return found;
@@ -125,16 +187,34 @@ std::vector<fs::path> denied_paths(const ProjectRoot& root, std::string pattern)
     const bool any_level = pattern.find('/') == std::string::npos;
     std::vector<fs::path> found{root.path() / path_of(pattern)};
     const std::string wanted = lower(pattern);
-    std::error_code error;
-    for (fs::recursive_directory_iterator entry{
-             root.path(), fs::directory_options::skip_permission_denied, error};
-         !error && entry != fs::recursive_directory_iterator{}; entry.increment(error)) {
-        const std::string name = lower(generic_text(
-            any_level ? entry->path().filename() : entry->path().lexically_relative(root.path())));
-        if (name == wanted) {
-            found.push_back(entry->path());
-        } else if (!any_level && !wanted.starts_with(name + "/") && entry->is_directory(error)) {
-            entry.disable_recursion_pending(); // No lleva a wanted.
+    std::vector<fs::path> pending{root.path()};
+    while (!pending.empty()) {
+        const fs::path folder = std::move(pending.back());
+        pending.pop_back();
+        std::error_code error;
+        fs::directory_iterator entry{folder, error};
+        for (; !error && entry != fs::directory_iterator{}; entry.increment(error)) {
+            const fs::path& path = entry->path();
+            const std::string name =
+                lower(generic_text(any_level ? path.filename()
+                                             : path.lexically_relative(root.path())));
+            const fs::file_type type = entry->symlink_status(error).type();
+            if (error == std::errc::no_such_file_or_directory) {
+                error.clear(); // Otro programa lo acaba de borrar.
+                continue;
+            }
+            if (error) {
+                break;
+            }
+            if (name == wanted) {
+                found.push_back(path);
+            } else if (type == fs::file_type::directory &&
+                       (any_level || wanted.starts_with(name + "/"))) {
+                pending.push_back(path);
+            }
+        }
+        if (error && error != std::errc::no_such_file_or_directory) {
+            found.push_back(closed(folder, root.path()));
         }
     }
     return found;
@@ -150,10 +230,8 @@ std::vector<fs::path> private_paths(const SandboxSettings& settings, const std::
             }
         }
     }
-    std::error_code error;
-    if (const char* agent = std::getenv("SSH_AUTH_SOCK");
-        agent != nullptr && fs::is_socket(path_of(agent), error)) {
-        paths.push_back(path_of(agent)); // Puede estar en la carpeta personal (1Password).
+    if (const char* agent = std::getenv("SSH_AUTH_SOCK"); agent != nullptr && *agent != '\0') {
+        paths.push_back(fs::absolute(path_of(agent))); // Puede estar en la carpeta personal (1Password).
     }
     for (const std::string& text : settings.hidden) {
         if (std::optional<fs::path> path = expand(text, home)) {
@@ -172,7 +250,12 @@ bool opens_too_much(const fs::path& real, const std::string& home,
         return true;
     }
     return std::any_of(hidden.begin(), hidden.end(), [&](const fs::path& path) {
-        const fs::path other = real_path(path).value_or(path);
+        std::error_code error;
+        const fs::path found = fs::canonical(path, error);
+        if (error && !not_there(error)) {
+            return true; // No se sabe dónde queda lo tapado.
+        }
+        const fs::path& other = error ? path : found;
         return is_inside(other, real) || is_inside(real, other);
     });
 }
@@ -185,13 +268,36 @@ bool holds_programs(const fs::path& real) {
     for (std::string entry; std::getline(entries, entry, ':');) {
         const fs::path folder = path_of(entry);
         if (folder.is_absolute()) {
-            const fs::path other = real_path(folder).value_or(folder);
-            if (is_inside(other, real) || is_inside(real, other)) {
-                return true;
+            std::error_code error; // Puede no existir todavía, debajo de un enlace.
+            const fs::path found = fs::weakly_canonical(folder, error);
+            // También como está escrita: un enlace de en medio se podría cambiar.
+            for (const fs::path& other : {folder, error ? folder : found}) {
+                if (is_inside(other, real) || is_inside(real, other)) {
+                    return true;
+                }
             }
         }
     }
     return false;
+}
+
+/// A dónde lleva un archivo .git ("gitdir: ruta"), como reachable; nullopt si no es de esos.
+std::optional<fs::path> linked_git(const fs::path& file, const fs::path& root) {
+    constexpr std::string_view kPrefix = "gitdir: ";
+    std::error_code error;
+    if (!fs::is_regular_file(file, error)) {
+        return std::nullopt; // Abrir una tubería con nombre no regresa.
+    }
+    std::ifstream input{file};
+    std::string line(4096, '\0');
+    input.read(line.data(), static_cast<std::streamsize>(line.size()));
+    line.resize(static_cast<std::size_t>(input.gcount()));
+    line.resize(std::min(line.size(), line.find_first_of("\r\n")));
+    if (!line.starts_with(kPrefix)) {
+        return std::nullopt;
+    }
+    return reachable(file.parent_path() / path_of(std::string_view{line}.substr(kPrefix.size())),
+                     root);
 }
 
 std::string quoted(const std::string& text) {
@@ -292,6 +398,10 @@ SandboxMounts find_mounts(const SandboxProject& project) {
     SandboxMounts mounts;
     mounts.root = project.root.path();
     mounts.network = project.settings.network;
+    std::error_code closed_root;
+    if (fs::directory_iterator{mounts.root, closed_root}; closed_root) {
+        cannot_check(mounts.root);
+    }
 
     std::vector<fs::path> hidden = private_paths(project.settings, project.home);
     for (const fs::path& path : project.root.blocked()) {
@@ -315,7 +425,7 @@ SandboxMounts find_mounts(const SandboxProject& project) {
         }
     }
     for (const fs::path& path : hidden) {
-        const std::optional<fs::path> real = real_path(path);
+        const std::optional<fs::path> real = reachable(path, mounts.root);
         if (!real || *real == mounts.root) {
             continue;
         }
@@ -327,7 +437,7 @@ SandboxMounts find_mounts(const SandboxProject& project) {
     }
 
     for (const std::string_view name : {".git", ".moss"}) {
-        const std::optional<fs::path> real = real_path(mounts.root / path_of(name));
+        const std::optional<fs::path> real = real_path_or_throw(mounts.root / path_of(name));
         if (!real || !is_inside(*real, mounts.root)) {
             continue; // No existe, o es un enlace hacia fuera, que ya es de solo lectura.
         }
@@ -338,6 +448,11 @@ SandboxMounts find_mounts(const SandboxProject& project) {
                               fs::is_regular_file(fs::symlink_status(*real / "config", error));
         if (!writable) {
             mounts.read_only.push_back(*real);
+            if (const std::optional<fs::path> other =
+                    name == ".git" ? linked_git(*real, mounts.root) : std::nullopt;
+                other && *other != mounts.root && is_inside(*other, mounts.root)) {
+                mounts.read_only.push_back(*other);
+            }
             continue;
         }
         mounts.own.push_back(*real);
@@ -349,12 +464,28 @@ SandboxMounts find_mounts(const SandboxProject& project) {
         // hooks y config de los submódulos viven en modules; lo demás puede mandar a otra
         // configuración.
         for (const char* other : {"hooks", "modules", "config.worktree", "commondir", "info"}) {
-            if (const std::optional<fs::path> path = real_path(*real / other);
+            if (const std::optional<fs::path> path = real_path_or_throw(*real / other);
                 path && is_inside(*path, *real)) {
                 mounts.read_only.push_back(*path);
             }
         }
     }
+    // Y las carpetas que llevan a todo eso: si se pudieran mover, lo tapado quedaría con otro nombre.
+    const auto pin = [&mounts](fs::path path) {
+        for (path = path.parent_path(); path != mounts.root && is_inside(path, mounts.root);
+             path = path.parent_path()) {
+            mounts.own.push_back(path);
+        }
+    };
+    for (const SandboxMounts::Hidden& item : mounts.hidden) {
+        pin(item.path);
+    }
+    for (const fs::path& path : mounts.read_only) {
+        pin(path);
+    }
+    // La de afuera primero: montarla después taparía a las de adentro.
+    std::sort(mounts.own.begin(), mounts.own.end());
+    mounts.own.erase(std::unique(mounts.own.begin(), mounts.own.end()), mounts.own.end());
     return mounts;
 }
 
@@ -435,7 +566,11 @@ Isolation check_isolation(const SandboxProject& project, const ProcessLauncher& 
         if (!bwrap) {
             return Isolation{Isolation::State::Missing};
         }
-        const SandboxMounts mounts = find_mounts(project);
+        // Nada del proyecto entra en la prueba: si un comando pudiera hacerla fallar, apagaría el
+        // aislamiento de la siguiente sesión. Lo que dependa de él falla en cada comando, sin correrlo.
+        SandboxMounts mounts;
+        mounts.root = "/usr";
+        mounts.network = project.settings.network;
         process::ProcessResult result;
         bool cut = false;
         process::without_abstract_sockets([&](bool scoped) { // Como va a correr de verdad.

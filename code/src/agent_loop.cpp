@@ -592,10 +592,17 @@ ToolResult AgentLoop::run_shell(const std::string& command, std::chrono::millise
                    .kill = &kill_};
     if (isolated) {
         const std::vector<std::string> denied = env_.permissions.denied_reads();
-        run.mounts = find_mounts(SandboxProject{env_.root, env_.sandbox, env_.home, denied,
-                                                permitted == Permitted::ByUser ||
-                                                    (permitted == Permitted::ByRule &&
-                                                     only_git(command))});
+        try {
+            run.mounts = find_mounts(SandboxProject{env_.root, env_.sandbox, env_.home, denied,
+                                                    permitted == Permitted::ByUser ||
+                                                        (permitted == Permitted::ByRule &&
+                                                         only_git(command))});
+        } catch (const std::exception& error) {
+            return ToolResult{"The command was not run: Moss could not check what to hide from it. "
+                              "Tell the user.",
+                              "No se ejecutó sin saber qué tapar: " + std::string{error.what()},
+                              ToolStatus::Error};
+        }
     }
     run.on_lines = [alive = alive_, observer = &observer_,
                     post = post_](std::vector<std::string> lines, std::string elapsed) {

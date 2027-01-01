@@ -64,6 +64,9 @@ struct ShellRule {
 [[nodiscard]] bool rule_denies(const ShellRule& rule, std::string_view text,
                                const std::optional<ShellCommand>& parsed);
 
+/// true si part corre git, también por su ruta o dentro de un envoltorio.
+[[nodiscard]] bool runs_git(const ShellPart& part);
+
 /// true si part es git con opciones globales que pueden llevarlo a otro repositorio (-C, --git-dir,
 /// --work-tree): ejecuta lo que diga la configuración de ese.
 [[nodiscard]] bool git_elsewhere(const ShellPart& part);

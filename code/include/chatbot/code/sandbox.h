@@ -30,7 +30,7 @@ struct LoadedSandbox {
 };
 
 /// Lee "code"."sandbox" de config.json. Ausente: los valores por defecto. Un mode que no se entiende
-/// es "auto", nunca "off"; lo demás que no se entiende usa su valor por defecto; siempre con aviso.
+/// es "auto", nunca "off"; un network, sin red; una ruta se ignora; siempre con aviso.
 /// Una carpeta de writable que es o contiene la raíz del sistema, home, algo que se tapa o una
 /// carpeta del PATH se ignora.
 /// No lanza excepciones.

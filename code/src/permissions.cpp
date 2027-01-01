@@ -125,7 +125,7 @@ struct PermissionEngine::Compiled {
             return !candidate.rule.deny && candidate.tool == kBashTool &&
                    (trusted || candidate.accepted) && rule_allows(candidate.command, part) &&
                    (!moved || candidate.command.words.empty() ||
-                    (candidate.command.prefix && candidate.command.words.front() != "git"));
+                    (candidate.command.prefix && !runs_git(part)));
         });
     }
 };
