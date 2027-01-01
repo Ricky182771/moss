@@ -197,7 +197,8 @@ Presets de configure, build y test con el mismo nombre:
 - `tsan`: Debug con ThreadSanitizer.
 - `release`: Release (`-O3 -DNDEBUG`), mismos warnings y pruebas; ninguna prueba depende de `assert`.
 - En Linux todos incluyen Telegram por defecto. `dev-telegram` y `release-telegram` ya no existen; una caché con addons apagados necesita `-DCHATBOT_BUILD_TELEGRAM=ON` para encenderlos.
-- **Poca memoria (7 GB):** compilar con `-j6` en `dev` y `release` y con `-j3` en `asan` y `tsan`; probar con `ctest -j1`. Si el compilador muere por memoria, `-j2`.
+- **Poca memoria (6 GB):** compilar con `cmake --build --preset asan -j2` y probar con `ctest --preset asan -j1`.
+- **Codespace (opcional):** `tools/remote.sh check <preset>` compila y prueba en la nube el árbol de trabajo, también sin commit; `up` lo crea y `down` lo detiene.
 
 Comandos de verificación:
 
@@ -286,7 +287,7 @@ Detalle: guias/14-addons.md
 Definidos en `.claude/agents/`, con modelos más baratos para bajar el consumo por sesión. El agente principal planea, decide y escribe el código delicado; delega lo demás:
 
 - **`explorer`** (haiku, solo lectura): antes de tocar un módulo, para encontrar dónde está algo y leer la guía de la tabla "Antes de tocar un módulo". Devuelve `archivo:línea` y un resumen corto.
-- **`test-runner`** (haiku, no edita): para verificar cualquier cambio. Compila y prueba el preset pedido con `-j6` (`-j3` en `asan` y `tsan`) y `ctest -j1`, sin `tools/smoke` ni API real.
+- **`test-runner`** (haiku, no edita): para verificar cualquier cambio. Compila y prueba el preset pedido en el codespace si existe (`tools/remote.sh`) y, si no, en local con `-j2` y `ctest -j1`, sin `tools/smoke` ni API real.
 - **`reviewer`** (sonnet, no edita): antes de dar algo por terminado, revisa el diff contra este archivo y devuelve hallazgos bloqueantes o menores.
 
 El agente principal no corre builds ni lee salidas largas directamente si `test-runner` puede hacerlo. La regla 3 (mostrar la salida real) se cumple con las líneas que `test-runner` copia tal cual: comandos, códigos de salida, resumen de ctest, warnings, errores y reportes de sanitizador.

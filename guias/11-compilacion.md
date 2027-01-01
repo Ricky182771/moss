@@ -34,7 +34,25 @@ Presets (con su preset de build y de test del mismo nombre):
 - Cada preset compila en `build/<preset>/` y se usa igual que `dev`, cambiando el nombre.
 - En Linux, los cuatro compilan también el addon de Telegram (`CHATBOT_BUILD_TELEGRAM` encendida por defecto, sección 14), también `asan` y `tsan` en `build/asan` y `build/tsan`. Sin addons: `cmake --preset dev -B build/dev-off -DCHATBOT_BUILD_TELEGRAM=OFF`. Los presets `dev-telegram` y `release-telegram` ya no existen. `option(... ON)` no cambia una caché existente: una carpeta configurada con el addon apagado se borra (`rm -rf build/<preset>`) o se reconfigura una vez con `-DCHATBOT_BUILD_TELEGRAM=ON`; `build/dev-telegram/` y `build/release-telegram/` se pueden borrar.
 - **Moss Code** (`CHATBOT_BUILD_CODE`, `ON` por defecto, también en Windows): compila `code/` (`chatbot_code`) y sus pruebas (`chatbot_code_tests`). Con `-DCHATBOT_BUILD_CODE=OFF`, `code/` no se compila y `moss code` sale con 69 ("Moss Code no está incluido en esta compilación."); lo demás sigue igual. `chatbot_process` se compila siempre. Las pruebas de `grep` corren sus dos implementaciones (`rg` y la búsqueda propia) si hay `rg` en el `PATH` (la CI de Linux instala ripgrep) y la de `rg` se salta con `SKIP` si no. La CI también compila `dev sin addons` con `CHATBOT_BUILD_CODE=OFF`.
-- **Con poca memoria** (7 GB): `dev` y `release` compilan con `-j6`; `asan` y `tsan`, con `-j3` (`cmake --build --preset asan -j3`), porque gastan más memoria por archivo. Las pruebas, con `ctest --preset <preset> -j1`. Si el compilador muere por falta de memoria, baja a `-j2`.
+- **Con poca memoria** (6 GB): `asan` compila con `cmake --build --preset asan -j2` y prueba con `ctest --preset asan -j1`; con más hilos el equipo se queda sin memoria. Otra salida es compilar en un codespace.
+
+### Compilar en un codespace
+
+Opcional: nada del proyecto lo necesita. `tools/remote.sh` compila y prueba en un [codespace](https://docs.github.com/es/codespaces) de GitHub lo que hay en tu árbol de trabajo, sin hacer commit. Necesita `gh` con el permiso `codespace` (`gh auth refresh -h github.com -s codespace`), `rsync` y `ssh`.
+
+```bash
+tools/remote.sh up                     # crea "moss-build" (4 núcleos) o lo despierta
+tools/remote.sh check dev              # sincroniza, configura, compila y prueba; también asan, tsan, release y dev-off
+tools/remote.sh build dev && tools/remote.sh test dev 'ProjectRoot'   # solo unas pruebas
+tools/remote.sh run 'git status'       # cualquier comando, en la raíz remota
+tools/remote.sh commits origin/main    # cada commit de la rama (ya con push) compila y pasa dev
+tools/remote.sh down                   # lo detiene; build/ se conserva
+```
+
+- El devcontainer (`.devcontainer/`) usa Ubuntu 24.04 y los mismos paquetes que la CI. `check` y `build` borran en el codespace lo que ya no esté en tu árbol, menos `build/`: no edites allá.
+- No sube nada que `.gitignore` excluya (`credentials.json`, `.env`, `settings.local.json`) ni reenvía tu entorno. No le pongas keys ni secretos: las pruebas no los necesitan.
+- **Cuota:** con 4 núcleos, cada hora encendido gasta 4 horas-núcleo de las del mes. Se apaga solo a los 30 minutos sin uso y se borra a los 7 días sin encenderlo; `down` al terminar.
+- Otro repositorio (un fork) u otra máquina: `MOSS_REMOTE_REPO`, `MOSS_REMOTE_NAME`, `MOSS_REMOTE_MACHINE` y `MOSS_REMOTE_DIR`.
 
 `asan` y `tsan` ponen los sanitizadores también en `CMAKE_C_FLAGS`, para que md4c (C) quede instrumentado. Los flags de warnings solo se aplican a nuestros targets (`chatbot_set_warnings`), no a md4c ni a FTXUI.
 

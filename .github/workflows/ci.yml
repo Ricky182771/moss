@@ -48,6 +48,7 @@ jobs:
       # diario del addon de Telegram, que en Linux se compila por defecto.
       # ripgrep: opcional para Moss (grep usa rg si está en el PATH); aquí va
       # para que las pruebas de grep corran sus dos implementaciones.
+      # Si cambia esta lista, cambia también .devcontainer/setup.sh.
       - name: Instalar dependencias
         run: |
           sudo apt-get update
