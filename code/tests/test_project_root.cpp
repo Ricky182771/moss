@@ -30,19 +30,6 @@ using chatbot::code::check_path_text;
 
 namespace {
 
-/// Crea un enlace simbólico (target tal cual: puede ser relativo). En Windows la prueba se salta:
-/// allí no se siguen.
-void symlink_or_skip(const fs::path& target, const fs::path& link) {
-    if (chatbot::current_os() == Os::Windows) {
-        SKIP("en Windows los enlaces simbólicos no se siguen (test_project_root_windows.cpp)");
-    }
-    std::error_code error;
-    fs::create_symlink(target, link, error);
-    if (error) {
-        SKIP("no se pudo crear un enlace simbólico aquí: " << error.message());
-    }
-}
-
 bool has_control(std::string_view text) {
     return std::any_of(text.begin(), text.end(),
                        [](char c) { return static_cast<unsigned char>(c) < 0x20U; });

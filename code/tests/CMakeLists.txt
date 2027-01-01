@@ -9,6 +9,7 @@ add_executable(chatbot_code_tests
     test_grep_tool.cpp
     test_output_cap.cpp
     test_project_root.cpp
+    test_project_root_write.cpp
     test_read_tool.cpp
     test_system_prompt.cpp
     test_tool_registry.cpp

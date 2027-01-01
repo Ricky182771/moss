@@ -1,12 +1,17 @@
 // ProjectRoot: lo común a todos los sistemas. Lo que cambia (canonizar, comparar nombres,
-// identidad, convertir a UTF-8 y abrir para leer) está en project_root_posix.cpp o
-// project_root_windows.cpp.
+// identidad, convertir a UTF-8, abrir para leer, escribir y borrar) está en project_root_posix.cpp
+// o project_root_windows.cpp.
 
 #include "chatbot/code/project_root.h"
 
 #include "chatbot/utf8.h"
+#include "project_root_internal.h"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
+#include <exception>
+#include <random>
 #include <utility>
 
 namespace chatbot::code {
@@ -167,7 +172,43 @@ public:
     }
 };
 
+/// Nunca se escriben, en ningún nivel de la raíz.
+constexpr std::array<std::string_view, 2> kProtectedNames{".git", ".moss"};
+
 } // namespace
+
+PathError changed_error(std::string_view shown) {
+    return path_error(PathErrorKind::Changed,
+                      "The file changed since you read it; read it again: " + std::string{shown});
+}
+
+PathError exists_error(std::string_view shown) {
+    return path_error(PathErrorKind::AlreadyExists,
+                      "The file already exists; read it before changing it: " +
+                          std::string{shown});
+}
+
+PathError directory_error(std::string_view shown) {
+    return path_error(PathErrorKind::WrongType,
+                      "Is a directory, not a file: " + std::string{shown});
+}
+
+PathError moved_error(std::string_view shown) {
+    return path_error(PathErrorKind::WriteFailed,
+                      "Path changed while it was being opened: " + std::string{shown});
+}
+
+std::string temporary_name() {
+    std::uint32_t number = 0;
+    try {
+        number = std::random_device{}();
+    } catch (const std::exception&) {
+        // Sin fuente de entropía: el reloj. Si el nombre ya existe, crearlo falla sin tocarlo.
+        number = static_cast<std::uint32_t>(
+            std::chrono::steady_clock::now().time_since_epoch().count());
+    }
+    return "~" + std::to_string(number);
+}
 
 std::optional<PathError> check_path_text(std::string_view path, Os os) {
     if (path.empty()) {
@@ -335,6 +376,27 @@ std::optional<PathError> ProjectRoot::verify(const fs::path& resolved,
     return std::nullopt;
 }
 
+std::optional<PathError> ProjectRoot::check_writable(const fs::path& resolved) const {
+    // La ruta completa: abrir moss code dentro de un .git no lo hace escribible.
+    for (const fs::path& part : resolved) {
+        for (const std::string_view name : kProtectedNames) {
+            if (same_component(part, from_utf8(name), true)) {
+                return path_error(PathErrorKind::Protected,
+                                  "Path is protected (" + std::string{name} +
+                                      " is never written, in any mode): " +
+                                      shown_path(display(resolved)));
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<PathError> ProjectRoot::verify_write(const fs::path& resolved,
+                                                   std::string_view shown) const {
+    std::optional<PathError> problem = verify(resolved, shown);
+    return problem ? problem : check_writable(resolved);
+}
+
 bool ProjectRoot::is_blocked(const fs::path& resolved) const {
     std::optional<std::vector<Identity>> ancestors; // Se calculan una vez, si hacen falta.
     for (const BlockedDir& dir : blocked_) {
@@ -437,6 +499,38 @@ ReadResult ProjectRoot::read_file(const fs::path& resolved, std::size_t max_byte
         return *std::move(problem);
     }
     return open_and_read(resolved, max_bytes, shown);
+}
+
+WriteResult ProjectRoot::write_file(const fs::path& resolved, std::string_view bytes,
+                                    const std::optional<std::string_view>& expected) const {
+    const std::string shown = shown_path(display(resolved));
+    if (std::optional<PathError> problem = verify_write(resolved, shown)) {
+        return *std::move(problem);
+    }
+    return replace_or_create(resolved, bytes, expected, shown, WriteTarget::Project);
+}
+
+WriteResult ProjectRoot::write_local_settings(std::string_view bytes,
+                                              std::string_view expected) const {
+    const fs::path target = root_ / ".moss" / "settings.local.json";
+    const std::string shown = display(target);
+    if (std::optional<PathError> problem = verify(target, shown)) {
+        return *std::move(problem);
+    }
+    return replace_or_create(target, bytes, expected, shown, WriteTarget::Settings);
+}
+
+std::optional<PathError> ProjectRoot::remove_file(const fs::path& resolved,
+                                                  std::string_view expected) const {
+    const std::string shown = shown_path(display(resolved));
+    if (std::optional<PathError> problem = verify_write(resolved, shown)) {
+        return problem;
+    }
+    return remove_verified(resolved, expected, shown);
+}
+
+bool ProjectRoot::remove_empty_folder(const fs::path& resolved) const {
+    return resolved != root_ && !verify_write(resolved, {}) && remove_folder(resolved);
 }
 
 std::vector<std::string> ProjectRoot::blocked_within() const {

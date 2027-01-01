@@ -91,6 +91,18 @@ ToolResult path_error_result(const PathError& error) {
     case PathErrorKind::ReadFailed:
         display = "No se pudo leer";
         break;
+    case PathErrorKind::Protected:
+        display = "Protegida: .git y .moss no se tocan";
+        break;
+    case PathErrorKind::Changed:
+        display = "El archivo cambió desde que se leyó";
+        break;
+    case PathErrorKind::AlreadyExists:
+        display = "El archivo ya existe";
+        break;
+    case PathErrorKind::WriteFailed:
+        display = "No se pudo escribir";
+        break;
     }
     return ToolResult{error.message, display, ToolStatus::Error};
 }

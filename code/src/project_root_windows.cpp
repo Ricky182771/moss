@@ -7,6 +7,7 @@
 #include "chatbot/code/project_root.h"
 
 #include "chatbot/platform_windows.h"
+#include "project_root_internal.h"
 
 #include <windows.h>
 
@@ -14,6 +15,8 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace chatbot::code {
 
@@ -21,16 +24,22 @@ namespace fs = std::filesystem;
 
 namespace {
 
+/// Reintentos de MoveFileExW cuando otro programa (antivirus, indexador) tiene abierto el archivo.
+constexpr int kMoveRetries = 5;
+constexpr DWORD kMoveRetryDelayMs = 50;
+
+constexpr DWORD kShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+
 struct HandleCloser {
     void operator()(HANDLE handle) const { ::CloseHandle(handle); }
 };
 using UniqueHandle = std::unique_ptr<void, HandleCloser>;
 
-/// CreateFileW con compartición amplia; nullptr si falla (GetLastError dice por qué).
-UniqueHandle open_handle(const fs::path& target, DWORD access, DWORD flags) {
-    HANDLE raw = ::CreateFileW(target.c_str(), access,
-                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                               OPEN_EXISTING, flags, nullptr);
+/// CreateFileW de algo que existe; nullptr si falla (GetLastError dice por qué).
+UniqueHandle open_handle(const fs::path& target, DWORD access, DWORD flags,
+                         DWORD share = kShareAll) {
+    HANDLE raw =
+        ::CreateFileW(target.c_str(), access, share, nullptr, OPEN_EXISTING, flags, nullptr);
     return UniqueHandle{raw == INVALID_HANDLE_VALUE ? nullptr : raw};
 }
 
@@ -97,6 +106,276 @@ PathError read_error(DWORD code, std::string_view shown) {
         reason = "File is in use by another program: ";
     }
     return PathError{PathErrorKind::ReadFailed, reason + std::string{shown}};
+}
+
+bool is_missing(DWORD code) {
+    return code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND;
+}
+
+PathError write_error(DWORD code, std::string_view shown) {
+    std::string reason = "Cannot write file: ";
+    if (code == ERROR_ACCESS_DENIED) {
+        reason = "Permission denied: ";
+    } else if (code == ERROR_SHARING_VIOLATION || code == ERROR_LOCK_VIOLATION) {
+        reason = "File is in use by another program: ";
+    } else if (code == ERROR_DISK_FULL || code == ERROR_HANDLE_DISK_FULL) {
+        reason = "No space left on the device: ";
+    }
+    return PathError{PathErrorKind::WriteFailed, reason + std::string{shown}};
+}
+
+/// Fecha de modificación de un archivo abierto; nullopt si falla (GetLastError dice por qué).
+std::optional<std::int64_t> modified_of(HANDLE file) {
+    FILETIME written{};
+    if (::GetFileTime(file, nullptr, nullptr, &written) == 0) {
+        return std::nullopt;
+    }
+    return static_cast<std::int64_t>((std::uint64_t{written.dwHighDateTime} << 32) |
+                                     written.dwLowDateTime);
+}
+
+/// true si la ruta real del handle es target (canónica), sin ninguna unión en medio.
+bool is_at(HANDLE handle, const fs::path& target) {
+    std::error_code error;
+    const fs::path real{final_path(handle, error)};
+    // "/ vacío" pone el separador final: la raíz de un recurso de red lo trae y target no.
+    return !error && real / fs::path{} == target / fs::path{};
+}
+
+/// true si es un enlace simbólico, una unión u otro punto de reparación que lleva a otra ruta.
+bool is_link(const FILE_ATTRIBUTE_TAG_INFO& tag) {
+    return (tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 &&
+           IsReparseTagNameSurrogate(tag.ReparseTag) != 0;
+}
+
+/// Las carpetas que creó lock_folder. Si la escritura falla, al salir del ámbito se borran (solo si
+/// siguen vacías); con keep(), se quedan. Va antes que los candados: abiertas no se pueden borrar.
+class CreatedFolders {
+public:
+    CreatedFolders() = default;
+    ~CreatedFolders() {
+        for (auto folder = folders_.rbegin(); folder != folders_.rend(); ++folder) {
+            ::RemoveDirectoryW(folder->c_str());
+        }
+    }
+    CreatedFolders(const CreatedFolders&) = delete;
+    CreatedFolders& operator=(const CreatedFolders&) = delete;
+
+    void add(const fs::path& path) { folders_.push_back(path); }
+    /// Sus rutas, de afuera hacia adentro.
+    [[nodiscard]] std::vector<fs::path> keep() { return std::exchange(folders_, {}); }
+
+private:
+    std::vector<fs::path> folders_;
+};
+
+/// Abre la carpeta folder (canónica) y deja el handle en locks: sin FILE_SHARE_DELETE, nadie la
+/// puede renombrar ni borrar (ni a sus ancestros) hasta cerrarlo, y con el temporal dentro tampoco
+/// se puede volver una unión. Con created, crea las carpetas que falten, cada una dentro de otra ya
+/// comprobada, y las anota.
+/// shortcut: no escribe justo en una carpeta que es punto de montaje de un volumen (se ve igual que
+/// una unión); ampliar comparando el destino si alguien lo necesita.
+std::optional<PathError> lock_folder(const fs::path& folder, CreatedFolders* created,
+                                     std::string_view shown, std::vector<UniqueHandle>& locks) {
+    std::vector<fs::path> missing;
+    fs::path current = folder;
+    while (::GetFileAttributesW(current.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        const DWORD code = ::GetLastError();
+        if (!is_missing(code) || !current.has_relative_path()) {
+            return write_error(code, shown);
+        }
+        if (created == nullptr) {
+            return changed_error(shown);
+        }
+        missing.push_back(current.filename());
+        current = current.parent_path();
+    }
+    while (true) {
+        // FILE_LIST_DIRECTORY: con acceso 0 el modo de compartición no se aplica.
+        UniqueHandle handle =
+            open_handle(current, FILE_LIST_DIRECTORY,
+                        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE);
+        FILE_ATTRIBUTE_TAG_INFO tag{};
+        if (!handle || ::GetFileInformationByHandleEx(handle.get(), FileAttributeTagInfo, &tag,
+                                                      static_cast<DWORD>(sizeof tag)) == 0) {
+            return write_error(::GetLastError(), shown);
+        }
+        if ((tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+            return PathError{PathErrorKind::WriteFailed,
+                             "A parent of this path is not a directory: " + std::string{shown}};
+        }
+        if (is_link(tag) || !is_at(handle.get(), current)) {
+            return moved_error(shown);
+        }
+        locks.push_back(std::move(handle));
+        if (missing.empty()) {
+            return std::nullopt;
+        }
+        current /= missing.back();
+        missing.pop_back();
+        if (::CreateDirectoryW(current.c_str(), nullptr) != 0) {
+            created->add(current);
+        } else if (const DWORD code = ::GetLastError(); code != ERROR_ALREADY_EXISTS) {
+            // Si ya existe, alguien la creó a la vez: se comprueba igual.
+            return write_error(code, shown);
+        }
+    }
+}
+
+/// Lee de file mientras coincida con expected; true si tiene exactamente esos bytes.
+bool has_bytes(HANDLE file, std::string_view expected) {
+    std::vector<char> buffer(std::size_t{64} * 1024);
+    while (true) {
+        DWORD got = 0;
+        if (::ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &got, nullptr) ==
+            0) {
+            return false;
+        }
+        const std::string_view piece{buffer.data(), got};
+        if (piece.empty()) {
+            return expected.empty();
+        }
+        if (!expected.starts_with(piece)) {
+            return false;
+        }
+        expected.remove_prefix(piece.size());
+    }
+}
+
+/// nullopt si file, abierto para leer y sin seguir enlaces, es un archivo normal con los bytes
+/// expected, está en target y se puede escribir.
+std::optional<PathError> check_open_file(HANDLE file, const fs::path& target,
+                                         const std::optional<std::string_view>& expected,
+                                         std::string_view shown) {
+    FILE_ATTRIBUTE_TAG_INFO tag{};
+    if (::GetFileInformationByHandleEx(file, FileAttributeTagInfo, &tag,
+                                       static_cast<DWORD>(sizeof tag)) == 0) {
+        return write_error(::GetLastError(), shown);
+    }
+    if ((tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        return directory_error(shown);
+    }
+    if (!expected) {
+        return exists_error(shown);
+    }
+    if (is_link(tag)) {
+        return changed_error(shown);
+    }
+    if (!is_at(file, target)) {
+        return moved_error(shown);
+    }
+    const PathError read_only{PathErrorKind::WriteFailed,
+                              "File is read-only: " + std::string{shown}};
+    if ((tag.FileAttributes & FILE_ATTRIBUTE_READONLY) != 0) {
+        return read_only;
+    }
+    // Reemplazarlo solo pide permiso en la carpeta: el del archivo (su DACL) se mira aparte.
+    if (!open_handle(target, FILE_WRITE_DATA, FILE_FLAG_OPEN_REPARSE_POINT) &&
+        ::GetLastError() == ERROR_ACCESS_DENIED) {
+        return read_only;
+    }
+    LARGE_INTEGER size{};
+    if (::GetFileSizeEx(file, &size) == 0 ||
+        static_cast<std::uint64_t>(size.QuadPart) != expected->size() ||
+        !has_bytes(file, *expected)) {
+        return changed_error(shown);
+    }
+    return std::nullopt;
+}
+
+/// nullopt si target sigue como se esperaba: con expected, el mismo contenido (queda abierto en
+/// file); sin él, que no exista.
+std::optional<PathError> check_target(const fs::path& target,
+                                      const std::optional<std::string_view>& expected,
+                                      std::string_view shown, UniqueHandle& file) {
+    // Sin expected basta con saber si hay algo: leerlo pediría permiso.
+    file = open_handle(target, expected ? GENERIC_READ : DWORD{FILE_READ_ATTRIBUTES},
+                       FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+    if (!file) {
+        const DWORD code = ::GetLastError();
+        if (!is_missing(code)) {
+            return write_error(code, shown);
+        }
+        return expected ? std::optional{changed_error(shown)} : std::nullopt;
+    }
+    return check_open_file(file.get(), target, expected, shown);
+}
+
+/// La DACL de un archivo abierto (descriptor autocontenido); vacía si el sistema de archivos no
+/// tiene o no se puede leer.
+std::vector<unsigned char> read_dacl(HANDLE file) {
+    DWORD size = 0;
+    ::GetKernelObjectSecurity(file, DACL_SECURITY_INFORMATION, nullptr, 0, &size);
+    std::vector<unsigned char> dacl(size);
+    if (size == 0 || ::GetKernelObjectSecurity(file, DACL_SECURITY_INFORMATION, dacl.data(), size,
+                                               &size) == 0) {
+        return {};
+    }
+    return dacl;
+}
+
+/// Borra el temporal al salir del ámbito. Ya renombrado, su nombre no existe y no borra nada.
+class TemporaryFile {
+public:
+    explicit TemporaryFile(fs::path path) : path_(std::move(path)) {}
+    ~TemporaryFile() { ::DeleteFileW(path_.c_str()); }
+    TemporaryFile(const TemporaryFile&) = delete;
+    TemporaryFile& operator=(const TemporaryFile&) = delete;
+
+private:
+    fs::path path_;
+};
+
+/// Crea path (no tiene que existir, en una carpeta ya detenida) con bytes y, si no está vacía, con
+/// la DACL dacl; a disco y cerrado. Si falla, no deja nada.
+std::optional<PathError> write_new_file(const fs::path& path, std::string_view bytes,
+                                        const std::vector<unsigned char>& dacl,
+                                        std::string_view shown) {
+    HANDLE raw = ::CreateFileW(path.c_str(),
+                               GENERIC_WRITE | DELETE | READ_CONTROL | WRITE_DAC, 0, nullptr,
+                               CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (raw == INVALID_HANDLE_VALUE) {
+        return write_error(::GetLastError(), shown);
+    }
+    const UniqueHandle file{raw};
+    const auto discard = [&file](PathError error) {
+        // Por el handle, no por la ruta: si la carpeta se volvió una unión, no es la misma.
+        FILE_DISPOSITION_INFO disposition{TRUE};
+        ::SetFileInformationByHandle(file.get(), FileDispositionInfo, &disposition,
+                                     static_cast<DWORD>(sizeof disposition));
+        return error;
+    };
+    // Una carpeta vacía se puede volver una unión aunque esté detenida; con este archivo dentro,
+    // ya no. Se comprueba antes de escribir nada.
+    if (!is_at(file.get(), path)) {
+        return discard(moved_error(shown));
+    }
+    if (!dacl.empty() && read_dacl(file.get()) != dacl) {
+        std::vector<unsigned char> copy = dacl; // La API la pide sin const.
+        if (::SetKernelObjectSecurity(file.get(), DACL_SECURITY_INFORMATION, copy.data()) == 0) {
+            return discard(write_error(::GetLastError(), shown));
+        }
+    }
+    while (!bytes.empty()) {
+        const DWORD chunk =
+            static_cast<DWORD>(std::min<std::size_t>(bytes.size(), std::size_t{1} << 30));
+        DWORD written = 0;
+        if (::WriteFile(file.get(), bytes.data(), chunk, &written, nullptr) == 0) {
+            return discard(write_error(::GetLastError(), shown));
+        }
+        bytes.remove_prefix(written);
+    }
+    if (::FlushFileBuffers(file.get()) == 0) {
+        return discard(write_error(::GetLastError(), shown));
+    }
+    return std::nullopt;
+}
+
+/// Lo que Win32 cambiaría al abrir (un punto final, un dispositivo, un flujo alterno): resolve ya
+/// lo rechaza, pero un nombre que dio el disco (creado desde WSL) no pasó por ahí.
+std::optional<PathError> check_name(const fs::path& target) {
+    return check_path_text(utf16_to_utf8(target.native()), Os::Windows);
 }
 
 } // namespace
@@ -219,8 +498,7 @@ ReadResult ProjectRoot::open_and_read(const fs::path& target, std::size_t max_by
         return read_error(::GetLastError(), shown);
     }
     if ((tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-        return PathError{PathErrorKind::WrongType,
-                         "Is a directory, not a file: " + std::string{shown}};
+        return directory_error(shown);
     }
     if (is_refused_reparse(tag.FileAttributes, tag.ReparseTag)) {
         return PathError{PathErrorKind::ReadFailed,
@@ -242,17 +520,14 @@ ReadResult ProjectRoot::open_and_read(const fs::path& target, std::size_t max_by
         return *std::move(problem);
     }
 
-    FileContent content;
     LARGE_INTEGER size{};
-    FILETIME written{};
-    if (::GetFileSizeEx(file.get(), &size) == 0 ||
-        ::GetFileTime(file.get(), nullptr, nullptr, &written) == 0) {
+    const std::optional<std::int64_t> modified = modified_of(file.get());
+    if (!modified || ::GetFileSizeEx(file.get(), &size) == 0) {
         return read_error(::GetLastError(), shown);
     }
+    FileContent content;
     content.size = static_cast<std::uint64_t>(size.QuadPart);
-    content.modified = static_cast<std::int64_t>(
-        (std::uint64_t{written.dwHighDateTime} << 32) | written.dwLowDateTime);
-
+    content.modified = *modified;
     // Un byte de más para saber si el archivo pasa del tope.
     const std::size_t limit = max_bytes < std::string::npos - 1 ? max_bytes + 1 : max_bytes;
     std::string& bytes = content.bytes;
@@ -278,6 +553,113 @@ ReadResult ProjectRoot::open_and_read(const fs::path& target, std::size_t max_by
         content.truncated = true;
     }
     return content;
+}
+
+WriteResult ProjectRoot::replace_or_create(const fs::path& target, std::string_view bytes,
+                                           const std::optional<std::string_view>& expected,
+                                           std::string_view shown, WriteTarget kind) const {
+    if (std::optional<PathError> problem = check_name(target)) {
+        return *std::move(problem);
+    }
+    const fs::path folder = target.parent_path();
+    CreatedFolders created;
+    std::vector<UniqueHandle> locks; // Hasta terminar: la carpeta no se puede mover.
+    if (std::optional<PathError> problem =
+            lock_folder(folder, expected ? nullptr : &created, shown, locks)) {
+        return *std::move(problem);
+    }
+    // Otra vez, con las carpetas ya creadas y detenidas: la identidad también cuenta.
+    if (std::optional<PathError> problem = kind == WriteTarget::Settings
+                                               ? verify(target, shown)
+                                               : verify_write(target, shown)) {
+        return *std::move(problem);
+    }
+    UniqueHandle original;
+    if (std::optional<PathError> problem = check_target(target, expected, shown, original)) {
+        return *std::move(problem);
+    }
+
+    const fs::path temporary = folder / temporary_name();
+    if (std::optional<PathError> problem = write_new_file(
+            temporary, bytes,
+            original ? read_dacl(original.get()) : std::vector<unsigned char>{}, shown)) {
+        return *std::move(problem);
+    }
+    const TemporaryFile cleanup{temporary};
+    // Ya cerrado: NTFS puede cambiar la fecha al cerrar el handle que escribió.
+    std::optional<std::int64_t> modified;
+    if (const UniqueHandle file =
+            open_handle(temporary, FILE_READ_ATTRIBUTES, FILE_FLAG_OPEN_REPARSE_POINT)) {
+        modified = modified_of(file.get());
+    }
+    if (!modified) {
+        return write_error(::GetLastError(), shown);
+    }
+
+    const DWORD flags =
+        MOVEFILE_WRITE_THROUGH | (expected ? DWORD{MOVEFILE_REPLACE_EXISTING} : DWORD{0});
+    for (int attempt = 0;; ++attempt) {
+        if (std::optional<PathError> problem = check_target(target, expected, shown, original)) {
+            return *std::move(problem);
+        }
+        original.reset(); // Abierto, ni este proceso lo puede reemplazar.
+        if (::MoveFileExW(temporary.c_str(), target.c_str(), flags) != 0) {
+            return WrittenFile{*modified, created.keep()};
+        }
+        const DWORD code = ::GetLastError();
+        if (code == ERROR_ALREADY_EXISTS || code == ERROR_FILE_EXISTS) {
+            return exists_error(shown);
+        }
+        if ((code != ERROR_ACCESS_DENIED && code != ERROR_SHARING_VIOLATION) ||
+            attempt == kMoveRetries) {
+            return write_error(code, shown);
+        }
+        ::Sleep(kMoveRetryDelayMs);
+    }
+}
+
+std::optional<PathError> ProjectRoot::remove_verified(const fs::path& target,
+                                                      std::string_view expected,
+                                                      std::string_view shown) const {
+    if (std::optional<PathError> problem = check_name(target)) {
+        return problem;
+    }
+    // Sin FILE_SHARE_WRITE y borrado por este mismo handle: no hay un instante en medio.
+    const UniqueHandle file = open_handle(target, GENERIC_READ | DELETE,
+                                          FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                                          FILE_SHARE_READ | FILE_SHARE_DELETE);
+    if (!file) {
+        const DWORD code = ::GetLastError();
+        return is_missing(code) ? changed_error(shown) : write_error(code, shown);
+    }
+    if (std::optional<PathError> problem =
+            check_open_file(file.get(), target, expected, shown)) {
+        return problem;
+    }
+    FILE_DISPOSITION_INFO disposition{TRUE};
+    if (::SetFileInformationByHandle(file.get(), FileDispositionInfo, &disposition,
+                                     static_cast<DWORD>(sizeof disposition)) == 0) {
+        return write_error(::GetLastError(), shown);
+    }
+    return std::nullopt;
+}
+
+bool ProjectRoot::remove_folder(const fs::path& target) {
+    // Por el handle que se comprobó: una unión puesta en su lugar no se sigue.
+    const UniqueHandle folder =
+        open_handle(target, DELETE | FILE_READ_ATTRIBUTES,
+                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+    FILE_ATTRIBUTE_TAG_INFO tag{};
+    if (check_name(target) || !folder ||
+        ::GetFileInformationByHandleEx(folder.get(), FileAttributeTagInfo, &tag,
+                                       static_cast<DWORD>(sizeof tag)) == 0 ||
+        (tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 || is_link(tag) ||
+        !is_at(folder.get(), target)) {
+        return false;
+    }
+    FILE_DISPOSITION_INFO disposition{TRUE}; // Con algo dentro, falla.
+    return ::SetFileInformationByHandle(folder.get(), FileDispositionInfo, &disposition,
+                                        static_cast<DWORD>(sizeof disposition)) != 0;
 }
 
 } // namespace chatbot::code

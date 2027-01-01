@@ -27,8 +27,14 @@ enum class PathErrorKind {
     Blocked,      ///< En una carpeta de Moss (configuración o datos): nunca, en ningún modo.
     Unresolvable, ///< No se pudo canonizar: ciclo de enlaces, enlace roto (abrirlo para escribir
                   ///< crearía su destino) o, en Windows, un enlace simbólico (no se siguen).
-    WrongType,    ///< read_file: no es un archivo normal; walk: no es una carpeta.
+    Protected,    ///< Dentro de la raíz, pero en .git o .moss: se puede leer, nunca escribir.
+    WrongType,    ///< read_file, write_file y remove_file: no es un archivo normal; walk: no es
+                  ///< una carpeta.
     ReadFailed,   ///< read_file: no existe, sin permiso, error al leer o cambió al abrirlo.
+    Changed,      ///< write_file y remove_file: ya no tiene los bytes esperados, o ya no existe.
+    AlreadyExists, ///< write_file: se esperaba que no existiera.
+    WriteFailed,  ///< write_file y remove_file: sin permiso, solo lectura, disco lleno, una carpeta
+                  ///< de la ruta cambió, u otro error al escribir.
 };
 
 /// Error de una ruta. message va en inglés porque lo lee el modelo; trae la ruta pedida
@@ -64,6 +70,14 @@ struct FileContent {
 };
 using ReadResult = std::variant<FileContent, PathError>;
 
+/// Un archivo que write_file dejó escrito.
+struct WrittenFile {
+    std::int64_t modified = 0; ///< La fecha que dará el siguiente read_file.
+    /// Las carpetas que se crearon para él, de afuera hacia adentro (canónicas).
+    std::vector<std::filesystem::path> created_folders;
+};
+using WriteResult = std::variant<WrittenFile, PathError>;
+
 /// Un archivo que entrega walk.
 struct WalkFile {
     std::filesystem::path path; ///< Canónica.
@@ -79,13 +93,17 @@ struct WalkFile {
 ///   archivos sin mayúsculas, un montaje bind o una carpeta renombrada no se la saltan. La que no
 ///   existía al abrir se vuelve a buscar en cada consulta.
 /// - Solo se abre lo que devuelven resolve, resolve_entry o walk, nunca el texto que pidió el
-///   modelo; y para leer, read_file.
+///   modelo; y solo con read_file, write_file y remove_file.
+/// - .git y .moss, en cualquier nivel de la raíz y sin distinguir mayúsculas, no se escriben nunca:
+///   un hook o .git/config es ejecutar código, y .moss son los permisos. Leerlos sí se puede.
 /// - Quien use rg o git ls-files en vez de walk: nunca --follow; las carpetas bloqueadas que estén
 ///   dentro de la raíz se le pasan como exclusiones; y cada ruta de su salida es texto ajeno: pasa
 ///   por resolve(), nunca por resolve_entry.
 ///
-/// No cubre: la carrera entre resolver y usar una ruta fuera de read_file (rg, git, escribir), ni
-/// otra ruta al mismo archivo dentro de la raíz que no es enlace (enlace duro, montaje bind).
+/// No cubre: la carrera entre resolver y usar una ruta en otro programa (rg, git), ni otra ruta al
+/// mismo archivo dentro de la raíz que no es enlace (enlace duro, montaje bind). write_file y
+/// remove_file comparan los bytes justo antes de reemplazar o borrar: queda el instante entre esa
+/// comparación y el cambio (en Windows, remove_file no lo tiene).
 class ProjectRoot {
 public:
     /// Abre la raíz: root (donde arrancó `moss code` o la indicada, en UTF-8) se vuelve absoluta
@@ -135,6 +153,40 @@ public:
     [[nodiscard]] ReadResult read_file(const std::filesystem::path& resolved,
                                        std::size_t max_bytes) const;
 
+    /// Error Protected si resolved (de resolve) es o está dentro de un .git o .moss. La misma
+    /// comprobación con la que write_file y remove_file se niegan.
+    [[nodiscard]] std::optional<PathError> check_writable(
+        const std::filesystem::path& resolved) const;
+
+    /// Escribe bytes en un archivo ya resuelto, completo o nada: un temporal de nombre al azar en
+    /// la misma carpeta, a disco y renombrado encima. expected es lo que tiene que haber ahora: los
+    /// bytes del archivo (si no son esos, Changed) o nullopt, que no exista (si no, AlreadyExists,
+    /// también si aparece a la mitad); se compara justo antes de reemplazar. Crea las carpetas que
+    /// falten; si algo falla, el original queda intacto y no queda ni el temporal ni esas carpetas.
+    /// Nunca sigue un enlace, en ningún tramo: POSIX, carpeta por carpeta con openat y O_NOFOLLOW;
+    /// Windows, la carpeta se abre sin dejar que la renombren y se comprueba su ruta real.
+    /// Un archivo de solo lectura no se reemplaza. Conserva quién puede usarlo: permisos, grupo y
+    /// ACL en POSIX (si el grupo o la ACL no se pueden copiar, quedan solo los del dueño), y la
+    /// DACL en Windows. No conserva el dueño, setuid ni otros atributos; y un enlace duro deja de
+    /// compartir el contenido.
+    [[nodiscard]] WriteResult write_file(const std::filesystem::path& resolved,
+                                         std::string_view bytes,
+                                         const std::optional<std::string_view>& expected) const;
+
+    /// Escribe .moss/settings.local.json, la única excepción a lo protegido: lo hace Moss cuando el
+    /// usuario quita una regla, nunca por una llamada del modelo. Como write_file.
+    [[nodiscard]] WriteResult write_local_settings(std::string_view bytes,
+                                                   std::string_view expected) const;
+
+    /// Borra un archivo normal ya resuelto si todavía tiene los bytes expected, con las
+    /// comprobaciones de write_file.
+    [[nodiscard]] std::optional<PathError> remove_file(const std::filesystem::path& resolved,
+                                                       std::string_view expected) const;
+
+    /// Borra una carpeta vacía ya resuelta (de WrittenFile::created_folders), con las mismas
+    /// comprobaciones. false si no está vacía o no se pudo.
+    [[nodiscard]] bool remove_empty_folder(const std::filesystem::path& resolved) const;
+
     /// Las carpetas bloqueadas que ahora están dentro de la raíz, relativas a ella con '/', en
     /// UTF-8 sin escapar (en POSIX, los bytes tal cual): para excluirlas en rg, no para mostrar.
     /// Cada una se vuelve a canonizar en el momento, como en la comprobación de resolve: sale
@@ -170,6 +222,9 @@ private:
     /// Error si resolved (canónica) está bloqueada o fuera de la raíz.
     [[nodiscard]] std::optional<PathError> verify(const std::filesystem::path& resolved,
                                                   std::string_view shown) const;
+    /// verify y check_writable.
+    [[nodiscard]] std::optional<PathError> verify_write(const std::filesystem::path& resolved,
+                                                        std::string_view shown) const;
     [[nodiscard]] bool is_blocked(const std::filesystem::path& resolved) const;
     /// false si se detuvo (cancelación o visitor).
     bool walk_directory(
@@ -195,8 +250,8 @@ private:
     /// último (resuelve uniones y da mayúsculas y nombres largos reales), más el resto.
     [[nodiscard]] static std::filesystem::path canonical(const std::filesystem::path& absolute,
                                                          std::error_code& error);
-    /// Mismo nombre: bytes iguales en POSIX; en Windows, con ignore_case, CompareStringOrdinal
-    /// sin mayúsculas.
+    /// Mismo nombre. ignore_case: en Windows, CompareStringOrdinal sin mayúsculas; en POSIX, sin
+    /// mayúsculas ASCII (hay sistemas de archivos que no las distinguen).
     [[nodiscard]] static bool same_component(const std::filesystem::path& a,
                                              const std::filesystem::path& b, bool ignore_case);
     [[nodiscard]] static std::optional<Identity> identity(const std::filesystem::path& target);
@@ -207,6 +262,18 @@ private:
     /// Abre, comprueba con verify la ruta real del descriptor y lee (read_file).
     [[nodiscard]] ReadResult open_and_read(const std::filesystem::path& target,
                                            std::size_t max_bytes, std::string_view shown) const;
+    /// Settings: la ruta fija de write_local_settings, que se comprueba con verify y no con
+    /// verify_write.
+    enum class WriteTarget { Project, Settings };
+    /// write_file, remove_file y remove_empty_folder, con target ya comprobada con verify_write.
+    [[nodiscard]] WriteResult replace_or_create(const std::filesystem::path& target,
+                                                std::string_view bytes,
+                                                const std::optional<std::string_view>& expected,
+                                                std::string_view shown, WriteTarget kind) const;
+    [[nodiscard]] std::optional<PathError> remove_verified(const std::filesystem::path& target,
+                                                           std::string_view expected,
+                                                           std::string_view shown) const;
+    [[nodiscard]] static bool remove_folder(const std::filesystem::path& target);
 
     std::filesystem::path root_;
     std::optional<Identity> root_identity_;
