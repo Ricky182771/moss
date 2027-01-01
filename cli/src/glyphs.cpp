@@ -38,9 +38,9 @@ constexpr std::array<GlyphInfo, 22> kGlyphs{{
     {Glyph::ScrollThumbBottom, "╻", "▄"},
 }};
 
-constexpr std::array<std::string_view, 25> kKept{
+constexpr std::array<std::string_view, 27> kKept{
     // Texto y avisos.
-    "·", "«", "»", "—", "…", "→", "↑", "↓",
+    "·", "«", "»", "—", "–", "−", "…", "→", "↑", "↓",
     // Viñeta del primer nivel, respaldo del elegido y la key enmascarada de
     // FTXUI (password).
     "•",

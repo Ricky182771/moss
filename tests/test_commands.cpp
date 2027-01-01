@@ -150,13 +150,13 @@ TEST_CASE("Disponibilidad de los comandos", "[commands]") {
         context.has_turns = false;
         CHECK(availability_of("/exportar", context).note == "la conversación está vacía");
     }
-    SECTION("Con una respuesta en curso, ninguno salvo /ayuda") {
+    SECTION("Con una respuesta en curso, ninguno salvo los que solo muestran algo") {
         CommandContext context = ready();
         context.busy = true;
         const std::vector<CommandAvailability> all = chatbot::cli::command_availability(context);
         for (std::size_t i = 0; i < kCommands.size(); ++i) {
             INFO(kCommands[i].name);
-            if (kCommands[i].name == "/ayuda") {
+            if (kCommands[i].name == "/ayuda" || kCommands[i].name == "/permisos") {
                 CHECK(all[i].available); // Solo agrega una entrada: sirve durante el turno.
                 continue;
             }
@@ -204,7 +204,7 @@ TEST_CASE("Los comandos de cada modo, en el orden del registro", "[commands]") {
     CHECK(names_in(CommandMode::Chat) ==
           std::vector<std::string_view>{"/buscar", "/copiar", "/guardar", "/exportar", "/model"});
     CHECK(names_in(CommandMode::Code) ==
-          std::vector<std::string_view>{"/model", "/clear", "/ayuda"});
+          std::vector<std::string_view>{"/model", "/clear", "/permisos", "/deshacer", "/ayuda"});
     CHECK(chatbot::cli::command_in_mode(CommandMode::Both, CommandMode::Chat));
     CHECK(chatbot::cli::command_in_mode(CommandMode::Both, CommandMode::Code));
     CHECK_FALSE(chatbot::cli::command_in_mode(CommandMode::Code, CommandMode::Chat));

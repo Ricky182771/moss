@@ -88,7 +88,7 @@ ParsedCommand parse_model_command(const std::vector<std::string_view>& args,
     return command;
 }
 
-/// /copiar, /guardar, /exportar, /model, /clear y /ayuda. input ya viene recortado. nullopt
+/// /copiar, /guardar, /exportar, /model y los del modo código. input ya viene recortado. nullopt
 /// si no es ninguno de ellos (por ejemplo "/copiarx").
 std::optional<ParsedCommand> parse_block_command(std::string_view input,
                                                 const EndpointLookup& is_endpoint) {
@@ -130,6 +130,20 @@ std::optional<ParsedCommand> parse_block_command(std::string_view input,
     }
     if (name == kClearCommand) {
         command.type = args.empty() ? ParsedCommand::Type::Clear : ParsedCommand::Type::ClearUsage;
+        return command;
+    }
+    if (name == kUndoCommand) {
+        command.type = args.empty() ? ParsedCommand::Type::Undo : ParsedCommand::Type::UndoUsage;
+        return command;
+    }
+    if (name == kPermissionsCommand) {
+        command.type = ParsedCommand::Type::Permissions;
+        if (args.size() == 2 && args[0] == "quitar") {
+            command.block = block_number(args[1]);
+        }
+        if (!args.empty() && !command.block.has_value()) {
+            command.type = ParsedCommand::Type::PermissionsUsage;
+        }
         return command;
     }
     if (name == kHelpCommand) {

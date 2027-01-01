@@ -29,6 +29,7 @@ add_executable(chatbot_tests
     test_paste.cpp
     test_provider_settings.cpp
     test_addon_launcher.cpp
+    test_approval_keys.cpp
     test_platform.cpp
     test_addon_form.cpp
     test_child_process.cpp

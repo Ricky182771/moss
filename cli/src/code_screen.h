@@ -1,6 +1,7 @@
 #ifndef CHATBOT_CLI_CODE_SCREEN_H
 #define CHATBOT_CLI_CODE_SCREEN_H
 
+#include "approval_keys.h"
 #include "code_mode.h"
 #include "command_menu.h"
 #include "glyphs.h"
@@ -38,7 +39,8 @@ namespace chatbot::cli {
 // chatbot_ui_tests. Solo con CHATBOT_BUILD_CODE.
 
 /// Ayuda de teclas de la barra de título del modo código.
-inline constexpr TitleHelp kCodeTitleHelp{"Ctrl+O salida completa", "Ctrl+O"};
+inline constexpr TitleHelp kCodeTitleHelp{"Shift+Tab modo · Ctrl+O salida completa",
+                                          "Shift+Tab · Ctrl+O"};
 /// Junto a la actividad de la línea de estado, si cabe.
 inline constexpr std::string_view kCancelHint = " (Esc para cancelar)";
 
@@ -57,6 +59,8 @@ struct CodeScreenContext {
     ftxui::App* app = nullptr;
     /// Columnas y filas de la pantalla (fijas en las pruebas).
     std::function<ftxui::Dimensions()> size = ftxui::Terminal::Size;
+    /// Para ApprovalGuard (uno falso en las pruebas).
+    std::function<ApprovalGuard::TimePoint()> clock = std::chrono::steady_clock::now;
 };
 
 /// La pantalla de Moss Code sin la terminal: component() se dibuja y recibe eventos igual en una
@@ -91,6 +95,14 @@ private:
     void send();
     void open_settings(std::string notice);
     [[nodiscard]] ftxui::Element render();
+    /// La pregunta abierta, para dibujarla sobre la caja.
+    [[nodiscard]] ftxui::Element render_question(int width);
+    /// Con una pregunta abierta, todo evento es de ella.
+    [[nodiscard]] bool question_event(ftxui::Event event);
+    /// Entra o sale del motivo de "[n]", que se escribe en la caja: lo que había se guarda aquí y
+    /// regresa al salir.
+    void start_reason();
+    std::string end_reason();
     [[nodiscard]] bool handle_mouse(ftxui::Event event); // mouse() no es const.
     [[nodiscard]] bool handle_event(ftxui::Event event);
 
@@ -103,6 +115,9 @@ private:
     HistoryView history_;
     ftxui::Box export_box_; ///< La de title_bar: sin [Exportar], siempre vacía.
     std::string flash_;
+    std::function<ApprovalGuard::TimePoint()> clock_;
+    ApprovalGuard guard_;
+    std::optional<std::string> draft_; ///< Con valor: la caja es el motivo del rechazo.
     int right_tab_ = 0; ///< 0: el modo código; 1: la configuración.
     std::shared_ptr<TextArea> input_area_;
     // El menú de "/" y el selector de /model sobre la caja (prompt_menus.h). El selector se

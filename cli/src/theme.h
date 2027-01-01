@@ -56,6 +56,8 @@ struct Theme {
     ThemeColor user_label;      ///< "Tú:" y el "> " de la caja.
     ThemeColor assistant_label; ///< "Asistente:".
     ThemeColor error;
+    ThemeColor diff_added;   ///< Líneas "+" de un cambio.
+    ThemeColor diff_removed; ///< Líneas "−".
     /// Texto secundario: avisos, notas, URL entre paréntesis, ayuda de teclas.
     ThemeColor notice;
     ThemeColor border;       ///< Marcos y separadores.

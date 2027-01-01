@@ -20,8 +20,11 @@
 #include <ftxui/dom/node.hpp>
 #include <ftxui/screen/screen.hpp>
 
+#include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -46,6 +49,8 @@ struct ScreenHarness {
     std::unique_ptr<chatbot::cli::CodeScreen> screen;
     int width = 100;
     int height = 30;
+    /// El reloj de las preguntas: avanza solo cuando la prueba lo dice.
+    chatbot::cli::ApprovalGuard::TimePoint now{};
 
     ScreenHarness() {
         // El título con "~/proy".
@@ -82,7 +87,8 @@ struct ScreenHarness {
                     return transport;
                 },
             .app = nullptr,
-            .size = [this] { return ftxui::Dimensions{width, height}; }});
+            .size = [this] { return ftxui::Dimensions{width, height}; },
+            .clock = [this] { return now; }});
         screen->start("");
     }
 
@@ -182,7 +188,7 @@ TEST_CASE("pantalla de Moss Code: tres pasos con tareas, a 100 y 80 columnas",
     CHECK(rows[bottom].starts_with(">"));
     CHECK(rows[bottom - 1].find("☑ Leer") != std::string::npos);
     CHECK(rows[bottom - 1].find("◐ Respondiendo") != std::string::npos);
-    CHECK(rows[bottom - 2].starts_with("Solo lectura"));
+    CHECK(rows[bottom - 2].starts_with("Preguntar"));
     CHECK(rows[bottom - 2].ends_with("modelo-de-prueba"));
     CHECK(rows[bottom - 2].find("Pensando") == std::string::npos);
     CHECK(rows[bottom - 3].starts_with("─"));
@@ -194,7 +200,7 @@ TEST_CASE("pantalla de Moss Code: sin tareas, la lista no ocupa filas", "[code_s
     const std::vector<std::string> rows = h.draw();
     const auto bottom = static_cast<std::size_t>(h.height - 1);
     CHECK(rows[bottom].starts_with(">"));
-    CHECK(rows[bottom - 1].starts_with("Solo lectura"));
+    CHECK(rows[bottom - 1].starts_with("Preguntar"));
 }
 
 TEST_CASE("pantalla de Moss Code: Ctrl+O, Ctrl+T y el clic en la línea ●", "[code_screen]") {
@@ -331,18 +337,18 @@ TEST_CASE("pantalla de Moss Code: el menú de / muestra solo los comandos del mo
     h.screen->input().set_text("/");
     const std::vector<std::string> rows = h.draw();
     REQUIRE(h.screen->command_menu().is_open());
-    CHECK(h.screen->command_menu().matches().size() == 3);
+    CHECK(h.screen->command_menu().matches().size() == 5);
     const int model = row_with(rows, "/model [proveedor] [modelo]");
     REQUIRE(model >= 0);
     CHECK(rows[static_cast<std::size_t>(model) + 1].starts_with("  /clear"));
-    CHECK(rows[static_cast<std::size_t>(model) + 2].starts_with("  /ayuda"));
+    CHECK(rows[static_cast<std::size_t>(model) + 4].starts_with("  /ayuda"));
     for (const char* chat : {"/buscar", "/copiar", "/guardar", "/exportar"}) {
         INFO(chat);
         CHECK_FALSE(shows(rows, chat));
     }
     // El menú va entre la línea de estado y la caja.
     CHECK(rows[static_cast<std::size_t>(h.height - 1)].starts_with("> /"));
-    CHECK(rows[static_cast<std::size_t>(model) - 2].starts_with("Solo lectura"));
+    CHECK(rows[static_cast<std::size_t>(model) - 2].starts_with("Preguntar"));
 }
 
 TEST_CASE("pantalla de Moss Code: Esc cierra el menú sin detener el turno; el segundo, sí",
@@ -409,4 +415,283 @@ TEST_CASE("pantalla de Moss Code: Esc cierra el selector de /model", "[code_scre
     REQUIRE(h.screen->model_picker().is_open());
     CHECK(h.event(ftxui::Event::Escape));
     CHECK_FALSE(h.screen->model_picker().is_open());
+}
+
+// --- Editar: la pregunta, los modos y las reglas ---
+
+namespace {
+
+using Mode = chatbot::code::PermissionMode;
+using std::chrono::milliseconds;
+
+const chatbot_test::Call kReadA{"read", R"({"path":"a.txt"})"};
+const chatbot_test::Call kEditA{"edit",
+                                R"({"path":"a.txt","old_string":"beta","new_string":"delta"})"};
+
+struct QuestionHarness : ScreenHarness {
+    std::filesystem::path file = code.project / "a.txt";
+
+    void script(std::vector<chatbot::HttpResponse> responses) {
+        code.fakes.responses = std::move(responses);
+    }
+
+    [[nodiscard]] std::string disk() const {
+        std::ifstream in{file, std::ios::binary};
+        return {std::istreambuf_iterator<char>{in}, {}};
+    }
+
+    bool key(const std::string& character) { return event(ftxui::Event::Character(character)); }
+
+    /// Espera la pregunta, la dibuja y deja pasar las teclas adelantadas.
+    void wait_question() {
+        REQUIRE(code.queue.run_until([this] { return code.mode->question().has_value(); }));
+        (void)draw();
+        now += milliseconds{500};
+    }
+    void ask(const std::string& text = "edita") {
+        type_and_send(text);
+        wait_question();
+    }
+    void wait_end(std::size_t turns = 1) {
+        REQUIRE(code.queue.run_until([&] { return code.finished.size() == turns; }));
+    }
+    /// Lo que recibió el modelo como resultado de la última llamada.
+    [[nodiscard]] std::string last_result() const {
+        std::string text;
+        for (const chatbot::Message& message : code.mode->history()) {
+            if (message.role == chatbot::Role::Tool) {
+                text = message.content;
+            }
+        }
+        return text;
+    }
+};
+
+} // namespace
+
+TEST_CASE("pregunta: el diff a la vista y [s] lo aplica", "[code_screen][pregunta]") {
+    QuestionHarness h;
+    h.script({calls({kReadA, kEditA}), answer("Listo.")});
+    h.open();
+    h.width = GENERATE(110, 40);
+    h.ask();
+    std::vector<std::string> rows = h.draw();
+    CHECK(shows(rows, "● Editar a.txt"));
+    CHECK(shows(rows, "⎿ +1 −1"));
+    CHECK(shows(rows, "2 − beta"));
+    CHECK(shows(rows, "2 + delta"));
+    CHECK(shows(rows, "¿Aplicar este cambio?"));
+    CHECK(shows(rows, "[n] No, y decirle qué hacer"));
+    CHECK(shows(rows, "Esperando aprobación…"));
+    CHECK(h.disk() == "alfa\nbeta\n");
+
+    CHECK(h.key("s"));
+    h.wait_end();
+    CHECK(h.disk() == "alfa\ndelta\n");
+    rows = h.draw();
+    CHECK_FALSE(shows(rows, "¿Aplicar"));
+    CHECK(shows(rows, "2 + delta")); // El diff se queda en el historial.
+}
+
+TEST_CASE("pregunta: las teclas adelantadas no la contestan", "[code_screen][pregunta]") {
+    QuestionHarness h;
+    h.script({calls({kReadA, kEditA}), answer("Listo.")});
+    h.open();
+    h.type_and_send("edita");
+    h.screen->input().set_text("sigo escribiendo");
+    REQUIRE(h.code.queue.run_until([&] { return h.code.mode->question().has_value(); }));
+    CHECK(h.key("s")); // Aún no se ha dibujado.
+    (void)h.draw();
+    for (int i = 0; i < 5; ++i) { // Cada tecla reinicia la cuenta.
+        h.now += milliseconds{300};
+        CHECK(h.key("s"));
+    }
+    CHECK(h.code.mode->question().has_value());
+    h.now += milliseconds{400};
+    for (const ftxui::Event& ignored :
+         {ftxui::Event::Return, ftxui::Event::Custom, ftxui::Event::Tab, ftxui::Event::TabReverse,
+          ftxui::Event::F2, ftxui::Event::CtrlO, ftxui::Event::Character("x"),
+          ftxui::Event::Character("ss")}) {
+        (void)h.event(ignored);
+    }
+    ftxui::Mouse click;
+    click.button = ftxui::Mouse::Left;
+    click.motion = ftxui::Mouse::Pressed;
+    (void)h.event(ftxui::Event::Mouse("", click));
+    CHECK(h.code.mode->question().has_value());
+    CHECK(h.code.mode->status().mode == "Preguntar");
+    CHECK(h.disk() == "alfa\nbeta\n");
+    CHECK(h.screen->input().text() == "sigo escribiendo");
+    CHECK(h.key("S"));
+    h.wait_end();
+    CHECK(h.disk() == "alfa\ndelta\n");
+    CHECK(h.screen->input().text() == "sigo escribiendo");
+}
+
+TEST_CASE("pregunta: un pegado no la contesta", "[code_screen][pregunta]") {
+    QuestionHarness h;
+    h.script({calls({kReadA, kEditA}), answer("Listo.")});
+    h.open();
+    h.ask();
+    (void)h.event(ftxui::Event::Special("\x1b[200~"));
+    (void)h.key("s");
+    (void)h.event(ftxui::Event::Return);
+    (void)h.event(ftxui::Event::Special("\x1b[201~"));
+    CHECK(h.code.mode->question().has_value());
+    CHECK(h.screen->input().text().empty());
+    CHECK(h.disk() == "alfa\nbeta\n");
+}
+
+TEST_CASE("pregunta: [n] con motivo, sin motivo y Esc", "[code_screen][pregunta]") {
+    QuestionHarness h;
+    h.script({calls({kReadA, kEditA}), answer("Bien.")});
+    h.open();
+    h.ask();
+    h.screen->input().set_text("borrador");
+    CHECK(h.key("n"));
+    CHECK(h.screen->input().text().empty());
+    CHECK(shows(h.draw(), "Motivo: "));
+
+    SECTION("con motivo") {
+        for (const char* letter : {"u", "s", "a", " ", "s"}) {
+            (void)h.key(letter);
+        }
+        CHECK(h.screen->input().text() == "usa s");
+        (void)h.event(ftxui::Event::Return);
+        h.wait_end();
+        CHECK(h.last_result() == "The user rejected this action. Reason: usa s");
+    }
+    SECTION("vacío: sin motivo") {
+        (void)h.event(ftxui::Event::Return);
+        h.wait_end();
+        CHECK(h.last_result() == "The user rejected this action.");
+    }
+    SECTION("Esc en el motivo regresa a la pregunta, y otro detiene el turno") {
+        (void)h.key("x");
+        (void)h.event(ftxui::Event::Escape);
+        CHECK(h.code.mode->question().has_value());
+        CHECK(h.screen->input().text() == "borrador");
+        CHECK(shows(h.draw(), "¿Aplicar este cambio?"));
+        (void)h.event(ftxui::Event::Escape);
+        h.wait_end();
+        CHECK_FALSE(h.code.mode->question().has_value());
+        CHECK(h.last_result() == "The user rejected this action.");
+    }
+    CHECK(h.disk() == "alfa\nbeta\n");
+    CHECK(h.screen->input().text() == "borrador");
+}
+
+TEST_CASE("pregunta: [t] acepta las demás ediciones y Shift+Tab cambia el modo",
+          "[code_screen][pregunta]") {
+    QuestionHarness h;
+    h.script({calls({kReadA, kEditA}),
+              calls({{"write", R"({"path":"n/c.txt","content":"nuevo\n"})"}}), answer("Listo.")});
+    h.open();
+    h.ask();
+    CHECK(h.key("t"));
+    h.wait_end();
+    CHECK(h.disk() == "alfa\ndelta\n");
+    CHECK(std::filesystem::exists(h.code.project / "n" / "c.txt"));
+    CHECK(shows(h.draw(), "1 + nuevo"));
+    CHECK(h.code.mode->status().mode == "Aceptar ediciones");
+    std::vector<std::string> seen;
+    for (int i = 0; i < 3; ++i) {
+        (void)h.event(ftxui::Event::TabReverse);
+        seen.push_back(h.code.mode->status().mode);
+    }
+    CHECK(seen == std::vector<std::string>{"Plan", "Preguntar", "Aceptar ediciones"});
+}
+
+TEST_CASE("pregunta: dos seguidas, y un s doble no contesta la segunda",
+          "[code_screen][pregunta]") {
+    QuestionHarness h;
+    h.script({calls({kReadA, kEditA,
+                     {"edit", R"({"path":"a.txt","old_string":"alfa","new_string":"omega"})"}}),
+              answer("Listo.")});
+    h.open();
+    h.ask();
+    CHECK(h.key("s"));
+    REQUIRE(h.code.queue.run_until([&] { return h.code.mode->question().has_value(); }));
+    (void)h.draw();
+    (void)h.key("s");
+    CHECK(h.disk() == "alfa\ndelta\n");
+    h.now += milliseconds{500};
+    (void)h.key("s");
+    h.wait_end();
+    CHECK(h.disk() == "omega\ndelta\n");
+}
+
+TEST_CASE("plan: se enseña, [n] sigue planeando y [s] empieza", "[code_screen][pregunta]") {
+    QuestionHarness h;
+    h.code.initial_mode = Mode::Plan;
+    h.script({calls({{"exit_plan_mode", R"({"plan":"# Mi plan\n\n- cambiar a.txt"})"}}),
+              calls({{"exit_plan_mode", R"({"plan":"Otro plan"})"}}), answer("Empiezo.")});
+    h.open();
+    h.ask("planea");
+    CHECK(shows(h.draw(), "¿Empezar con este plan?"));
+    CHECK(shows(h.draw(), "Mi plan"));
+    (void)h.key("n");
+    (void)h.event(ftxui::Event::Return);
+    h.wait_question();
+    CHECK(h.code.mode->status().mode == "Plan");
+    (void)h.key("s");
+    h.wait_end();
+    CHECK(h.code.mode->status().mode == "Preguntar");
+}
+
+TEST_CASE("confianza: las reglas que permiten se preguntan al abrir",
+          "[code_screen][pregunta]") {
+    QuestionHarness h;
+    std::filesystem::create_directories(h.code.project / ".moss");
+    chatbot_test::write_file(h.code.project / ".moss" / "settings.json",
+                             R"json({"permissions": {"allow": ["edit(a.txt)"]}})json");
+    h.script({calls({kReadA, kEditA}), answer("Listo.")});
+    h.open();
+    REQUIRE(h.code.mode->question().has_value());
+    const std::vector<std::string> rows = h.draw();
+    CHECK(shows(rows, "edit(a.txt) · .moss/settings.json"));
+    CHECK(shows(rows, "¿Confiar en estas reglas? (s/n)"));
+    h.now += milliseconds{500};
+    (void)h.key("t"); // Aquí no hay "sí a todo".
+    CHECK(h.code.mode->question().has_value());
+
+    SECTION("s: valen y no vuelve a preguntar") {
+        (void)h.key("s");
+        CHECK_FALSE(h.code.mode->question().has_value());
+        h.type_and_send("edita");
+        h.wait_end();
+        CHECK(h.disk() == "alfa\ndelta\n");
+        CHECK(h.code.mode->clear());
+        CHECK_FALSE(h.code.mode->question().has_value());
+        // Si cambian, sí.
+        chatbot_test::write_file(h.code.project / ".moss" / "settings.json",
+                                 R"json({"permissions": {"allow": ["edit"]}})json");
+        CHECK(h.code.mode->clear());
+        CHECK(h.code.mode->question().has_value());
+    }
+    SECTION("n: se ignoran en la sesión") {
+        (void)h.key("n");
+        CHECK_FALSE(h.code.mode->question().has_value());
+        h.ask();
+        CHECK(h.disk() == "alfa\nbeta\n");
+    }
+}
+
+TEST_CASE("sin preguntar: el modo va en color de error y entra al ciclo",
+          "[code_screen][pregunta]") {
+    QuestionHarness h;
+    h.code.initial_mode = Mode::NoQuestions;
+    h.script({calls({kReadA, kEditA}), answer("Listo.")});
+    h.open();
+    CHECK(h.code.mode->status().warn);
+    h.type_and_send("edita");
+    h.wait_end();
+    CHECK(h.disk() == "alfa\ndelta\n");
+    std::vector<std::string> seen;
+    for (int i = 0; i < 4; ++i) {
+        (void)h.event(ftxui::Event::TabReverse);
+        seen.push_back(h.code.mode->status().mode);
+    }
+    CHECK(seen == std::vector<std::string>{"Preguntar", "Aceptar ediciones", "Plan",
+                                           "Sin preguntar"});
 }

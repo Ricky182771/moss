@@ -86,7 +86,9 @@ inline constexpr std::string_view kToolOutputHint = "(Ctrl+O: salida completa)";
 /// fila (recortado con "…"), debajo "  ⎿ resultado" (o "corriendo…") y, si
 /// está desplegada, la salida completa como texto plano. Dos herramientas
 /// seguidas van sin la fila vacía entre ellas. La última con salida, plegada,
-/// lleva kToolOutputHint si cabe.
+/// lleva kToolOutputHint si cabe. Un cambio de archivo (ToolLine::diff) se dibuja siempre debajo,
+/// en lugar de la salida: completo si espera respuesta o está desplegado; si no,
+/// kFoldedDiffRows filas.
 ///
 /// Se usa solo desde el hilo de la interfaz.
 class HistoryView {

@@ -1,6 +1,8 @@
 #ifndef CHATBOT_CLI_CODE_MODE_H
 #define CHATBOT_CLI_CODE_MODE_H
 
+#include "addon_launcher.h"
+#include "approval_keys.h"
 #include "commands.h"
 #include "conversation.h"
 #include "session.h"
@@ -28,8 +30,11 @@
 /// lo que Session es al chat. Solo existe con CHATBOT_BUILD_CODE.
 namespace chatbot::cli {
 
-/// El modo de permiso de la línea de estado (en C2 solo hay herramientas de lectura).
-inline constexpr std::string_view kReadOnlyMode = "Solo lectura";
+/// El modo de permisos en la línea de estado: "Preguntar", "Aceptar ediciones", "Plan" o "Sin
+/// preguntar".
+[[nodiscard]] std::string_view mode_name(code::PermissionMode mode);
+/// El modo con que empieza moss code (--modo y --sin-preguntar).
+[[nodiscard]] code::PermissionMode start_mode(const CommandLine& line);
 /// Aviso de arranque si AGENTS.md o CLAUDE.md se recortó (moss code -p y la pantalla).
 inline constexpr std::string_view kInstructionsTruncated =
     "Aviso: AGENTS.md o CLAUDE.md es demasiado largo y se recortó.";
@@ -55,7 +60,30 @@ struct CodeProject {
     code::SystemPromptOptions prompt_options; ///< Reloj e instrucciones personales.
     /// Avisos de arranque en español, en orden: carpeta personal y límites ignorados.
     std::vector<std::string> notices;
+    code::PermissionMode mode = code::PermissionMode::Ask; ///< start_mode.
 };
+
+/// Las reglas de .moss/ del proyecto, leídas ahora.
+struct CodeRules {
+    code::PermissionSettings settings;
+    bool trusted = false; ///< El usuario ya aceptó sus reglas allow (o no hay ninguna).
+
+    [[nodiscard]] code::PermissionEngine engine() const {
+        return code::PermissionEngine{settings, trusted};
+    }
+};
+[[nodiscard]] CodeRules load_code_rules(const code::ProjectRoot& root, const CodePaths& paths);
+
+/// Dónde se recuerda la confianza: code/trust.json en la carpeta de datos de Moss (app_data_dir)
+/// o, si CHAT_DATA_DIR la cambió, en esa. nullopt si no hay ninguna.
+[[nodiscard]] std::optional<std::string> code_trust_file(const CodePaths& paths);
+
+/// Las filas de change para dibujarlo: cada línea sin secrets (hide_secret) y con los controles y
+/// los caracteres de dirección a la vista ("\x1B", "\u202E"): lo que se aprueba es lo que se ve.
+[[nodiscard]] std::shared_ptr<const std::vector<DiffRow>>
+diff_rows(const code::PreparedChange& change, const std::vector<std::string>& secrets);
+/// "+12 −3"; un archivo nuevo, "+12".
+[[nodiscard]] std::string change_counts(const code::PreparedChange& change);
 
 /// El arranque que comparten moss code -p y la pantalla: la carpeta (folder o, vacía, la actual)
 /// con ProjectRoot::open y las carpetas de Moss bloqueadas, el aviso si es la carpeta personal,
@@ -78,18 +106,35 @@ struct CodeProject {
 [[nodiscard]] std::string instructions_notice(code::ProjectInstructions project);
 
 /// El centro de la línea de estado: "Pensando…" (Requesting, Checking), "Leyendo…" (read),
-/// "Buscando…" (glob, grep), "Anotando tareas…" (todo_write), "Ejecutando…" (otra herramienta),
+/// "Buscando…" (glob, grep), "Anotando tareas…" (todo_write), "Editando…" (edit), "Escribiendo…"
+/// (write), "Ejecutando…" (otra herramienta),
 /// "Esperando aprobación…" y vacío en Idle. tool: la herramienta en curso.
 [[nodiscard]] std::string code_activity(code::LoopState state, std::string_view tool);
 
 /// Lo que dice la línea de estado del modo código.
 struct CodeStatus {
-    std::string mode;     ///< kReadOnlyMode.
+    std::string mode;     ///< mode_name.
+    bool warn = false;    ///< Sin preguntar: el modo va en el color de error.
     std::string activity; ///< code_activity.
     std::string model;    ///< El de la configuración; vacío sin configurar.
 };
-[[nodiscard]] CodeStatus code_status(code::LoopState state, std::string_view tool,
-                                     std::string_view model);
+[[nodiscard]] CodeStatus code_status(code::PermissionMode mode, code::LoopState state,
+                                     std::string_view tool, std::string_view model);
+
+/// Una pregunta que espera respuesta: todo evento es de ella (approval_keys.h).
+struct CodeQuestion {
+    enum class Kind {
+        Trust,  ///< ¿Confiar en las reglas del proyecto? Solo sí o no.
+        Change, ///< ¿Aplicar este cambio?
+        Plan,   ///< ¿Empezar con este plan?
+        Tool,   ///< Otra herramienta.
+    };
+    Kind kind = Kind::Change;
+    std::size_t number = 0; ///< Distinto en cada pregunta (ApprovalGuard).
+    std::string subject;    ///< "Editar src/util.cpp  +1 −1"; puede ir vacío. Texto externo.
+    std::string text;       ///< "¿Aplicar este cambio?"
+    std::vector<std::string> options; ///< "[s] Sí"…
+};
 
 /// "Moss Code — <carpeta> — <modelo>", la carpeta con "~" (display_path con home, que en
 /// Windows va vacía: ruta completa); sin modelo, sin la última parte.
@@ -119,7 +164,8 @@ struct CodeModeEnvironment {
 /// El modo código. Se usa solo desde el hilo de la interfaz. Es dueño de una code::CodeSession
 /// y traduce sus avisos a las entradas, las tareas y el estado que dibuja la pantalla. Tiene una
 /// Session solo para la configuración (F2, /model): nunca envía ni guarda conversación por ella,
-/// y la configuración vigente es siempre session().config(). No escribe nada en disco.
+/// y la configuración vigente es siempre session().config(). En disco solo
+/// escribe la confianza en las reglas y lo que quita /permisos.
 class CodeMode {
 public:
     using Post = code::CodeSession::Post;
@@ -164,14 +210,23 @@ public:
     /// Empieza un turno. false (sin entrada nueva) sin configuración, con un turno en curso o
     /// con el texto vacío.
     [[nodiscard]] bool send(const std::string& text);
+    /// La pregunta abierta, o nullopt.
+    [[nodiscard]] const std::optional<CodeQuestion>& question() const { return question_; }
+    /// La contesta. reason: con No, lo que se le dice al modelo. Ignore, o Always en la de
+    /// confianza, no hacen nada.
+    void answer(ApprovalKey key, const std::string& reason = {});
+    /// Shift+Tab: Preguntar, Aceptar ediciones, Plan (y Sin preguntar, si arrancó así). Nada con
+    /// una pregunta abierta.
+    void next_mode();
+
     /// Esc: cancela la petición o la herramienta en curso; el turno termina limpio.
     void cancel();
     /// true desde send() hasta que se procesa el fin del turno (on_turn_end), aunque el motor ya
     /// esté en Idle: F2, /model, clear() y otro send() esperan.
     [[nodiscard]] bool busy() const;
     [[nodiscard]] code::LoopState state() const;
-    /// /clear: sesión nueva en la misma carpeta, con las instrucciones recalculadas y las
-    /// entradas de arranque otra vez. false con un turno en curso. Nunca desde un aviso del
+    /// /clear: sesión nueva en la misma carpeta y con el mismo modo, con las instrucciones y las
+    /// reglas leídas otra vez y las entradas de arranque. false con un turno en curso. Nunca desde un aviso del
     /// observador de la CodeSession (la destruye): la pantalla lo llama desde la caja.
     bool clear();
 
@@ -194,7 +249,7 @@ public:
     [[nodiscard]] const code::CodeSystemPrompt& instructions() const;
 
 private:
-    [[nodiscard]] std::unique_ptr<code::CodeSession> make_code_session();
+    [[nodiscard]] std::unique_ptr<code::CodeSession> make_code_session(code::PermissionMode mode);
     [[nodiscard]] code::CodeObserver observer();
     void add_startup_entries();
     void add_entry(EntryKind kind, std::string text);
@@ -205,6 +260,14 @@ private:
 
     void on_delta(StreamDelta::Kind kind, const std::string& text);
     void on_state(code::LoopState state);
+    /// Abre la pregunta de la aprobación pendiente, con su cambio o su plan en las entradas.
+    void ask_approval();
+    /// Las entradas de las reglas y, si hay allow sin aceptar, la pregunta de confianza.
+    void add_rules_entries();
+    void open_question(CodeQuestion question);
+    [[nodiscard]] std::string permissions_text() const;
+    [[nodiscard]] SubmitOutcome permissions_command(std::optional<int> remove);
+    [[nodiscard]] SubmitOutcome undo_command();
     void on_turn_end(const code::TurnOutcome& outcome);
 
     CodeModeEnvironment env_;
@@ -214,6 +277,9 @@ private:
     Session session_;
     std::vector<Entry> entries_;
     std::vector<TaskItem> tasks_;
+    CodeRules rules_;
+    std::optional<CodeQuestion> question_;
+    std::size_t questions_ = 0; ///< Cuántas se han abierto.
     code::LoopState state_ = code::LoopState::Idle;
     std::string current_tool_; ///< Nombre de la herramienta en curso (on_tool_ready).
     /// Índice de llamada → entrada, de la respuesta en curso.
@@ -240,9 +306,9 @@ struct OpenedCodeMode {
 };
 
 /// El modo código con el sistema real: load_startup_config, app_code_mode_environment y
-/// open_code_project con folder (vacía: la actual). require_complete (sin terminal no hay F2):
+/// open_code_project con line.folder (vacía: la actual) y start_mode(line). require_complete (sin terminal no hay F2):
 /// que falte la key o el modelo es error, antes de crear la CodeSession.
-[[nodiscard]] OpenedCodeMode open_code_mode(const std::string& folder, CodeMode::Post post,
+[[nodiscard]] OpenedCodeMode open_code_mode(const CommandLine& line, CodeMode::Post post,
                                             CodeMode::OnFinished on_finished,
                                             bool require_complete);
 

@@ -28,11 +28,15 @@ struct ParsedCommand {
         ClearUsage,  ///< /clear con argumentos (error de uso).
         Help,        ///< /ayuda (modo código).
         HelpUsage,   ///< /ayuda con argumentos (error de uso).
+        Permissions, ///< /permisos, o /permisos quitar <n> (block) (modo código).
+        PermissionsUsage, ///< /permisos con otros argumentos (error de uso).
+        Undo,        ///< /deshacer (modo código).
+        UndoUsage,   ///< /deshacer con argumentos (error de uso).
     };
 
     Type type = Type::Normal;
     std::string text; ///< Para Normal: el texto completo. Para Search: la consulta.
-    /// Copy y Save: número del bloque que escribió el usuario (puede estar
+    /// Permissions: la regla que se quita. Copy y Save: número del bloque que escribió el usuario (puede estar
     /// fuera de rango; eso lo revisa quien lo usa), o nullopt para el último.
     std::optional<int> block;
     /// Save: nombre que escribió el usuario, o vacío para el nombre por
@@ -53,6 +57,8 @@ inline constexpr std::string_view kExportUsage = "Uso: /exportar (sin argumentos
 inline constexpr std::string_view kModelUsage = "Uso: /model [proveedor] [modelo]";
 inline constexpr std::string_view kClearUsage = "Uso: /clear (sin argumentos)";
 inline constexpr std::string_view kHelpUsage = "Uso: /ayuda (sin argumentos)";
+inline constexpr std::string_view kPermissionsUsage = "Uso: /permisos [quitar <número>]";
+inline constexpr std::string_view kUndoUsage = "Uso: /deshacer (sin argumentos)";
 
 /// "Proveedor desconocido: <word>. Escribe /model para ver la lista."
 [[nodiscard]] std::string unknown_provider_message(std::string_view word);
@@ -71,8 +77,9 @@ inline constexpr std::string_view kHelpUsage = "Uso: /ayuda (sin argumentos)";
 ///   modelo. provider queda en minúsculas, y el id de un endpoint solo, como
 ///   "custom:<id>". Con dos, la primera tiene que ser un proveedor; si no, o
 ///   con tres o más, ModelUsage con el aviso en text.
-/// - `/clear` y `/ayuda` (solo del modo código): Clear y Help; con argumentos,
-///   ClearUsage y HelpUsage.
+/// - `/clear`, `/deshacer` y `/ayuda` (solo del modo código): Clear, Undo y Help; con
+///   argumentos, ClearUsage, UndoUsage y HelpUsage.
+/// - `/permisos` y `/permisos quitar <n>` (modo código): Permissions; si no, PermissionsUsage.
 /// - Cualquier otro texto (incluido `/buscarx`, `/copiarx` u otros comandos): devuelve Normal.
 /// is_endpoint: si hay un endpoint guardado con ese id (en minúsculas); se
 /// llama solo con /model. Vacío: ninguno.

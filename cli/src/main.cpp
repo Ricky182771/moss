@@ -108,7 +108,7 @@ int main(int argc, char** argv) {
     // moss code [carpeta] sin -p: la pantalla de Moss Code (code_command.h).
     if (const chatbot::cli::CommandLine line = chatbot::cli::parse_command_line(args);
         line.kind == chatbot::cli::CommandLine::Kind::Code) {
-        return chatbot::cli::run_code_screen(line.folder);
+        return chatbot::cli::run_code_screen(line);
     }
 
     // Modo portable y configuración (app_startup.h), antes de tocar la

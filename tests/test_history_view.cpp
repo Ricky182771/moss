@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <iterator>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -1473,4 +1475,49 @@ TEST_CASE("herramienta: 50 líneas y una salida de 30 000 caracteres desplegada"
             CHECK(scroll < 50.0);
         }
     }
+}
+
+TEST_CASE("herramienta: el diff plegado, completo y sin romper el ancho", "[historial][code][diff]") {
+    using chatbot::cli::DiffRow;
+    HistoryView view;
+    auto rows = std::make_shared<std::vector<DiffRow>>();
+    rows->push_back({DiffRow::Kind::Context, 9, "igual"});
+    rows->push_back({DiffRow::Kind::Removed, 10, "vieja"});
+    rows->push_back({DiffRow::Kind::Added, 10, "漢字漢字漢字漢字漢字漢字 ñandú 🙂🙂🙂🙂"});
+    rows->push_back({DiffRow::Kind::Gap, 0, ""});
+    for (std::size_t line = 20; line < 40; ++line) {
+        rows->push_back({DiffRow::Kind::Added, line, "x"});
+    }
+    Entry edit = tool("Editar a.cpp", ToolState::Done, "+21 −1", "texto para el modelo");
+    edit.tool.diff = rows;
+    // Lo que no cupiera se cortaría en el borde: están todos los caracteres. draw_rows pone un
+    // espacio en la segunda celda de los anchos.
+    const auto complete = [](const std::vector<std::string>& drawn) {
+        std::string all;
+        for (const std::string& row : drawn) {
+            std::copy_if(row.begin(), row.end(), std::back_inserter(all),
+                         [](char c) { return c != ' '; });
+        }
+        INFO(all);
+        CHECK(all.find("漢字漢字漢字漢字漢字漢字ñandú🙂🙂🙂🙂") != std::string::npos);
+    };
+
+    std::vector<std::string> folded = draw_rows(view, {edit}, 40);
+    REQUIRE(folded.size() == 14); // La línea, el resultado y 12 filas.
+    CHECK(folded[0] == "● Editar a.cpp");
+    CHECK(folded[1] == "  ⎿ +21 −1");
+    CHECK(folded[2] == "     9   igual");
+    CHECK(folded[3] == "    10 − vieja");
+    CHECK(folded[4].starts_with("    10 + 漢 字"));
+    CHECK(folded[5].starts_with("         ")); // Sigue en la fila de abajo.
+    CHECK(folded.back() == "    … 14 líneas más (Ctrl+O)");
+    complete(folded);
+
+    edit.tool.asking = true;
+    const std::vector<std::string> full = draw_rows(view, {edit}, 40);
+    CHECK(full.size() == 2 + 25);
+    CHECK(full.back() == "    39 + x");
+    edit.tool.diff = std::make_shared<const std::vector<DiffRow>>(rows->begin() + 2,
+                                                                  rows->begin() + 3);
+    complete(draw_rows(view, {edit}, 12));
 }

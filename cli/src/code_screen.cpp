@@ -6,6 +6,7 @@
 #include "code_command.h"
 #include "command_menu_view.h"
 #include "input_edit.h"
+#include "markdown_view.h"
 #include "model_picker_view.h"
 #include "status_line.h"
 #include "task_list_view.h"
@@ -20,14 +21,16 @@
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/mouse.hpp>
 #include <ftxui/dom/elements.hpp>
+#include <ftxui/screen/string.hpp>
 
+#include <algorithm>
 #include <utility>
 
 namespace chatbot::cli {
 
 CodeScreen::CodeScreen(CodeScreenContext context)
     : mode_(context.mode), palette_(context.palette), size_(std::move(context.size)),
-      app_(context.app),
+      app_(context.app), clock_(std::move(context.clock)),
       input_area_(make_text_area(
           {.palette = &context.palette,
            .min_rows = 1,
@@ -43,6 +46,9 @@ CodeScreen::CodeScreen(CodeScreenContext context)
            .on_change = {},
            .placeholder =
                [this](int columns) {
+                   if (draft_.has_value()) {
+                       return std::string{"qué hacer en su lugar (opcional)"};
+                   }
                    return mode_.configured() ? std::string{input_placeholder(columns)}
                                              : mode_.setup_problem() + " (F2)";
                }})),
@@ -84,7 +90,9 @@ CodeScreen::CodeScreen(CodeScreenContext context)
                                 input_area_->TakeFocus();
                             }},
       settings_(make_settings_screen(context.models_loader, settings_context_)),
-      screen_input_(settings_, *input_area_, flash_),
+      // Un pegado no contesta una pregunta: se ignora, como en la barra lateral del chat.
+      screen_input_(settings_, *input_area_, flash_,
+                    [this] { return mode_.question().has_value() && !draft_.has_value(); }),
       key_log_(environment_value("CHAT_DEBUG_KEYS")) {
     if (app_ != nullptr) {
         control_.emplace(*app_);
@@ -187,7 +195,7 @@ ftxui::Element CodeScreen::render() {
 
     const CodeStatus status = mode_.status();
     StatusZones zones;
-    zones.left = {status.mode, palette_.ink(&Theme::notice)};
+    zones.left = {status.mode, palette_.ink(status.warn ? &Theme::error : &Theme::notice)};
     zones.activity = status.activity;
     zones.hint = std::string{kCancelHint};
     if (!flash_.empty()) {
@@ -210,7 +218,9 @@ ftxui::Element CodeScreen::render() {
     if (model_picker_.is_open() && !model_picker_.models_error().empty()) {
         zones.center.push_back({md::sanitize(model_picker_.models_error()), ftxui::bold});
     }
-    command_menu_.update(input_area_->text(), input_area_->Focused() && !model_picker_.is_open(),
+    const bool asking = mode_.question().has_value();
+    command_menu_.update(input_area_->text(),
+                         input_area_->Focused() && !model_picker_.is_open() && !asking,
                          CommandMode::Code);
     ftxui::Element menu = ftxui::emptyElement();
     if (model_picker_.is_open()) {
@@ -240,9 +250,93 @@ ftxui::Element CodeScreen::render() {
         zoned_status_line(zones, width),
         render_task_list(mode_.tasks(), width, palette_),
         std::move(menu),
-        ftxui::hbox({ftxui::text("> ") | ftxui::bold | palette_.ink(&Theme::user_label),
+        asking ? render_question(width) : ftxui::emptyElement(),
+        ftxui::hbox({ftxui::text(draft_.has_value() ? "Motivo: " : "> ") | ftxui::bold | palette_.ink(&Theme::user_label),
                      input_area_->Render()}),
     });
+}
+
+ftxui::Element CodeScreen::render_question(int width) {
+    const CodeQuestion& question = *mode_.question();
+    guard_.drawn(question.number, clock_());
+    ftxui::Elements lines;
+    if (!question.subject.empty()) {
+        lines.push_back(md::render_plain(question.subject + "  (PgUp/PgDn lo recorren)", width,
+                                     palette_.ink(&Theme::notice)));
+    }
+    if (draft_.has_value()) {
+        lines.push_back(md::render_plain("Enter lo rechaza con este motivo; Esc regresa a la pregunta.",
+                                     width, ftxui::bold));
+        return ftxui::vbox(std::move(lines));
+    }
+    std::string row = question.text;
+    for (const std::string& option : question.options) {
+        row += "  " + option;
+    }
+    if (ftxui::string_width(row) <= width) {
+        lines.push_back(md::render_plain(row, width, ftxui::bold));
+    } else {
+        lines.push_back(md::render_plain(question.text, width, ftxui::bold));
+        for (const std::string& option : question.options) {
+            lines.push_back(md::render_plain(option, width, ftxui::bold));
+        }
+    }
+    return ftxui::vbox(std::move(lines));
+}
+
+void CodeScreen::start_reason() {
+    draft_ = input_area_->text();
+    input_area_->set_text("");
+}
+
+std::string CodeScreen::end_reason() {
+    std::string reason = input_area_->text();
+    input_area_->set_text(std::exchange(draft_, std::nullopt).value_or(std::string{}));
+    return reason;
+}
+
+bool CodeScreen::question_event(ftxui::Event event) {
+    if (event.is_mouse()) {
+        (void)wheel_event(event, scroll_, *input_area_); // Un clic no contesta nada.
+        return true;
+    }
+    if (control_.has_value() && control_->suspend(event)) {
+        return false; // POSIX, Ctrl+Z.
+    }
+    if (screen_input_.paste_shortcut(event, key_log_)) {
+        return true;
+    }
+    if (event == ftxui::Event::PageUp || event == ftxui::Event::PageDown) {
+        return scroll_key(event, scroll_, *input_area_);
+    }
+    const bool escape = event == ftxui::Event::Escape;
+    if (draft_.has_value()) {
+        if (event == ftxui::Event::Return) {
+            std::string reason = end_reason();
+            std::replace(reason.begin(), reason.end(), '\n', ' '); // De un pegado.
+            mode_.answer(ApprovalKey::No, reason);
+            scroll_.to_bottom();
+        } else if (escape) {
+            (void)end_reason();
+        } else if (event != ftxui::Event::Tab && event != ftxui::Event::TabReverse) {
+            (void)input_area_->OnEvent(event);
+        }
+        return true;
+    }
+    const CodeQuestion& question = *mode_.question();
+    // Esc no espera: detener nunca aplica nada.
+    if (!escape && !guard_.accepts(question.number, clock_())) {
+        return true;
+    }
+    const ApprovalKey key =
+        approval_key(escape, event.is_character() ? event.character() : std::string{});
+    if (key == ApprovalKey::No && question.kind != CodeQuestion::Kind::Trust) {
+        start_reason();
+    } else if (key != ApprovalKey::Ignore) {
+        mode_.answer(key);
+        scroll_.to_bottom();
+    }
+    return true;
 }
 
 bool CodeScreen::handle_mouse(ftxui::Event event) {
@@ -299,6 +393,10 @@ bool CodeScreen::handle_event(ftxui::Event event) {
         (void)settings_.component()->OnEvent(event);
         return true;
     }
+    if (!settings_.is_open() && mode_.question().has_value()) {
+        flash_.clear();
+        return question_event(std::move(event));
+    }
     if (event.is_mouse()) {
         return handle_mouse(std::move(event));
     }
@@ -330,7 +428,8 @@ bool CodeScreen::handle_event(ftxui::Event event) {
         return true;
     }
     if (event == ftxui::Event::TabReverse) {
-        return true; // Shift+Tab cambiará el modo de permiso (C3); en C2 no hay otro.
+        mode_.next_mode();
+        return true;
     }
     // Con el selector o el menú de "/" abierto, ↑/↓, Tab, Enter y Esc son suyos: el primer Esc
     // los cierra y solo el siguiente detiene el turno.
@@ -349,7 +448,7 @@ bool CodeScreen::handle_event(ftxui::Event event) {
     return scroll_key(event, scroll_, *input_area_);
 }
 
-int run_code_screen(const std::string& folder) {
+int run_code_screen(const CommandLine& line) {
     // Se destruye al último: CodeMode (su hilo usa post) y lo de F2 se destruyen antes. Construir
     // la App no toca la terminal; Loop sí.
     ftxui::App app = ftxui::App::Fullscreen();
@@ -357,7 +456,7 @@ int run_code_screen(const std::string& folder) {
     CodeScreen* shown = nullptr; ///< La pantalla, para el OnFinished de CodeMode.
     // Sin terminal no hay F2 que abrir: que falte la key o el modelo es error, como en el chat.
     OpenedCodeMode opened = open_code_mode(
-        folder, post,
+        line, post,
         [&shown](std::optional<std::string> restored) {
             if (shown != nullptr) {
                 shown->finished(std::move(restored));

@@ -138,6 +138,8 @@ std::vector<std::pair<const char*, ThemeColor>> text_colors(const Theme& t) {
         {"user_label", t.user_label},
         {"assistant_label", t.assistant_label},
         {"error", t.error},
+        {"diff_added", t.diff_added},
+        {"diff_removed", t.diff_removed},
         {"notice", t.notice},
         {"alert_note", t.alert_note},
         {"alert_tip", t.alert_tip},

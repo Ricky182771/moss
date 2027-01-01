@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -45,6 +46,20 @@ enum class ToolState : std::uint8_t {
     Failed,
 };
 
+/// Una fila del diff de un cambio, ya lista para dibujar: sin keys y con los controles a la vista.
+struct DiffRow {
+    enum class Kind : std::uint8_t {
+        Context,
+        Added,
+        Removed,
+        Gap,  ///< Entre dos partes del archivo ("⋯").
+        Note, ///< Un aviso sobre la línea anterior (sin salto final).
+    };
+    Kind kind = Kind::Context;
+    std::size_t line = 0; ///< Número en el archivo nuevo; con Removed, en el de antes.
+    std::string text;
+};
+
 /// Lo que dibuja una línea de herramienta (solo EntryKind::Tool). Todo es
 /// texto externo: se filtra con md::sanitize al dibujarlo.
 struct ToolLine {
@@ -56,6 +71,11 @@ struct ToolLine {
     /// Salida completa (el motor la limita a 30 000 caracteres).
     std::string output;
     bool expanded = false; ///< Salida completa a la vista.
+    /// El cambio de edit y write, que se dibuja en lugar de output. Compartido: no se copia con
+    /// la entrada.
+    std::shared_ptr<const std::vector<DiffRow>> diff;
+    bool asking = false; ///< Esperando la respuesta: el cambio se ve completo.
+    bool tasks = false;  ///< Un todo_write: los seguidos se juntan en una entrada.
 };
 
 /// Cómo quiere ver el usuario el pensamiento de una respuesta (solo en la

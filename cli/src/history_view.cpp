@@ -1,6 +1,7 @@
 #include "history_view.h"
 
 #include "code_blocks.h"
+#include "diff_view.h"
 #include "markdown_view.h"
 #include "sidebar_view.h" // fit_width
 
@@ -41,7 +42,8 @@ bool same_entry(const Entry& a, const Entry& b) {
            a.reasoning_fold == b.reasoning_fold && a.reasoning == b.reasoning &&
            same_sources(a.sources, b.sources) && a.tool.state == b.tool.state &&
            a.tool.expanded == b.tool.expanded && a.tool.summary == b.tool.summary &&
-           a.tool.result == b.tool.result && a.tool.output == b.tool.output;
+           a.tool.result == b.tool.result && a.tool.output == b.tool.output &&
+           a.tool.diff == b.tool.diff && a.tool.asking == b.tool.asking;
 }
 
 /// Los últimos max_bytes de text como mucho, sin partir un carácter: lo
@@ -145,9 +147,11 @@ ftxui::Element tool_element(const ToolLine& tool, int width, const Palette& pale
             prefix += std::string{palette.glyph(Glyph::DropdownClosed)} + " ";
         }
         const int room = width - ftxui::string_width(prefix);
-        const std::string result = fit_width(running ? "corriendo…" : one_line(tool.result), room);
+        const std::string result = fit_width(
+            tool.asking ? one_line(tool.result) : running ? "corriendo…" : one_line(tool.result),
+            room);
         ftxui::Elements row{ftxui::text(prefix) | notice};
-        if (running) {
+        if (running && !tool.asking) {
             row.push_back(ftxui::text(result) | notice);
         } else if (tool.state == ToolState::Failed) {
             row.push_back(ftxui::text(result) | palette.ink(&Theme::error));
@@ -155,12 +159,20 @@ ftxui::Element tool_element(const ToolLine& tool, int width, const Palette& pale
             row.push_back(ftxui::text(result));
         }
         const std::string tail = "   " + std::string{kToolOutputHint};
-        if (hint && ftxui::string_width(result) + ftxui::string_width(tail) <= room) {
+        if (hint && tool.diff == nullptr &&
+            ftxui::string_width(result) + ftxui::string_width(tail) <= room) {
             row.push_back(ftxui::text(tail) | notice);
         }
         lines.push_back(ftxui::hbox(std::move(row)));
     }
-    if (tool.expanded && !tool.output.empty()) {
+    if (tool.diff != nullptr) {
+        const bool full = tool.asking || tool.expanded;
+        lines.push_back(render_diff(*tool.diff, width, palette,
+                                    full ? kMaxDiffRows : kFoldedDiffRows,
+                                    full   ? " (es demasiado largo para verlo completo)"
+                                    : hint ? " (Ctrl+O)"
+                                           : ""));
+    } else if (tool.expanded && !tool.output.empty()) {
         lines.push_back(ftxui::hbox(
             {ftxui::text("    "), md::render_plain(tool.output, std::max(width - 4, 1))}));
     }
@@ -517,7 +529,8 @@ ftxui::Element HistoryView::render(const std::vector<Entry>& entries, int width,
     // La última herramienta con salida lleva la pista de Ctrl+O.
     std::size_t hinted = entries.size();
     for (std::size_t i = entries.size(); i-- > 0;) {
-        if (entries[i].kind == EntryKind::Tool && !entries[i].tool.output.empty()) {
+        if (entries[i].kind == EntryKind::Tool &&
+            (!entries[i].tool.output.empty() || entries[i].tool.diff != nullptr)) {
             hinted = i;
             break;
         }

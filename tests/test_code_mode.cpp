@@ -134,7 +134,7 @@ TEST_CASE("CodeMode: tres pasos y todo_write, con sus entradas y tareas", "[code
     CHECK(h.finished == std::vector<std::optional<std::string>>{std::nullopt});
     CHECK(h.mode->state() == LoopState::Idle);
     CHECK(h.mode->status().activity.empty());
-    CHECK(h.mode->status().mode == "Solo lectura");
+    CHECK(h.mode->status().mode == "Preguntar");
     CHECK(h.mode->status().model == "modelo-de-prueba");
     CHECK(valid_history(h.mode->history()));
 
@@ -509,10 +509,15 @@ TEST_CASE("code_status: modo, actividad y modelo", "[code_mode]") {
     CHECK(code_activity(LoopState::Running, "glob") == "Buscando…");
     CHECK(code_activity(LoopState::Running, "grep") == "Buscando…");
     CHECK(code_activity(LoopState::Running, "todo_write") == "Anotando tareas…");
+    CHECK(code_activity(LoopState::Running, "edit") == "Editando…");
+    CHECK(code_activity(LoopState::Running, "write") == "Escribiendo…");
+    CHECK(code_activity(LoopState::AwaitingApproval, "edit") == "Esperando aprobación…");
     CHECK(code_activity(LoopState::Running, "otra") == "Ejecutando…");
     const chatbot::cli::CodeStatus status =
-        chatbot::cli::code_status(LoopState::Running, "read", "m1");
-    CHECK(status.mode == "Solo lectura");
+        chatbot::cli::code_status(chatbot::code::PermissionMode::NoQuestions, LoopState::Running,
+                                  "read", "m1");
+    CHECK(status.mode == "Sin preguntar");
+    CHECK(status.warn);
     CHECK(status.activity == "Leyendo…");
     CHECK(status.model == "m1");
 }
@@ -564,12 +569,12 @@ TEST_CASE("CodeMode::submit: /ayuda deja las teclas y los comandos del modo cód
     CHECK(text == chatbot::cli::code_help_text());
     CHECK(text.find("Ctrl+O · abre o cierra la salida completa de la última herramienta") !=
           std::string::npos);
-    for (const char* shown : {"/model [proveedor] [modelo]", "/clear", "/ayuda", "Esc", "Ctrl+T",
+    for (const char* shown : {"/model [proveedor] [modelo]", "/clear", "/permisos", "/deshacer", "/ayuda", "Shift+Tab", "Esc", "Ctrl+T",
                               "F2", "PgUp/PgDn", "Ctrl+C", "Alt+Enter"}) {
         INFO(shown);
         CHECK(text.find(shown) != std::string::npos);
     }
-    for (const char* hidden : {"Shift+Tab", "/buscar", "/copiar", "/guardar", "/exportar"}) {
+    for (const char* hidden : {"/buscar", "/copiar", "/guardar", "/exportar"}) {
         INFO(hidden);
         CHECK(text.find(hidden) == std::string::npos);
     }
@@ -638,4 +643,161 @@ TEST_CASE("CodeMode::submit: un comando del chat va al modelo como texto",
     CHECK(h.entries().back().text == "No busco en la web.");
     // Caja vacía: nada.
     CHECK(h.mode->submit("  ").type == chatbot::cli::SubmitOutcome::Type::Ignored);
+}
+
+// --- Cambios de archivos ---
+
+namespace {
+
+using chatbot::cli::DiffRow;
+
+chatbot::code::PreparedChange change(std::string before, std::string after) {
+    return {.path = {}, .shown = "a.txt", .creates = before.empty(),
+            .diff = chatbot::code::diff_text(std::move(before), std::move(after))};
+}
+
+std::vector<std::string> texts(const chatbot::code::PreparedChange& change,
+                               const std::vector<std::string>& secrets = {}) {
+    std::vector<std::string> out;
+    const auto rows = chatbot::cli::diff_rows(change, secrets);
+    for (const DiffRow& row : *rows) {
+        out.push_back(row.text);
+    }
+    return out;
+}
+
+chatbot_test::Call edit_a(const std::string& before, const std::string& after) {
+    return {"edit",
+            nlohmann::json{{"path", "a.txt"}, {"old_string", before}, {"new_string", after}}.dump()};
+}
+
+std::string last_notice(const chatbot_test::CodeModeHarness& h) {
+    return h.entries().back().kind == EntryKind::Notice ? h.entries().back().text : std::string{};
+}
+
+} // namespace
+
+TEST_CASE("diff_rows enseña lo que no se ve y tapa las keys", "[code_mode][diff]") {
+    CHECK(texts(change("", "a\x1b[31m\tb\n\xE2\x80\xAEz\xFF\n")) ==
+          std::vector<std::string>{"a\\x1B[31m    b", "\\u202Ez\\xFF"});
+    CHECK(texts(change("", "k=sk-clave-secreta-de-prueba\n"), {"sk-clave-secreta-de-prueba"}) ==
+          std::vector<std::string>{"k=[key oculta]"});
+    // El '\r' solo se enseña si cambia.
+    CHECK(texts(change("a\r\n", "b\r\n")) == std::vector<std::string>{"a", "b"});
+    CHECK(texts(change("a\r\n", "a\n")) == std::vector<std::string>{"a\\r", "a"});
+    CHECK(texts(change("a\n", "a")) ==
+          std::vector<std::string>{"a", "a", "(sin salto de línea al final)"});
+    CHECK(chatbot::cli::change_counts(change("a\n", "b\n")) == "+1 −1");
+    CHECK(chatbot::cli::change_counts(change("", "b\nc\n")) == "+2");
+}
+
+TEST_CASE("CodeMode: todo_write seguidos son un solo bloque", "[code_mode]") {
+    chatbot_test::CodeModeHarness h;
+    const auto todo = [](const std::string& status) {
+        return chatbot_test::Call{
+            "todo_write", R"({"todos":[{"content":"uno","active_form":"haciendo","status":")" +
+                              status + R"("}]})"};
+    };
+    h.fakes.responses = {chatbot_test::calls({todo("pending"), todo("in_progress")}),
+                                chatbot_test::calls({todo("completed")}),
+                                chatbot_test::calls({{"read", R"({"path":"a.txt"})"}}),
+                                chatbot_test::calls({todo("completed")}),
+                                chatbot_test::answer("Listo.")};
+    h.start();
+    h.run_turn("hazlo");
+    std::vector<std::string> tools;
+    for (const chatbot::cli::Entry& entry : h.entries()) {
+        if (entry.kind == EntryKind::Tool) {
+            CHECK(entry.tool.state == chatbot::cli::ToolState::Done);
+            tools.push_back(entry.tool.summary);
+        }
+    }
+    CHECK(tools == std::vector<std::string>{"Tareas", "Leer a.txt", "Tareas"});
+}
+
+TEST_CASE("CodeMode: el aviso de read sale en español; el modelo lo recibe en inglés",
+          "[code_mode]") {
+    chatbot_test::CodeModeHarness h;
+    h.fakes.responses = {
+        chatbot_test::calls({{"read", R"({"path":"a.txt","limit":1})"}}),
+        chatbot_test::answer("Listo.")};
+    h.start();
+    h.run_turn("lee");
+    bool found = false;
+    for (const chatbot::cli::Entry& entry : h.entries()) {
+        found = found || entry.tool.output.ends_with("\n(Líneas 1–1 de 2)");
+    }
+    CHECK(found);
+    CHECK(h.mode->history()[3].content.find("(Showing lines 1-1 of 2.") != std::string::npos);
+}
+
+TEST_CASE("CodeMode: /deshacer", "[code_mode][comandos]") {
+    using Type = chatbot::cli::SubmitOutcome::Type;
+    chatbot_test::CodeModeHarness h;
+    h.initial_mode = chatbot::code::PermissionMode::AcceptEdits;
+    h.fakes.responses = {
+        chatbot_test::calls({{"read", R"({"path":"a.txt"})"}, edit_a("alfa", "uno"),
+                             {"write", R"({"path":"c.txt","content":"c"})"}}),
+        chatbot_test::answer("Listo.")};
+    h.start();
+    CHECK(h.mode->submit("/deshacer").status == "No hay cambios que deshacer.");
+    CHECK(h.mode->submit("/deshacer ya").status == chatbot::cli::kUndoUsage);
+    h.run_turn("edita");
+    chatbot_test::write_file(h.project / "c.txt", "mío");
+    CHECK(h.mode->submit("/deshacer").type == Type::Done);
+    CHECK(last_notice(h) == "Cambios del último turno:\n  restaurado a.txt\n  sin tocar c.txt: "
+                            "cambió después de la edición");
+    CHECK(h.mode->submit("/deshacer").type == Type::Status);
+}
+
+TEST_CASE("CodeMode: /permisos muestra las reglas y quita las locales", "[code_mode][comandos]") {
+    using Type = chatbot::cli::SubmitOutcome::Type;
+    chatbot_test::CodeModeHarness h;
+    std::filesystem::create_directories(h.project / ".moss");
+    chatbot_test::write_file(
+        h.project / ".moss" / "settings.json",
+        R"json({"permissions": {"allow": ["edit(src/**)"], "deny": ["read(.env)"]}})json");
+    chatbot_test::write_file(
+        h.project / ".moss" / "settings.local.json",
+        R"json({"permissions": {"allow": ["edit(docs/**)", "bash(ls)"]}, "otra": 1})json");
+    h.start();
+    REQUIRE(h.mode->question().has_value());
+    CHECK_FALSE(h.mode->send("hola")); // Primero la pregunta.
+    h.mode->answer(chatbot::cli::ApprovalKey::Yes);
+
+    CHECK(h.mode->submit("/permisos").type == Type::Done);
+    const std::string text = last_notice(h);
+    INFO(text);
+    CHECK(text.starts_with("Modo: Preguntar (Shift+Tab lo cambia)\nReglas:"));
+    CHECK(text.find("\n  permitir edit(src/**) · .moss/settings.json\n") != std::string::npos);
+    CHECK(text.find("\n  negar read(.env) · .moss/settings.json\n") != std::string::npos);
+    CHECK(text.find("\n  1. permitir edit(docs/**) · .moss/settings.local.json\n") !=
+          std::string::npos);
+    CHECK(text.find("2. permitir bash(ls) · .moss/settings.local.json · sin efecto") !=
+          std::string::npos);
+
+    CHECK(h.mode->submit("/permisos quitar 3").type == Type::Status);
+    CHECK(h.mode->submit("/permisos quitar").status == chatbot::cli::kPermissionsUsage);
+    CHECK(h.mode->submit("/permisos quitar 1").type == Type::Done);
+    CHECK(last_notice(h).starts_with("Se quitó edit(docs/**)"));
+    CHECK(h.mode->submit("/permisos quitar 2").type == Type::Status);
+    CHECK(h.mode->clear());
+    CHECK_FALSE(h.mode->question().has_value()); // Lo que queda ya estaba aceptado.
+}
+
+TEST_CASE("CodeMode: /clear conserva el modo", "[code_mode][comandos]") {
+    chatbot_test::CodeModeHarness h;
+    h.start();
+    h.mode->next_mode();
+    CHECK(h.mode->clear());
+    CHECK(h.mode->status().mode == "Aceptar ediciones");
+    h.initial_mode = chatbot::code::PermissionMode::NoQuestions;
+    h.start();
+    h.mode->next_mode();
+    CHECK(h.mode->status().mode == "Preguntar");
+    CHECK(h.mode->clear());
+    for (int i = 0; i < 3; ++i) {
+        h.mode->next_mode();
+    }
+    CHECK(h.mode->status().mode == "Sin preguntar");
 }

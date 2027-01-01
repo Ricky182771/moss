@@ -57,10 +57,10 @@ struct CodeEnvironment {
 /// CHATBOT_BUILD_CODE=OFF dice "Moss Code no está incluido en esta compilación." y devuelve 69.
 [[nodiscard]] int run_code_command(const CommandLine& line);
 
-/// moss code [carpeta] sin -p: la pantalla de Moss Code (code_screen.cpp, en el ejecutable moss).
+/// moss code sin -p: la pantalla de Moss Code (code_screen.cpp, en el ejecutable moss).
 /// Errores de arranque por stderr antes de abrirla (salida 1); al cerrarla, 0. Con
 /// CHATBOT_BUILD_CODE=OFF, lo mismo que run_code_command (69).
-[[nodiscard]] int run_code_screen(const std::string& folder);
+[[nodiscard]] int run_code_screen(const CommandLine& line);
 
 } // namespace chatbot::cli
 
