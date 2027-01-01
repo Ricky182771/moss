@@ -44,13 +44,14 @@ connect() {
          -o "ControlPath=$STATE/%C" -o ControlPersist=120 -o ServerAliveInterval=30)
 }
 
-remote() { "${SSH[@]}" "$HOST" "cd $(printf %q "$DIR") && $1" < /dev/null; }
+# 9>&-: la conexión que ssh deja abierta no se queda con el candado.
+remote() { "${SSH[@]}" "$HOST" "cd $(printf %q "$DIR") && $1" < /dev/null 9>&-; }
 
 sync_tree() {
     # Por contenido y sin conservar fechas: un archivo que cambió pero trae fecha vieja (otra rama,
     # otro árbol) no haría que Ninja recompilara.
     rsync -rlp --checksum --delete --exclude=/.git --exclude='/build*/' --filter=':- .gitignore' \
-        -e "$(printf '%q ' "${SSH[@]}")" "$ROOT/" "$HOST:$DIR/"
+        -e "$(printf '%q ' "${SSH[@]}")" "$ROOT/" "$HOST:$DIR/" 9>&-
 }
 
 flags() {
