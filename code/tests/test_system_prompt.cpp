@@ -116,12 +116,15 @@ TEST_CASE("system prompt: el texto fijo está embebido y nombra las herramientas
     const std::string_view fixed = chatbot::code::fixed_system_prompt();
     REQUIRE_FALSE(fixed.empty());
     CHECK(contains(fixed, "Moss Code"));
-    CHECK(contains(fixed, "read-only"));
+    CHECK(contains(fixed, "You cannot run commands"));
     CHECK(contains(fixed, "Spanish"));
     CHECK_FALSE(contains(fixed, "\r"));
     const auto specs = chatbot::code::ToolRegistry::standard().specs();
-    REQUIRE(specs.size() == 4);
+    REQUIRE(specs.size() == 7);
     for (const auto& spec : specs) {
+        if (spec.name == "exit_plan_mode") {
+            continue; // La nombra el bloque del modo Plan.
+        }
         INFO(spec.name);
         CHECK(contains(fixed, "`" + spec.name + "`"));
     }

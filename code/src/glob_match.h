@@ -25,6 +25,9 @@ public:
     /// ignore_case: Windows. Nunca falla (un patrón raro es literal).
     GlobPattern(std::string_view pattern, bool ignore_case);
 
+    /// false si el patrón se pasa de un tope: no coincide con nada o le faltan variantes.
+    [[nodiscard]] bool complete() const { return usable_ && complete_; }
+
     /// Compara con path (relativa, con '/'). Un patrón sin '/' se compara con el nombre del
     /// archivo (lo que sigue al último '/') a cualquier profundidad; con '/', con toda la ruta.
     [[nodiscard]] bool matches(std::string_view path) const;
@@ -50,6 +53,7 @@ private:
     bool whole_path_ = false;       ///< El patrón tiene '/'.
     bool ignore_case_ = false;
     bool usable_ = true;
+    bool complete_ = true;
 };
 
 /// Atajo para pruebas y usos sueltos: GlobPattern(pattern, ignore_case).matches(path).

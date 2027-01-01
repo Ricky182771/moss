@@ -1,3 +1,4 @@
+#include "edit_text.h"
 #include "output_cap.h"
 #include "tool_internal.h"
 
@@ -18,9 +19,6 @@ using json = nlohmann::json;
 
 constexpr std::int64_t kDefaultLimit = 2000;
 constexpr std::size_t kMaxLineChars = 2000;
-/// Más grande que esto no se lee: con grep se encuentra lo que importa.
-constexpr std::size_t kMaxReadBytes = 10 * 1024 * 1024;
-
 constexpr std::string_view kDescription =
     "Reads a text file from the project. Returns up to 2000 lines starting at offset (1 = first "
     "line), numbered like `cat -n`. Lines longer than 2000 characters are truncated. Use offset "
@@ -59,7 +57,7 @@ ToolResult run_read(const json& arguments, ToolContext& context) {
         return path_error_result(*error);
     }
     const std::filesystem::path& path = std::get<std::filesystem::path>(resolved);
-    const ReadResult read = context.root.read_file(path, kMaxReadBytes);
+    const ReadResult read = context.root.read_file(path, kMaxFileBytes);
     if (const auto* error = std::get_if<PathError>(&read)) {
         return path_error_result(*error);
     }
@@ -109,7 +107,7 @@ ToolResult run_read(const json& arguments, ToolContext& context) {
     for (std::size_t number = first; number <= last; ++number) {
         text += numbered(number);
         text += '\t';
-        text += shown_line(lines[number - 1], kMaxLineChars);
+        text += shown_line(hide_secrets(std::string{lines[number - 1]}, context.secrets), kMaxLineChars);
         text += '\n';
     }
     std::string display = lines_es(last - first + 1);

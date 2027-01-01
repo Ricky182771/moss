@@ -61,9 +61,10 @@ struct ToolFixture {
         return registry.execute(name, arguments, context);
     }
 
-    /// Escribe proy/<name> y devuelve su ruta.
+    /// Escribe proy/<name> (y crea sus carpetas) y devuelve su ruta.
     fs::path file(const std::string& name, const std::string& text) {
         const fs::path path = project.proy / project_root_test::from_utf8(name);
+        fs::create_directories(path.parent_path());
         project_root_test::write_file(path, text);
         return path;
     }

@@ -146,3 +146,17 @@ TEST_CASE("línea de comandos: mensajes y ayuda", "[addons][lanzador]") {
           std::string::npos);
     CHECK(windows.find("moss code [carpeta] -p <texto>") != std::string::npos);
 }
+
+TEST_CASE("línea de comandos: --modo y --sin-preguntar", "[lanzador][code]") {
+    using Kind = CommandLine::Kind;
+    CHECK(parse_command_line({"code"}).mode.empty());
+    CHECK(parse_command_line({"code", "--modo", "plan", "-p", "x"}).mode == "plan");
+    CHECK(parse_command_line({"code", "--sin-preguntar", "/tmp/p"}).no_questions);
+    for (const std::vector<std::string>& args :
+         {std::vector<std::string>{"code", "--modo"}, {"code", "--modo", "todo"},
+          {"code", "--modo", "sin-preguntar"}, {"code", "--modo", "plan", "--modo", "plan"},
+          {"code", "--modo", "plan", "--sin-preguntar"},
+          {"code", "--sin-preguntar", "--modo", "preguntar"}}) {
+        CHECK(parse_command_line(args).kind == Kind::Usage);
+    }
+}

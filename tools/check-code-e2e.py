@@ -5,11 +5,12 @@ Uso: python3 -I tools/check-code-e2e.py <ruta a moss>     (en Windows: python -I
 
 Por cada guion de tests/data/fake-llm/code-*.json arranca tools/fake-llm.py en un
 puerto libre de 127.0.0.1 (con --require-reasoning-replay y --log-requests) y corre
-`moss code tests/data/code-project -p ...` con un entorno aislado: sin las CHAT_* de
+`moss code <copia temporal de tests/data/code-project> -p ...` con un entorno aislado: sin las CHAT_* de
 quien lo corre, con la configuracion de Moss en una carpeta temporal (una copia de moss
 con moss.portable, igual en Linux y en Windows, donde la carpeta de AppData no sale del
 entorno) y sin proxy. Comprueba el codigo de salida, stdout (solo la respuesta final),
-las lineas de stderr y las peticiones que recibio el servidor. No depende de git ni de rg.
+las lineas de stderr, las peticiones que recibio el servidor y los archivos de la copia,
+byte por byte: solo cambia lo que dice el caso. No depende de git ni de rg.
 Solo biblioteca estandar.
 """
 import json
@@ -29,6 +30,10 @@ KEY = "ci-sin-key-real"
 MARK = "● "  # La marca de cada herramienta en stderr.
 WINDOWS = os.name == "nt"
 LIMIT = 120  # Segundos para que moss termine.
+
+READ_TOOLS = ["glob", "grep", "read", "todo_write"]
+TOOLS = sorted(READ_TOOLS + ["edit", "write"])
+EDITED = (PROJECT / "src" / "util.cpp").read_bytes().replace(b"GRILLO-4410", b"GRILLO-5521")
 
 CASES = [
     {
@@ -60,6 +65,81 @@ CASES = [
         "stderr_not": [MARK + "Buscar \"GRILLO"],
         "requests": 2,
         "tool_has": ["README.md"],  # El de read no se manda: el limite corta antes de la 3a peticion.
+    },
+    {
+        "script": "code-editar.json",
+        "prompt": "Cambia la marca",
+        "args": ["--sin-preguntar"],
+        "exit": 0,
+        "stdout": "Cambié la marca.\n",
+        "stderr_has": [MARK + "Leer src/util.cpp", MARK + "Editar src/util.cpp (+1 −1)"],
+        "stderr_not": ["[error]"],
+        "requests": 3,
+        "tool_has": ["GRILLO-4410", "Edited src/util.cpp"],
+        "files": {"src/util.cpp": EDITED},
+    },
+    {
+        "script": "code-crear.json",
+        "prompt": "Crea las notas",
+        "args": ["--modo", "aceptar"],
+        "exit": 0,
+        "stdout": "Creé las notas.\n",
+        "stderr_has": [MARK + "Escribir docs/notas/nueva.md (+3)"],
+        "requests": 2,
+        "tool_has": ["Created docs/notas/nueva.md"],
+        "files": {"docs/notas/nueva.md": "# Notas\n\nÑandú.\n".encode()},
+    },
+    {  # Lo mismo sin permiso: se rechaza y el modelo recibe el motivo.
+        "script": "code-editar.json",
+        "prompt": "Cambia la marca",
+        "exit": 0,
+        "stdout": "Cambié la marca.\n",  # Lo dice el guion, que no lee el rechazo.
+        "stderr_has": [MARK + "Editar src/util.cpp\n", "[error] Necesita aprobación"],
+        "requests": 3,
+        "tool_has": ["GRILLO-4410", "needs the user's approval"],
+    },
+    {
+        "script": "code-editar-sin-leer.json",
+        "prompt": "Cambia la marca",
+        "args": ["--sin-preguntar"],
+        "exit": 0,
+        "stdout": "Ya quedó.\n",
+        "stderr_has": ["[error] Falta leerlo primero", MARK + "Editar src/util.cpp (+1 −1)"],
+        "requests": 4,
+        "tool_has": ["Read the file first", "GRILLO-4410", "Edited src/util.cpp"],
+        "files": {"src/util.cpp": EDITED},
+    },
+    {
+        "script": "code-protegido.json",
+        "prompt": "Escribe donde no se puede",
+        "args": ["--sin-preguntar"],
+        "project": {".git/config": b"[core]\n"},
+        "exit": 0,
+        "stdout": "No pude.\n",
+        "stderr_has": ["[error]"],
+        "requests": 2,
+        "tool_has": ["Path is protected", "Path is protected", "Path is outside the project"],
+    },
+    {
+        "script": "code-editar.json",
+        "prompt": "Cambia la marca",
+        "args": ["--modo", "plan"],
+        "exit": 0,
+        "stdout": "Cambié la marca.\n",
+        "stderr_has": ["[error] En modo Plan no se cambia nada"],
+        "requests": 3,
+        "tools": READ_TOOLS,
+        "tool_has": ["GRILLO-4410", "Plan mode is on"],
+    },
+    {  # Las reglas que permiten, sin aceptar, se ignoran.
+        "script": "code-editar.json",
+        "prompt": "Cambia la marca",
+        "project": {".moss/settings.json": b'{"permissions": {"allow": ["edit"]}}\n'},
+        "exit": 0,
+        "stdout": "Cambié la marca.\n",
+        "stderr_has": ["Aviso: las reglas allow de .moss/ se ignoran", "[error] Necesita aprobación"],
+        "requests": 3,
+        "tool_has": ["GRILLO-4410", "needs the user's approval"],
     },
 ]
 
@@ -123,6 +203,10 @@ def text_of(data):
     return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
 
 
+def files_in(folder):
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
 def check_log(case, log):
     lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
     for i, line in enumerate(lines):
@@ -133,7 +217,7 @@ def check_log(case, log):
     if len(reqs) != case["requests"]:
         raise Fail("el servidor recibio %d peticiones, se esperaban %d" % (len(reqs), case["requests"]))
     names = sorted(t.get("function", {}).get("name") for t in reqs[0].get("tools") or [])
-    if names != ["glob", "grep", "read", "todo_write"]:
+    if names != case.get("tools", TOOLS):
         raise Fail("la primera peticion trae las herramientas %s" % names)
     system = [m for m in reqs[0]["messages"] if m.get("role") == "system"]
     if len(system) != 1 or "AGENTS.md" not in system[0]["content"] \
@@ -166,6 +250,12 @@ def run_case(moss, case):
         (bin_dir / "moss.portable").touch()
         if "config" in case:
             (bin_dir / "datos" / "config.json").write_text(json.dumps(case["config"]), encoding="utf-8")
+        project = work / "proyecto"
+        shutil.copytree(PROJECT, project)
+        for name, data in case.get("project", {}).items():
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_bytes(data)
+        expected = {**files_in(project), **case.get("files", {})}
         log = work / "peticiones.jsonl"
         server_err = work / "fake-llm.err"
         with open(server_err, "wb") as err:
@@ -176,8 +266,8 @@ def run_case(moss, case):
                 env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err)
         wait_for_server(server, port, server_err)
         try:
-            done = subprocess.run([str(bin_dir / Path(moss).name), "code", str(PROJECT), "-p", case["prompt"]],
-                                  env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=LIMIT)
+            done = subprocess.run([str(bin_dir / Path(moss).name), "code", str(project), "-p", case["prompt"]]
+                                  + case.get("args", []), env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=LIMIT)
         except subprocess.TimeoutExpired:
             raise Fail("moss no termino en %d s" % LIMIT)
         out, err = text_of(done.stdout), text_of(done.stderr)
@@ -192,6 +282,10 @@ def run_case(moss, case):
             if unwanted in err:
                 raise Fail("stderr no deberia traer %r. stderr:\n%s" % (unwanted, err))
         check_log(case, log)
+        found = files_in(project)
+        changed = sorted(n for n in expected.keys() | found.keys() if expected.get(n) != found.get(n))
+        if changed or (work / "fuera.txt").exists():
+            raise Fail("los archivos no quedaron como se esperaba: %s" % (changed or "../fuera.txt"))
     finally:
         if server is not None:
             stop(server)
@@ -205,13 +299,17 @@ def main():
     if not moss.is_file():
         print("FALLO: no existe %s" % moss)
         return 1
+    original = files_in(PROJECT)
     for case in CASES:
-        print("== guion: %s" % case["script"], flush=True)
+        print("== guion: %s %s" % (case["script"], " ".join(case.get("args", []))), flush=True)
         try:
             run_case(moss.resolve(), case)
         except Fail as e:
             print("FALLO: %s" % e)
             return 1
+    if files_in(PROJECT) != original:
+        print("FALLO: cambio %s, que solo se copia" % PROJECT)
+        return 1
     print("OK")
     return 0
 

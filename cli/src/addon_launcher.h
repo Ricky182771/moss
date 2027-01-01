@@ -26,7 +26,7 @@ struct CommandLine {
         Help,      ///< --help o -h.
         Version,   ///< --version: "moss X.Y.Z", sin leer configuración.
         Addon,     ///< moss <addon> [argumentos].
-        Code,      ///< moss code [carpeta] [-p texto]: Moss Code (folder y prompt).
+        Code,      ///< moss code: Moss Code (folder, prompt, mode y no_questions).
         Usage,     ///< Otra cosa: problem dice qué.
     };
     Kind kind = Kind::Interface;
@@ -35,6 +35,9 @@ struct CommandLine {
     std::string problem;                              ///< Solo con Usage.
     std::string folder;                               ///< Solo con Code: vacía, la actual.
     std::optional<std::string> prompt;                ///< Solo con Code: el texto de -p.
+    /// Solo con Code: el de --modo ("preguntar", "aceptar" o "plan"); vacío, preguntar.
+    std::string mode;
+    bool no_questions = false; ///< Solo con Code: --sin-preguntar (nunca junto con --modo).
 };
 
 /// Interpreta los argumentos (sin argv[0]). Solo los nombres del registro

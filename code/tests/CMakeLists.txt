@@ -1,15 +1,21 @@
 # Pruebas de chatbot_code, sin red. Usan los helpers de tests/.
 add_executable(chatbot_code_tests
+    test_change_tools.cpp
     test_code_limits.cpp
     test_code_session.cpp
+    test_diff.cpp
+    test_edit_text.cpp
     test_glob_match.cpp
     test_glob_tool.cpp
     test_grep_tool.cpp
     test_output_cap.cpp
+    test_permissions.cpp
     test_project_root.cpp
+    test_project_root_write.cpp
     test_read_tool.cpp
     test_system_prompt.cpp
     test_tool_registry.cpp
+    test_undo.cpp
     test_todo_write_tool.cpp
     test_tool_schema.cpp)
 # Uniones y enlaces simbólicos creados con Win32: solo en Windows.

@@ -42,7 +42,9 @@ using chatbot::code::CodeSession;
 using chatbot::code::CodeSessionEnvironment;
 using chatbot::code::LoopState;
 using chatbot::code::Permission;
+using chatbot::code::PendingApproval;
 using chatbot::code::PermissionEngine;
+using chatbot::code::PermissionMode;
 using chatbot::code::ProjectInstructions;
 using chatbot::code::TodoItem;
 using chatbot::code::TodoStatus;
@@ -55,6 +57,7 @@ using chatbot::code::ToolStatus;
 using chatbot::code::TurnEnd;
 using chatbot::code::TurnOutcome;
 using chatbot::code::ApprovalDecision;
+using chatbot::code::ApprovalKind;
 using chatbot_test::kThreadTimeout;
 using json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
@@ -226,6 +229,9 @@ struct Options {
     bool interactive = true;
     std::vector<std::string> secrets{};
     bool with_read = false; ///< Agrega la herramienta read de verdad.
+    /// Las herramientas y la decisión de verdad (con este motor), en lugar de las falsas.
+    std::optional<PermissionEngine> standard{};
+    PermissionMode mode = PermissionMode::Ask;
 };
 
 /// Un cliente sobre un GatedTransport nuevo; transport apunta a él mientras viva el cliente.
@@ -270,11 +276,13 @@ struct Harness {
             CodeSessionEnvironment{
                 .root = project_root_test::open_root(project.proy, {project.moss}),
                 .client = make_client(transport),
-                .registry = ToolRegistry{std::move(tools)},
+                .registry = options.standard ? ToolRegistry::standard()
+                                             : ToolRegistry{std::move(tools)},
                 .prompt_options = no_git_options(),
                 .secrets = options.secrets,
                 .limits = options.limits,
-                .permissions = PermissionEngine{options.rule},
+                .permissions = options.standard.value_or(PermissionEngine{options.rule}),
+                .mode = options.mode,
                 .interactive = options.interactive,
             },
             [this](CodeSession::Task task) { queue.post(std::move(task)); }, observer());
@@ -437,7 +445,8 @@ TEST_CASE("code session: respuesta de solo texto, con las instrucciones y las he
     const std::vector<Message>& history = harness.session->history();
     REQUIRE(history.size() == 3);
     CHECK(history[0].role == Role::System);
-    CHECK(history[0].content == harness.session->instructions().text);
+    CHECK(history[0].content.starts_with(harness.session->instructions().text));
+    CHECK(history[0].content.find("# Permission mode\n\nAsk: ") != std::string::npos);
     CHECK(history[0].content.find("Usa tabuladores.") != std::string::npos);
     CHECK(history[1].content == "hola");
     CHECK(history[2].role == Role::Assistant);
@@ -447,7 +456,7 @@ TEST_CASE("code session: respuesta de solo texto, con las instrucciones y las he
     CHECK(body["tool_choice"] == "auto");
     REQUIRE(body["tools"].size() == 4);
     CHECK(body["tools"][0]["function"]["name"] == "count");
-    CHECK(body["messages"][0]["content"] == harness.session->instructions().text);
+    CHECK(body["messages"][0]["content"] == history[0].content);
 
     CHECK(harness.texts == std::vector<std::string>{"Hola."});
     CHECK(harness.states ==
@@ -610,10 +619,11 @@ TEST_CASE("code session: cancelar esperando aprobación termina el turno ya",
     REQUIRE(harness.session->send("corre"));
     REQUIRE(harness.drain_until(
         [&] { return harness.session->state() == LoopState::AwaitingApproval; }));
-    const std::optional<ToolCallInfo> pending = harness.session->pending_approval();
+    const std::optional<PendingApproval> pending = harness.session->pending_approval();
     REQUIRE(pending.has_value());
-    CHECK(pending->id == "c1");
-    CHECK(pending->name == "count");
+    CHECK(pending->kind == ApprovalKind::Other);
+    CHECK(pending->call.id == "c1");
+    CHECK(pending->call.name == "count");
 
     harness.session->cancel();
     CHECK_FALSE(harness.session->busy());
@@ -851,12 +861,12 @@ TEST_CASE("code session: preguntar, permitir y permitir siempre", "[code_session
     REQUIRE(harness.session->send("cuenta"));
     const auto awaiting = [&] { return harness.session->state() == LoopState::AwaitingApproval; };
     REQUIRE(harness.drain_until(awaiting));
-    CHECK(harness.session->pending_approval()->id == "c1");
+    CHECK(harness.session->pending_approval()->call.id == "c1");
     CHECK(harness.probe->counted().empty());
     REQUIRE(harness.session->respond_approval(ApprovalDecision::Allow));
 
     REQUIRE(harness.drain_until(awaiting));
-    CHECK(harness.session->pending_approval()->id == "c2");
+    CHECK(harness.session->pending_approval()->call.id == "c2");
     REQUIRE(harness.session->respond_approval(ApprovalDecision::AllowAlways));
 
     REQUIRE(harness.wait_turn(0)); // c3 ya no pregunta.
@@ -898,13 +908,12 @@ TEST_CASE("code session: Deny y el modo sin interfaz rechazan sin preguntar",
         options.rule = [](std::string_view name, std::string_view) {
             return name == "count" ? Permission::Deny : Permission::Allow;
         };
-        expected = "The user rejected this action. Reason: A permission rule denies it.";
+        expected = "Denied.";
     }
     SECTION("sin interfaz, Ask se rechaza") {
         options.rule = [](std::string_view, std::string_view) { return Permission::Ask; };
         options.interactive = false;
-        expected = "The user rejected this action. Reason: It needs approval and nobody can "
-                   "approve it in non-interactive mode.";
+        expected = "Nobody can approve it.";
     }
     harness.open(options);
     harness.respond({calls_response({{"c1", "count", "{}"}}), answer_response("Entendido.")});
@@ -1128,4 +1137,371 @@ TEST_CASE("code session: set_client reemplaza los secretos que se ocultan",
     const std::string after = read_turn();
     CHECK(after.find("clave-nueva") == std::string::npos);
     CHECK(after.find("clave-vieja") != std::string::npos);
+}
+
+// ---- Editar con aprobación (las herramientas de verdad) ---------------------------------------
+
+namespace {
+
+/// Una sesión con las herramientas de verdad sobre un proyecto con a.txt ("uno\ndos\n").
+struct EditHarness : Harness {
+    std::filesystem::path file = project.proy / "a.txt";
+
+    explicit EditHarness(PermissionMode mode = PermissionMode::Ask, bool interactive = true,
+                         PermissionEngine engine = PermissionEngine{}) {
+        project_root_test::write_file(file, "uno\ndos\n");
+        Options options;
+        options.standard = std::move(engine);
+        options.mode = mode;
+        options.interactive = interactive;
+        open(options);
+    }
+
+    [[nodiscard]] std::string disk() const { return project_root_test::disk(file); }
+
+    void ask(const std::string& text = "edita") {
+        REQUIRE(session->send(text));
+        wait_question();
+    }
+    void wait_question() {
+        REQUIRE(drain_until([this] { return session->state() == LoopState::AwaitingApproval; }));
+    }
+    void finish_turn(TurnEnd reason = TurnEnd::Answered) {
+        REQUIRE(wait_turn(turns_seen));
+        ++turns_seen;
+        CHECK(turns.back().reason == reason);
+        CHECK(one_result_per_call(session->history()));
+    }
+    std::size_t turns_seen = 0;
+};
+
+std::string edit_args(const std::string& before, const std::string& after,
+                      const std::string& path = "a.txt") {
+    return json{{"path", path}, {"old_string", before}, {"new_string", after}}.dump();
+}
+
+std::string write_args(const std::string& path, const std::string& content) {
+    return json{{"path", path}, {"content", content}}.dump();
+}
+
+const std::string kReadA = R"({"path":"a.txt"})";
+const std::string kRejected = "The user rejected this action.";
+
+std::vector<std::string> tool_names(const json& body) {
+    std::vector<std::string> names;
+    for (const json& tool : body["tools"]) {
+        names.push_back(tool["function"]["name"].get<std::string>());
+    }
+    return names;
+}
+
+} // namespace
+
+TEST_CASE("editar: la pregunta enseña lo que se aplica", "[code_session][editar]") {
+    EditHarness h;
+    h.respond({calls_response({{"c1", "read", kReadA}, {"c2", "edit", edit_args("dos", "tres")}}),
+               calls_response({{"c3", "write", write_args("n/b.txt", "nuevo\n")}}),
+               answer_response("Listo.")});
+    h.ask();
+    std::optional<PendingApproval> pending = h.session->pending_approval();
+    REQUIRE(pending.has_value());
+    CHECK(pending->kind == ApprovalKind::Edit);
+    CHECK(pending->call.id == "c2");
+    REQUIRE(pending->change != nullptr);
+    CHECK(pending->change->shown == "a.txt");
+    CHECK(*pending->change->diff.after == "uno\ntres\n");
+    CHECK(h.disk() == "uno\ndos\n"); // Nada se escribe antes de la respuesta.
+    CHECK_FALSE(h.session->set_mode(PermissionMode::AcceptEdits));
+    REQUIRE(h.session->respond_approval(ApprovalDecision::Allow));
+
+    h.wait_question();
+    CHECK(h.disk() == "uno\ntres\n");
+    pending = h.session->pending_approval();
+    CHECK(pending->kind == ApprovalKind::Create);
+    CHECK_FALSE(std::filesystem::exists(h.project.proy / "n"));
+    REQUIRE(h.session->respond_approval(ApprovalDecision::Allow));
+    h.finish_turn();
+    CHECK(project_root_test::disk(h.project.proy / "n" / "b.txt") == "nuevo\n");
+    CHECK(h.tool_contents()[2] == "Created n/b.txt (1 lines). New folders: n/");
+    CHECK(h.session->mode() == PermissionMode::Ask);
+}
+
+TEST_CASE("editar: rechazar, con y sin motivo, no escribe nada", "[code_session][editar]") {
+    EditHarness h;
+    std::string reason;
+    std::string expected = kRejected;
+    SECTION("sin motivo") {}
+    SECTION("con motivo") {
+        reason = "usa cuatro";
+        expected += " Reason: usa cuatro";
+    }
+    h.respond({calls_response({{"c1", "read", kReadA}, {"c2", "edit", edit_args("dos", "tres")}}),
+               answer_response("Bien.")});
+    h.ask();
+    REQUIRE(h.session->respond_approval(ApprovalDecision::Reject, reason));
+    h.finish_turn();
+    CHECK(h.tool_contents()[1] == expected);
+    CHECK(h.disk() == "uno\ndos\n");
+}
+
+TEST_CASE("editar: tres ediciones y la segunda rechazada", "[code_session][editar]") {
+    EditHarness h;
+    h.respond({calls_response({{"c0", "read", kReadA},
+                               {"c1", "edit", edit_args("uno", "1")},
+                               {"c2", "edit", edit_args("dos", "2")},
+                               {"c3", "edit", edit_args("1\n", "1\n1.5\n")}}),
+               answer_response("Listo.")});
+    h.ask();
+    REQUIRE(h.session->respond_approval(ApprovalDecision::Allow));
+    h.wait_question();
+    REQUIRE(h.session->respond_approval(ApprovalDecision::Reject));
+    h.wait_question(); // La tercera se preparó sobre lo que dejó la primera.
+    REQUIRE(h.session->respond_approval(ApprovalDecision::Allow));
+    h.finish_turn();
+    CHECK(h.disk() == "1\n1.5\ndos\n");
+    CHECK(h.tool_contents()[2] == kRejected);
+}
+
+TEST_CASE("editar: sí y no preguntar más cambia el modo de la sesión", "[code_session][editar]") {
+    EditHarness h;
+    h.respond({calls_response({{"c0", "read", kReadA}, {"c1", "edit", edit_args("uno", "1")}}),
+               calls_response({{"c2", "edit", edit_args("dos", "2")}}), answer_response("Listo.")});
+    h.ask();
+    REQUIRE(h.session->respond_approval(ApprovalDecision::AllowAlways));
+    h.finish_turn();
+    CHECK(h.disk() == "1\n2\n");
+    CHECK(h.session->mode() == PermissionMode::AcceptEdits);
+    const std::string system = h.body(1)["messages"][0]["content"].get<std::string>();
+    CHECK(system.ends_with("without asking.\n"));
+    CHECK(h.session->permissions().settings().rules.empty());
+}
+
+TEST_CASE("editar: si preparar falla, el modelo lo recibe sin preguntar", "[code_session][editar]") {
+    EditHarness h;
+    h.respond({calls_response({{"c1", "edit", edit_args("dos", "tres")}}),
+               answer_response("Listo.")});
+    CHECK(h.run_turn("edita").reason == TurnEnd::Answered);
+    CHECK(h.tool_contents() == std::vector<std::string>{"Read the file first: a.txt"});
+    CHECK(std::count(h.states.begin(), h.states.end(), LoopState::AwaitingApproval) == 0);
+}
+
+TEST_CASE("editar: el archivo cambia durante la pregunta", "[code_session][editar]") {
+    EditHarness h;
+    h.respond({calls_response({{"c0", "read", kReadA}, {"c1", "edit", edit_args("uno", "1")}}),
+               answer_response("Listo.")});
+    h.ask();
+    project_root_test::write_file(h.file, "uno\nmío\n");
+    REQUIRE(h.session->respond_approval(ApprovalDecision::Allow));
+    h.finish_turn();
+    CHECK(h.disk() == "uno\nmío\n");
+    REQUIRE(h.results.size() == 2);
+    CHECK(h.results[1].second.is_error());
+    CHECK(h.results[1].second.change == nullptr);
+}
+
+TEST_CASE("editar: Esc en la pregunta, al preparar y al escribir", "[code_session][editar]") {
+    EditHarness h;
+    h.respond({calls_response({{"c0", "read", kReadA},
+                               {"c1", "edit", edit_args("uno", "1")},
+                               {"c2", "edit", edit_args("dos", "2")}})});
+    SECTION("en la pregunta") {
+        h.ask();
+        h.session->cancel();
+        h.finish_turn(TurnEnd::Cancelled);
+        CHECK(h.disk() == "uno\ndos\n");
+        CHECK(h.tool_contents()[1] == kRejected);
+        CHECK(h.tool_contents()[2] == kCancelled);
+    }
+    SECTION("al preparar") {
+        REQUIRE(h.session->send("edita"));
+        REQUIRE(h.drain_until([&] { return h.ready.size() == 2; })); // c1 se está preparando.
+        h.session->cancel();
+        h.finish_turn(TurnEnd::Cancelled);
+        CHECK(h.disk() == "uno\ndos\n");
+        CHECK(h.tool_contents()[1] == kCancelled);
+    }
+    SECTION("al escribir: se termina y se dice") {
+        h.ask();
+        REQUIRE(h.session->respond_approval(ApprovalDecision::Allow));
+        h.session->cancel();
+        h.finish_turn(TurnEnd::Cancelled);
+        CHECK(h.disk() == "1\ndos\n");
+        CHECK(h.tool_contents()[1].starts_with("Edited a.txt (+1 -1)."));
+        CHECK(h.tool_contents()[2] == kCancelled);
+        const std::optional<chatbot::code::UndoReport> undone = h.session->undo();
+        REQUIRE(undone.has_value());
+        CHECK(undone->restored == std::vector<std::string>{"a.txt"});
+        CHECK(h.disk() == "uno\ndos\n");
+    }
+    check_next_message_works(h);
+}
+
+TEST_CASE("editar: destruir la sesión con una pregunta abierta o al escribir",
+          "[code_session][editar]") {
+    EditHarness h;
+    h.respond({calls_response({{"c0", "read", kReadA}, {"c1", "edit", edit_args("uno", "1")}})});
+    h.ask();
+    SECTION("con la pregunta abierta") {
+        h.session.reset();
+        CHECK(h.disk() == "uno\ndos\n");
+    }
+    SECTION("al escribir") {
+        REQUIRE(h.session->respond_approval(ApprovalDecision::Allow));
+        h.session.reset();
+        CHECK(h.disk() == "1\ndos\n"); // Completo.
+    }
+    CHECK(project_root_test::names_in(h.project.proy) == std::vector<std::string>{"a.txt", "src"});
+}
+
+TEST_CASE("editar: insistir en lo rechazado detiene el turno y lo explica",
+          "[code_session][editar]") {
+    EditHarness h;
+    const std::string same = edit_args("uno", "1");
+    h.respond({calls_response({{"c0", "read", kReadA}, {"c1", "edit", same}}),
+               calls_response({{"c2", "edit", same}}), calls_response({{"c3", "edit", same}})});
+    h.ask();
+    REQUIRE(h.session->respond_approval(ApprovalDecision::Reject));
+    h.wait_question();
+    REQUIRE(h.session->respond_approval(ApprovalDecision::Reject));
+    h.finish_turn(TurnEnd::RepeatedCalls);
+    REQUIRE(h.notices.size() == 1);
+    CHECK(h.notices[0] == "Se detuvo el turno: el modelo insistió en lo que rechazaste. Dile qué "
+                          "quieres en su lugar.");
+}
+
+TEST_CASE("editar: cambiar el modo a medio turno vale desde la siguiente decisión",
+          "[code_session][editar]") {
+    EditHarness h;
+    h.respond({calls_response({{"c0", "read", kReadA}, {"c1", "edit", edit_args("uno", "1")}}),
+               calls_response({{"c2", "edit", edit_args("dos", "2")}}), answer_response("Listo.")});
+    h.after_result = [&](const ToolCallInfo& call) {
+        if (call.id == "c0") {
+            CHECK(h.session->set_mode(PermissionMode::AcceptEdits));
+        } else if (call.id == "c1") {
+            CHECK(h.session->set_mode(PermissionMode::Plan));
+        }
+    };
+    CHECK(h.run_turn("edita").reason == TurnEnd::Answered);
+    CHECK(h.disk() == "1\ndos\n");
+    CHECK(h.tool_contents()[2].starts_with("Plan mode is on"));
+    CHECK_FALSE(h.session->set_mode(PermissionMode::NoQuestions)); // Solo si empezó así.
+}
+
+TEST_CASE("plan: herramientas, aprobar, seguir planeando y fuera del modo",
+          "[code_session][editar][plan]") {
+    using Names = std::vector<std::string>;
+    const Names planning{"read", "glob", "grep", "todo_write", "exit_plan_mode"};
+    const Names working{"read", "glob", "grep", "todo_write", "edit", "write"};
+    const std::string plan = R"({"plan":"# Plan\n- cambiar a.txt"})";
+    EditHarness h{PermissionMode::Plan};
+
+    SECTION("aprobado") {
+        const bool accept = GENERATE(false, true);
+        h.respond({calls_response({{"c0", "read", kReadA}, {"c1", "exit_plan_mode", plan}}),
+                   calls_response({{"c2", "edit", edit_args("uno", "1")}}),
+                   answer_response("Listo.")});
+        h.ask();
+        const std::optional<PendingApproval> pending = h.session->pending_approval();
+        CHECK(pending->kind == ApprovalKind::Plan);
+        CHECK(pending->plan == "# Plan\n- cambiar a.txt");
+        CHECK(tool_names(h.body(0)) == planning);
+        REQUIRE(h.session->respond_approval(accept ? ApprovalDecision::AllowAlways
+                                                   : ApprovalDecision::Allow));
+        CHECK(h.session->mode() ==
+              (accept ? PermissionMode::AcceptEdits : PermissionMode::Ask));
+        if (!accept) {
+            h.wait_question();
+            CHECK(h.session->pending_approval()->kind == ApprovalKind::Edit);
+            REQUIRE(h.session->respond_approval(ApprovalDecision::Allow));
+        }
+        h.finish_turn();
+        CHECK(h.disk() == "1\ndos\n");
+        CHECK(tool_names(h.body(1)) == working);
+    }
+    SECTION("seguir planeando") {
+        h.respond({calls_response({{"c1", "exit_plan_mode", plan}}), answer_response("Sigo.")});
+        h.ask();
+        REQUIRE(h.session->respond_approval(ApprovalDecision::Reject, "falta la prueba"));
+        h.finish_turn();
+        CHECK(h.session->mode() == PermissionMode::Plan);
+        CHECK(h.tool_contents()[0] == "The user wants to keep planning; plan mode is still on. "
+                                      "Reason: falta la prueba");
+    }
+    SECTION("un plan vacío no se enseña") {
+        h.respond({calls_response({{"c1", "exit_plan_mode", R"({"plan":" "})"}}),
+                   answer_response("Sigo.")});
+        CHECK(h.run_turn("planea").reason == TurnEnd::Answered);
+        CHECK(h.tool_contents()[0].starts_with("Invalid arguments for exit_plan_mode"));
+    }
+    SECTION("editar en modo Plan, aunque no esté en su lista") {
+        h.respond({calls_response({{"c0", "read", kReadA}, {"c1", "edit", edit_args("uno", "1")}}),
+                   answer_response("Bien.")});
+        CHECK(h.run_turn("edita").reason == TurnEnd::Answered);
+        CHECK(h.disk() == "uno\ndos\n");
+    }
+    SECTION("fuera del modo Plan no existe") {
+        REQUIRE(h.session->set_mode(PermissionMode::AcceptEdits));
+        h.respond({calls_response({{"c1", "exit_plan_mode", plan}}), answer_response("Bien.")});
+        CHECK(h.run_turn("haz").reason == TurnEnd::Answered);
+        CHECK(tool_names(h.body(0)) == working);
+        CHECK(h.tool_contents()[0].starts_with("Plan mode is off"));
+    }
+}
+
+TEST_CASE("sin interfaz: lo que preguntaría se niega con el motivo", "[code_session][editar]") {
+    SECTION("Preguntar") {
+        EditHarness h{PermissionMode::Ask, false};
+        h.respond({calls_response({{"c0", "read", kReadA}, {"c1", "edit", edit_args("uno", "1")}}),
+                   answer_response("Bien.")});
+        CHECK(h.run_turn("edita").reason == TurnEnd::Answered);
+        CHECK(h.tool_contents()[1].starts_with("It needs the user's approval"));
+        CHECK(h.disk() == "uno\ndos\n");
+    }
+    SECTION("Sin preguntar") {
+        EditHarness h{PermissionMode::NoQuestions, false};
+        h.respond({calls_response({{"c0", "read", kReadA}, {"c1", "edit", edit_args("uno", "1")}}),
+                   answer_response("Listo.")});
+        CHECK(h.run_turn("edita").reason == TurnEnd::Answered);
+        CHECK(h.disk() == "1\ndos\n");
+    }
+    SECTION("Plan") {
+        EditHarness h{PermissionMode::Plan, false};
+        h.respond({answer_response("El plan.")});
+        CHECK(h.run_turn("planea").reason == TurnEnd::Answered);
+        CHECK(tool_names(h.body(0)) ==
+              std::vector<std::string>{"read", "glob", "grep", "todo_write"});
+    }
+}
+
+TEST_CASE("deshacer: el último turno, y el modelo se entera", "[code_session][deshacer]") {
+    EditHarness h{PermissionMode::AcceptEdits};
+    h.respond({calls_response({{"c0", "read", kReadA},
+                               {"c1", "edit", edit_args("uno", "1")},
+                               {"c2", "edit", edit_args("dos", "2")},
+                               {"c3", "write", write_args("n/m/b.txt", "b\n")}}),
+               answer_response("Listo."), answer_response("Solo hablé.")});
+    CHECK(h.run_turn("edita").reason == TurnEnd::Answered);
+    CHECK(h.run_turn("gracias").reason == TurnEnd::Answered); // Un turno sin cambios no lo pierde.
+    CHECK(h.disk() == "1\n2\n");
+
+    const std::optional<chatbot::code::UndoReport> undone = h.session->undo();
+    REQUIRE(undone.has_value());
+    CHECK(undone->restored == std::vector<std::string>{"a.txt"});
+    CHECK(undone->deleted == std::vector<std::string>{"n/m/b.txt"});
+    CHECK(undone->failed.empty());
+    CHECK(h.disk() == "uno\ndos\n");
+    CHECK_FALSE(std::filesystem::exists(h.project.proy / "n"));
+    CHECK(h.session->undo()->nothing());
+
+    // La petición falla: el mensaje regresa sin la nota, y la nota va en el siguiente.
+    h.transport->inner.responses.push_back(HttpResponse{401, "{}", std::nullopt, false, ""});
+    CHECK(h.run_turn("otra").unsent_input == "otra");
+    h.transport->inner.responses.push_back(
+        calls_response({{"c4", "edit", edit_args("uno", "1")}}));
+    h.transport->inner.responses.push_back(answer_response("Listo."));
+    CHECK(h.run_turn("otra").reason == TurnEnd::Answered);
+    const std::vector<Message>& history = h.session->history();
+    CHECK(history[history.size() - 4].content ==
+          "[The user undid the file changes of the previous turn: a.txt, n/m/b.txt]\n\notra");
+    CHECK(h.tool_contents().back() == "Read the file first: a.txt"); // Ya no cuenta como leído.
 }

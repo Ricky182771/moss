@@ -7,6 +7,8 @@
 #include "tool_schema.h"
 
 #include <string_view>
+#include <utility>
+#include <variant>
 
 namespace chatbot::code {
 
@@ -39,11 +41,16 @@ ToolResult invalid_arguments(const Tool& tool, const std::string& message) {
                       "Argumentos inválidos", ToolStatus::InvalidArguments};
 }
 
-ToolResult run(const Tool* tool, std::string_view name, std::string_view raw,
-               ToolContext& context, const std::vector<std::shared_ptr<const Tool>>& tools) {
+/// Los argumentos ya validados para tool, o el resultado de error.
+std::variant<json, ToolResult>
+checked_arguments(const Tool* tool, std::string_view name, std::string_view raw,
+                  const std::vector<std::shared_ptr<const Tool>>& tools) {
     if (tool == nullptr) {
         std::string available;
         for (const auto& known : tools) {
+            if (known->name == kExitPlanTool) {
+                continue; // Fuera del modo Plan no existe.
+            }
             available += available.empty() ? "" : ", ";
             available += known->name;
         }
@@ -58,7 +65,13 @@ ToolResult run(const Tool* tool, std::string_view name, std::string_view raw,
     if (std::optional<std::string> error = validate_arguments(tool->schema, arguments)) {
         return invalid_arguments(*tool, *error);
     }
-    return tool->run(arguments, context);
+    // GCC 11 avisa de la conversión implícita de json al variant.
+    return std::variant<json, ToolResult>{std::in_place_type<json>, std::move(arguments)};
+}
+
+ToolResult internal_error() {
+    return ToolResult{"Internal error while running the tool.", "Error interno",
+                      ToolStatus::Error};
 }
 
 } // namespace
@@ -91,13 +104,26 @@ ToolResult path_error_result(const PathError& error) {
     case PathErrorKind::ReadFailed:
         display = "No se pudo leer";
         break;
+    case PathErrorKind::Protected:
+        display = "Protegida: .git y .moss no se tocan";
+        break;
+    case PathErrorKind::Changed:
+        display = "El archivo cambió desde que se leyó";
+        break;
+    case PathErrorKind::AlreadyExists:
+        display = "El archivo ya existe";
+        break;
+    case PathErrorKind::WriteFailed:
+        display = "No se pudo escribir";
+        break;
     }
     return ToolResult{error.message, display, ToolStatus::Error};
 }
 
 ToolRegistry ToolRegistry::standard() {
     return ToolRegistry{
-        {make_read_tool(), make_glob_tool(), make_grep_tool(), make_todo_write_tool()}};
+        {make_read_tool(), make_glob_tool(), make_grep_tool(), make_todo_write_tool(),
+         make_edit_tool(), make_write_tool(), make_exit_plan_tool()}};
 }
 
 const Tool* ToolRegistry::find(std::string_view name) const {
@@ -143,23 +169,68 @@ std::string ToolRegistry::summarize(std::string_view name, std::string_view raw_
     }
 }
 
+bool ToolRegistry::changes_files(std::string_view name) const {
+    const Tool* tool = find(name);
+    return tool != nullptr && tool->prepare != nullptr;
+}
+
+PrepareResult ToolRegistry::prepare(std::string_view name, std::string_view raw_arguments,
+                                    ToolContext& context) const {
+    try {
+        const Tool* tool = find(name);
+        auto arguments = checked_arguments(tool, name, raw_arguments, tools_);
+        if (auto* error = std::get_if<ToolResult>(&arguments)) {
+            return finished(std::move(*error), context);
+        }
+        if (!tool->prepare) {
+            return internal_error();
+        }
+        PrepareResult result = tool->prepare(std::get<json>(arguments), context);
+        if (auto* answer = std::get_if<ToolResult>(&result)) {
+            return finished(std::move(*answer), context);
+        }
+        return result;
+    } catch (...) {
+        return internal_error();
+    }
+}
+
 ToolResult ToolRegistry::execute(std::string_view name, std::string_view raw_arguments,
                                  ToolContext& context) const {
-    ToolResult result;
-    try {
-        result = run(find(name), name, raw_arguments, context, tools_);
-        for (const std::string& secret : context.secrets) {
-            result.text = hide_secret(std::move(result.text), secret);
-            result.display = hide_secret(std::move(result.display), secret);
+    if (changes_files(name)) {
+        PrepareResult prepared = prepare(name, raw_arguments, context);
+        if (auto* answer = std::get_if<ToolResult>(&prepared)) {
+            return std::move(*answer);
         }
-        if (result.text.empty()) {
-            result.text = "(no output)";
-        }
-        result.text = cap_tool_output(result.text);
-    } catch (...) {
-        return ToolResult{"Internal error while running the tool.", "Error interno",
-                          ToolStatus::Error};
+        return apply_change(std::get<std::shared_ptr<const PreparedChange>>(std::move(prepared)),
+                            context);
     }
+    try {
+        const Tool* tool = find(name);
+        auto arguments = checked_arguments(tool, name, raw_arguments, tools_);
+        if (auto* error = std::get_if<ToolResult>(&arguments)) {
+            return finished(std::move(*error), context);
+        }
+        return finished(tool->run(std::get<json>(arguments), context), context);
+    } catch (...) {
+        return internal_error();
+    }
+}
+
+std::string hide_secrets(std::string text, const std::vector<std::string>& secrets) {
+    for (const std::string& secret : secrets) {
+        text = hide_secret(std::move(text), secret);
+    }
+    return text;
+}
+
+ToolResult finished(ToolResult result, const ToolContext& context) {
+    result.text = hide_secrets(std::move(result.text), context.secrets);
+    result.display = hide_secrets(std::move(result.display), context.secrets);
+    if (result.text.empty()) {
+        result.text = "(no output)";
+    }
+    result.text = cap_tool_output(result.text);
     return result;
 }
 

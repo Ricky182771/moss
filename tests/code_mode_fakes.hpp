@@ -102,6 +102,7 @@ struct CodeModeHarness {
     TaskQueue queue;
     std::shared_ptr<GitProbe> git = std::make_shared<GitProbe>();
     std::string home;     ///< CodeModeEnvironment::home (el aviso).
+    chatbot::code::PermissionMode initial_mode = chatbot::code::PermissionMode::Ask;
     std::string display;  ///< SessionEnvironment::home (el título).
     std::vector<std::optional<std::string>> finished; ///< Lo de cada OnFinished.
     /// Además, después de anotarlo (la pantalla: CodeScreen::finished).
@@ -134,6 +135,7 @@ struct CodeModeHarness {
                                             [] { return std::time_t{1700000000}; });
         REQUIRE(opened.is_ok());
         chatbot::cli::CodeProject value = opened.value();
+        value.mode = initial_mode;
         value.prompt_options.git_path = "/fake/git";
         value.prompt_options.run_process = [probe = git](
                                                const std::vector<std::string>& argv,

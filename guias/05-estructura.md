@@ -102,10 +102,11 @@ moss/
 ├── code/                    # chatbot::code (chatbot_code, namespace chatbot::code): el motor de Moss Code
 │   │                        # (guias/18-moss-code.md), sin terminal; solo con CHATBOT_BUILD_CODE (ON)
 │   ├── CMakeLists.txt       # embebe src/system_prompt.md; project_root_posix/windows.cpp (CMake elige)
-│   ├── include/chatbot/code/ # project_root.h (ProjectRoot: resolve, walk, read_file), tool.h (Tool,
+│   ├── include/chatbot/code/ # project_root.h (ProjectRoot: resolve, walk, read_file y write_file, la única que escribe), tool.h (Tool,
 │   │                        # ToolResult, ProcessLauncher), system_prompt.h, code_session.h
-│   │                        # (CodeSession, TurnOutcome), permissions.h, code_limits.h (CodeLimits)
-│   ├── src/                 # output_cap.h (interno), read/glob/grep/todo_write_tool.cpp, agent_loop (interno: el ciclo del agente),
+│   │                        # (CodeSession, TurnOutcome, PendingApproval), permissions.h (modos, reglas y confianza),
+│   │                        # diff.h, undo.h (UndoLog), code_limits.h (CodeLimits)
+│   ├── src/                 # output_cap.h (interno), read/glob/grep/todo_write/exit_plan_tool.cpp, change_tools.cpp (edit y write), permission_settings.cpp, agent_loop (interno: el ciclo del agente),
 │   │                        # tool_registry, tool_schema, glob_match, system_prompt.md
 │   └── tests/               # chatbot_code_tests
 ├── cli/
@@ -120,6 +121,7 @@ moss/
 │       ├── conversation_store.h/.cpp  # archivos de conversación (sin FTXUI)
 │       ├── conversation_list.h/.cpp   # lógica de la lista de conversaciones (sin FTXUI)
 │       ├── yes_no.h                   # yes_no_answer: la regla de toda pregunta (s/n), y yes_no_question (sin FTXUI)
+│       ├── approval_keys.h            # approval_key y ApprovalGuard: las teclas de las preguntas del modo código (sin FTXUI)
 │       ├── sidebar.h/.cpp             # barra de conversaciones: grupos por fecha, navegación (sin FTXUI)
 │       ├── request_runner.h/.cpp      # hilo de trabajo de la petición (sin FTXUI)
 │       ├── session.h/.cpp             # Session: la lógica de la app sin FTXUI (estado, enviar, comandos, conversaciones, F2, /model: switch_model, provider_choices, delete_endpoint)
@@ -127,7 +129,7 @@ moss/
 │       ├── provider_settings.h/.cpp   # lógica del formulario "Proveedor de IA": tabla, endpoints y "Agregar endpoint…" (sin FTXUI)
 │       ├── models_loader.h/.cpp       # hilo de trabajo de GET /models (sin FTXUI)
 │       ├── code_command.h/.cpp        # moss code -p: el modo código sin pantalla (sin FTXUI); code_command_stub.cpp lo reemplaza con CHATBOT_BUILD_CODE=OFF (sale con 69)
-│       ├── code_mode.h/.cpp           # CodeMode: la lógica de la pantalla de Moss Code (entradas, tareas, estado, título) y el arranque que comparte con -p; solo con CHATBOT_BUILD_CODE (sin FTXUI)
+│       ├── code_mode.h/.cpp           # CodeMode: la lógica de la pantalla de Moss Code (entradas, tareas, estado, título, preguntas, modos, /permisos y /deshacer) y el arranque que comparte con -p; solo con CHATBOT_BUILD_CODE (sin FTXUI)
 │       ├── task_list.h                # TaskState y TaskItem de la lista de tareas, y tasks_for_new_turn (sin FTXUI)
 │       ├── interrupt.h                # Ctrl+C del modo código; interrupt_posix.cpp o interrupt_windows.cpp (CMake elige)
 │       ├── command_parser.h/.cpp      # reconoce /buscar, /copiar, /guardar, /exportar y /model (sin FTXUI)
@@ -152,6 +154,7 @@ moss/
 │       ├── settings_screen.h/.cpp     # pantalla de configuración (ejecutable moss, ftxui::component)
 │       ├── markdown_view.h/.cpp       # árbol de markdown → ftxui::Element (chatbot_cli_ui; namespace chatbot::md)
 │       ├── history_view.h/.cpp        # entradas de la conversación, con caché (chatbot_cli_ui)
+│       ├── diff_view.h/.cpp           # render_diff: el cambio de un archivo en el modo código (chatbot_cli_ui)
 │       ├── task_list_view.h/.cpp      # lista de tareas del modo código, arriba de la caja (chatbot_cli_ui)
 │       ├── input_style.h/.cpp         # estilo de los campos de una línea de F2 (ftxui::Input), sin invertido (chatbot_cli_ui)
 │       ├── theme.h/.cpp               # tabla de temas, Palette, contraste WCAG (chatbot_cli_ui)

@@ -54,6 +54,17 @@ CommandLine parse_command_line(const std::vector<std::string>& args) {
                     return usage("el texto de -p está vacío.");
                 }
                 line.prompt = std::move(text);
+            } else if (argument == "--modo") {
+                if (!line.mode.empty()) {
+                    return usage("--modo solo puede ir una vez.");
+                }
+                const std::string value = i + 1 < args.size() ? args[++i] : std::string{};
+                if (value != "preguntar" && value != "aceptar" && value != "plan") {
+                    return usage("--modo es preguntar, aceptar o plan.");
+                }
+                line.mode = value;
+            } else if (argument == "--sin-preguntar") {
+                line.no_questions = true;
             } else if (argument.starts_with('-')) {
                 return usage("opción desconocida para code: " + argument);
             } else if (!line.folder.empty()) {
@@ -63,6 +74,9 @@ CommandLine parse_command_line(const std::vector<std::string>& args) {
             } else {
                 line.folder = argument;
             }
+        }
+        if (line.no_questions && !line.mode.empty()) {
+            return usage("--modo y --sin-preguntar no van juntos.");
         }
         return line;
     }
@@ -113,8 +127,10 @@ std::string usage_text(Os os, bool portable, const AddonLocator& locate) {
         "Uso:\n"
         "  moss                       abre el chat\n"
         "  moss <addon> [argumentos]  arranca un addon\n"
-        "  moss code [carpeta]        Moss Code: el modo de programación (solo lectura)\n"
+        "  moss code [carpeta]        Moss Code: el modo de programación\n"
         "  moss code [carpeta] -p <texto>  Moss Code sin pantalla: imprime la respuesta\n"
+        "      --modo <preguntar|aceptar|plan>  con qué modo de permisos empieza\n"
+        "      --sin-preguntar        aplica todo cambio de archivos sin preguntar\n"
         "  moss --help                esta ayuda\n"
         "  moss --version             la versión\n"
         "\n"

@@ -1,15 +1,18 @@
 // ProjectRoot en Windows con Win32: uniones (no piden privilegios) y enlaces simbólicos (que no
 // se siguen; si Windows no deja crearlos, SKIP). CMake solo compila este archivo en Windows.
 
+#include "chatbot/code/permissions.h"
 #include "project_root_fixture.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <windows.h>
+#include <sddl.h>
 #include <winioctl.h>
 
 #include <chrono>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -145,6 +148,7 @@ TEST_CASE("ProjectRoot (Windows): los enlaces simbólicos no se siguen", "[proje
     dir_symlink_or_skip((project.proy / "src").native(), project.proy / "enlace-src", cleanup);
     // Un enlace hacia un servidor: mirarlo sin seguirlo no conecta con él.
     dir_symlink_or_skip(L"\\\\servidor-que-no-existe\\recurso", project.proy / "red", cleanup);
+    dir_symlink_or_skip(L"\\\\servidor-que-no-existe\\recurso", project.proy / ".moss", cleanup);
     const ProjectRoot root = open_root(project.proy);
 
     const PathError local = failure(root.resolve("enlace-src\\a.txt"));
@@ -153,6 +157,8 @@ TEST_CASE("ProjectRoot (Windows): los enlaces simbólicos no se siguen", "[proje
 
     const auto start = std::chrono::steady_clock::now();
     CHECK(failure_kind(root, "red\\x.txt") == PathErrorKind::Unresolvable);
+    CHECK(chatbot::code::load_permission_settings(root).broken);
+    CHECK(root.check_writable(root.path() / "b.txt").has_value());
     CHECK(failure(root.resolve_entry(root.path() / "red")).kind == PathErrorKind::Unresolvable);
     CHECK(walk_all(root, root.path()) == std::vector<std::string>{"src/a.txt"});
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -160,4 +166,108 @@ TEST_CASE("ProjectRoot (Windows): los enlaces simbólicos no se siguen", "[proje
                         .count();
     WARN("enlace hacia \\\\servidor-que-no-existe: " << ms << " ms");
     CHECK(ms < 2000);
+}
+
+TEST_CASE("write_file (Windows): \\ en la ruta, nombres que Win32 cambiaría y solo lectura",
+          "[project_root]") {
+    const Project project;
+    const ProjectRoot root = open_root(project.proy);
+    const fs::path file = resolved(root, "nueva\\sub carpeta\\ñandú.txt");
+    CHECK(written(root.write_file(file, "uno", std::nullopt)).created_folders.size() == 2);
+    const WrittenFile second = written(root.write_file(file, "dos", "uno"));
+    CHECK(read_ok(root, file, 100).modified == second.modified);
+    CHECK(disk(file) == "dos");
+
+    // resolve los rechaza; y si la ruta no pasó por resolve, write_file también.
+    for (const wchar_t* name : {L"NUL", L"com1.txt", L"a.txt:flujo", L"punto.", L"espacio "}) {
+        const fs::path odd = root.path() / "src" / name;
+        INFO(utf8(odd));
+        CHECK(failure(root.resolve(utf8(odd))).kind == PathErrorKind::Invalid);
+        CHECK(failure(root.write_file(odd, "x", std::nullopt)).kind == PathErrorKind::Invalid);
+        REQUIRE(root.remove_file(odd, "x").has_value());
+    }
+    CHECK(names_in(project.proy / "src") == std::vector<std::string>{"a.txt"});
+
+    REQUIRE(::SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_READONLY) != 0);
+    const PathError read_only = failure(root.write_file(file, "x", "dos"));
+    const std::optional<PathError> removed = root.remove_file(file, "dos");
+    REQUIRE(::SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL) != 0);
+    CHECK(read_only.kind == PathErrorKind::WriteFailed);
+    CHECK(read_only.message.starts_with("File is read-only: "));
+    REQUIRE(removed.has_value());
+    CHECK(removed->kind == PathErrorKind::WriteFailed);
+    CHECK(names_in(file.parent_path()) == std::vector<std::string>{utf8(file.filename())});
+    CHECK_FALSE(root.remove_file(file, "dos").has_value());
+    CHECK(root.remove_empty_folder(file.parent_path()));
+    CHECK(names_in(project.proy / "nueva").empty());
+}
+
+TEST_CASE("write_file (Windows): .git con otras mayúsculas o por una unión", "[project_root]") {
+    const Project project;
+    ReparseCleanup cleanup;
+    fs::create_directories(project.proy / ".git" / "hooks");
+    create_junction(project.proy / ".git", project.proy / "normal", cleanup);
+    const ProjectRoot root = open_root(project.proy);
+    for (const char* request : {".GIT\\config", ".git\\hooks\\pre-commit", "normal\\config",
+                                "src\\..\\.Git\\config", ".MOSS\\settings.json"}) {
+        INFO(request);
+        CHECK(failure(root.write_file(resolved(root, request), "x", std::nullopt)).kind ==
+              PathErrorKind::Protected);
+    }
+    CHECK(names_in(project.proy / ".git") == std::vector<std::string>{"hooks"});
+}
+
+TEST_CASE("write_file (Windows): una carpeta cambiada por una unión después de resolver",
+          "[project_root]") {
+    const Project project;
+    ReparseCleanup cleanup;
+    fs::create_directories(project.proy / "cambia" / "sub");
+    fs::create_directories(project.proy / "cambia-moss");
+    const ProjectRoot root = open_root(project.proy, {project.moss});
+    const fs::path direct = resolved(root, "cambia\\nuevo.txt");
+    const fs::path nested = resolved(root, "cambia\\otra\\nuevo.txt");
+    const fs::path folder = resolved(root, "cambia\\sub");
+    const fs::path moss = resolved(root, "cambia-moss\\nuevo.txt");
+    fs::remove_all(project.proy / "cambia");
+    fs::remove(project.proy / "cambia-moss");
+    fs::create_directories(project.outside / "sub");
+    create_junction(project.outside, project.proy / "cambia", cleanup);
+    create_junction(project.moss, project.proy / "cambia-moss", cleanup);
+
+    CHECK(failure(root.write_file(direct, "x", std::nullopt)).kind == PathErrorKind::WriteFailed);
+    CHECK(failure(root.write_file(nested, "x", std::nullopt)).kind == PathErrorKind::WriteFailed);
+    CHECK(failure(root.write_file(moss, "x", std::nullopt)).kind == PathErrorKind::Blocked);
+    // El archivo de fuera tiene los bytes esperados: solo la ruta lo delata.
+    const fs::path secret = root.path() / "cambia" / "secreto.txt";
+    CHECK(failure(root.write_file(secret, "x", "secreto")).kind == PathErrorKind::WriteFailed);
+    CHECK(root.remove_file(secret, "secreto").has_value());
+    CHECK_FALSE(root.remove_empty_folder(folder));
+    CHECK(names_in(project.outside) == std::vector<std::string>{"secreto.txt", "sub"});
+    CHECK(disk(project.outside / "secreto.txt") == "secreto");
+    CHECK(names_in(project.moss) == std::vector<std::string>{"credentials.json"});
+}
+
+TEST_CASE("write_file (Windows): reemplazar conserva la DACL", "[project_root]") {
+    const Project project;
+    const ProjectRoot root = open_root(project.proy);
+    const fs::path file = resolved(root, "src\\a.txt");
+    const auto dacl_of = [&file] {
+        DWORD size = 0;
+        ::GetFileSecurityW(file.c_str(), DACL_SECURITY_INFORMATION, nullptr, 0, &size);
+        std::vector<unsigned char> dacl(size);
+        REQUIRE(::GetFileSecurityW(file.c_str(), DACL_SECURITY_INFORMATION, dacl.data(), size,
+                                   &size) != 0);
+        return dacl;
+    };
+    // Protegida (no hereda) y solo para el dueño.
+    PSECURITY_DESCRIPTOR owner_only = nullptr;
+    REQUIRE(::ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                L"D:P(A;;FA;;;OW)", SDDL_REVISION_1, &owner_only, nullptr) != 0);
+    const BOOL applied =
+        ::SetFileSecurityW(file.c_str(), DACL_SECURITY_INFORMATION, owner_only);
+    ::LocalFree(owner_only);
+    REQUIRE(applied != 0);
+    const std::vector<unsigned char> before = dacl_of();
+    written(root.write_file(file, "b", "a"));
+    CHECK(dacl_of() == before);
 }

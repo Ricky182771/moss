@@ -5,13 +5,16 @@
 
 #include "chatbot/cancel_token.h"
 #include "chatbot/code/project_root.h"
+#include "chatbot/platform.h"
 
 #include "temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -28,6 +31,8 @@ using chatbot::code::ProjectRoot;
 using chatbot::code::ReadResult;
 using chatbot::code::ResolvedPath;
 using chatbot::code::WalkFile;
+using chatbot::code::WriteResult;
+using chatbot::code::WrittenFile;
 
 inline std::string utf8(const fs::path& path) {
     const std::u8string text = path.u8string();
@@ -42,6 +47,19 @@ inline void write_file(const fs::path& path, const std::string& text) {
     std::ofstream file{path, std::ios::binary};
     file << text;
     REQUIRE(file.good());
+}
+
+/// Crea un enlace simbólico (target tal cual: puede ser relativo). En Windows la prueba se salta:
+/// allí no se siguen.
+inline void symlink_or_skip(const fs::path& target, const fs::path& link) {
+    if (chatbot::current_os() == chatbot::Os::Windows) {
+        SKIP("en Windows los enlaces simbólicos no se siguen (test_project_root_windows.cpp)");
+    }
+    std::error_code error;
+    fs::create_symlink(target, link, error);
+    if (error) {
+        SKIP("no se pudo crear un enlace simbólico aquí: " << error.message());
+    }
 }
 
 inline ProjectRoot open_root(const fs::path& root, const std::vector<fs::path>& blocked = {}) {
@@ -91,6 +109,36 @@ inline PathError read_failure(const ProjectRoot& root, const fs::path& path) {
     const ReadResult result = root.read_file(path, 1024);
     REQUIRE(std::holds_alternative<PathError>(result));
     return std::get<PathError>(result);
+}
+
+inline WrittenFile written(const WriteResult& result) {
+    if (const auto* error = std::get_if<PathError>(&result)) {
+        UNSCOPED_INFO(error->message);
+    }
+    REQUIRE(std::holds_alternative<WrittenFile>(result));
+    return std::get<WrittenFile>(result);
+}
+
+inline PathError failure(const WriteResult& result) {
+    REQUIRE(std::holds_alternative<PathError>(result));
+    return std::get<PathError>(result);
+}
+
+/// Lo que hay en el disco, sin pasar por ProjectRoot.
+inline std::string disk(const fs::path& path) {
+    std::ifstream file{path, std::ios::binary};
+    REQUIRE(file.good());
+    return {std::istreambuf_iterator<char>{file}, {}};
+}
+
+/// Nombres en dir, en orden: para ver que no quedó un temporal.
+inline std::vector<std::string> names_in(const fs::path& dir) {
+    std::vector<std::string> names;
+    for (const fs::directory_entry& entry : fs::directory_iterator{dir}) {
+        names.push_back(utf8(entry.path().filename()));
+    }
+    std::sort(names.begin(), names.end());
+    return names;
 }
 
 /// Lo que entrega walk desde start, en orden; saltando .git, node_modules y build*.

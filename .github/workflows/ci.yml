@@ -84,9 +84,9 @@ jobs:
       - name: Sonda de tool calling
         run: tools/check-tools-probe.sh build/${{ matrix.preset }}/tools/moss-tools-probe
 
-      # moss code -p de punta a punta contra tools/fake-llm.py (tres guiones:
-      # tres pasos, grep y el límite de pasos): código de salida, stdout, stderr y
-      # las peticiones recibidas. Entorno aislado, sin red ni keys.
+      # moss code -p de punta a punta contra tools/fake-llm.py (leer, el
+      # límite de pasos, editar y lo que se niega): código de salida, stdout, stderr,
+      # las peticiones recibidas y los archivos, byte por byte. Entorno aislado, sin red ni keys.
       - name: Moss Code de punta a punta
         run: python3 -I tools/check-code-e2e.py build/${{ matrix.preset }}/cli/moss
 

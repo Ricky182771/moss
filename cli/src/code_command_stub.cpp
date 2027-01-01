@@ -12,8 +12,8 @@ int run_code_command(const CommandLine&) {
     return kExitUnavailable;
 }
 
-int run_code_screen(const std::string&) {
-    return run_code_command({});
+int run_code_screen(const CommandLine& line) {
+    return run_code_command(line);
 }
 
 } // namespace chatbot::cli

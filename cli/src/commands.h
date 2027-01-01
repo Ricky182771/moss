@@ -18,6 +18,8 @@ inline constexpr std::string_view kExportCommand = "/exportar";
 inline constexpr std::string_view kModelCommand = "/model";
 inline constexpr std::string_view kClearCommand = "/clear";
 inline constexpr std::string_view kHelpCommand = "/ayuda";
+inline constexpr std::string_view kPermissionsCommand = "/permisos";
+inline constexpr std::string_view kUndoCommand = "/deshacer";
 
 /// Un comando de la caja, como lo muestra el menú de comandos.
 struct CommandInfo {
@@ -32,7 +34,7 @@ struct CommandInfo {
 /// única lista: los argumentos coinciden con los avisos de uso
 /// (kSearchUsage, kCopyUsage, kSaveUsage, kModelUsage), y las pruebas lo revisan.
 /// Cada pantalla (y el RPC, que es el chat) solo usa los de su modo (command_in_mode).
-inline constexpr std::array<CommandInfo, 7> kCommands = {{
+inline constexpr std::array<CommandInfo, 9> kCommands = {{
     {kSearchCommand, "<consulta>", "Busca en la web y responde con fuentes citadas", true,
      CommandMode::Chat},
     {kCopyCommand, "[número de bloque]", "Copia un bloque de código; sin número, el último",
@@ -43,6 +45,9 @@ inline constexpr std::array<CommandInfo, 7> kCommands = {{
     {kModelCommand, "[proveedor] [modelo]", "Cambia de modelo o de proveedor", false,
      CommandMode::Both},
     {kClearCommand, "", "Empieza una sesión nueva en esta carpeta", false, CommandMode::Code},
+    {kPermissionsCommand, "[quitar <número>]", "Muestra el modo y las reglas de permisos", false,
+     CommandMode::Code},
+    {kUndoCommand, "", "Deshace los cambios del último turno", false, CommandMode::Code},
     {kHelpCommand, "", "Muestra las teclas y los comandos", false, CommandMode::Code},
 }};
 

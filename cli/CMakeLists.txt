@@ -113,6 +113,7 @@ endif()
 add_library(chatbot_cli_ui STATIC
     src/appearance_startup.cpp
     src/command_menu_view.cpp
+    src/diff_view.cpp
     src/model_picker_view.cpp
     src/history_view.cpp
     src/input_style.cpp

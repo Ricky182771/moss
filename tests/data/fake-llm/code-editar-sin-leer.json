@@ -1,0 +1,6 @@
+[
+  {"reasoning": "Edito directo.", "tool_calls": [{"id": "call_0_edit", "name": "edit", "arguments": {"path": "src/util.cpp", "old_string": "GRILLO-4410", "new_string": "GRILLO-5521"}}]},
+  {"reasoning": "Faltaba leerlo.", "tool_calls": [{"id": "call_0_read", "name": "read", "arguments": {"path": "src/util.cpp"}}]},
+  {"reasoning": "Ahora sí.", "tool_calls": [{"id": "call_0_edit", "name": "edit", "arguments": {"path": "src/util.cpp", "old_string": "GRILLO-4410", "new_string": "GRILLO-5521"}}]},
+  {"content": "Ya quedó."}
+]

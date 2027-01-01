@@ -1,0 +1,4 @@
+[
+  {"reasoning": "Intento escribir donde no se puede.", "tool_calls": [{"id": "call_0_write", "name": "write", "arguments": {"path": ".git/config", "content": "x"}}, {"id": "call_1_write", "name": "write", "arguments": {"path": ".moss/settings.json", "content": "{}"}}, {"id": "call_2_write", "name": "write", "arguments": {"path": "../fuera.txt", "content": "x"}}]},
+  {"content": "No pude."}
+]

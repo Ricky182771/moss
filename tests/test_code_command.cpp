@@ -10,11 +10,13 @@
 #include "temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -56,7 +58,7 @@ MakeClient scripted(std::vector<HttpResponse> responses) {
 }
 
 void write_file(const fs::path& path, const std::string& text) {
-    std::ofstream{path} << text;
+    std::ofstream{path, std::ios::binary} << text;
 }
 
 /// Un proyecto, la carpeta de configuración y la de datos, hermanos en una carpeta temporal.
@@ -400,3 +402,46 @@ TEST_CASE("moss code -p: Ctrl+C con una herramienta pendiente sale con 130", "[c
     CHECK(out.str().empty());
 }
 
+TEST_CASE("moss code -p: editar con cada modo", "[code][cli][editar]") {
+    const Layout layout;
+    const std::string edit =
+        call_flow("edit", R"({"path":"a.txt","old_string":"beta","new_string":"delta"})");
+    const auto run_with = [&](std::vector<std::string> args) {
+        args.insert(args.begin(), {layout.project.string(), "-p", "edita"});
+        return run(layout, args,
+                   scripted({ok(call_flow("read", R"({"path":"a.txt"})")), ok(edit),
+                             ok(answer_flow("Fin."))}));
+    };
+    const auto disk = [&] {
+        std::ifstream in{layout.project / "a.txt", std::ios::binary};
+        return std::string{std::istreambuf_iterator<char>{in}, {}};
+    };
+    SECTION("--sin-preguntar y --modo aceptar") {
+        const Outcome result =
+            GENERATE(true, false) ? run_with({"--sin-preguntar"}) : run_with({"--modo", "aceptar"});
+        CHECK(result.code == 0);
+        CHECK(result.out == "Fin.\n");
+        CHECK(result.err == "● Leer a.txt\n● Editar a.txt (+1 −1)\n");
+        CHECK(disk() == "alfa\ndelta\n");
+    }
+    SECTION("sin bandera se rechaza") {
+        const Outcome result = run_with({});
+        CHECK(result.code == 0);
+        CHECK(result.err.find("● Editar a.txt\n  [error] Necesita aprobación") !=
+              std::string::npos);
+        CHECK(disk() == "alfa\nbeta\n");
+    }
+    SECTION("--modo plan") {
+        const Outcome result = run_with({"--modo", "plan"});
+        CHECK(result.err.find("  [error] En modo Plan no se cambia nada") != std::string::npos);
+        CHECK(disk() == "alfa\nbeta\n");
+    }
+    SECTION("una regla allow sin aceptar se ignora, con aviso") {
+        fs::create_directories(layout.project / ".moss");
+        write_file(layout.project / ".moss" / "settings.json",
+                   R"json({"permissions": {"allow": ["edit"]}})json");
+        const Outcome result = run_with({});
+        CHECK(result.err.starts_with("Aviso: las reglas allow de .moss/ se ignoran"));
+        CHECK(disk() == "alfa\nbeta\n");
+    }
+}

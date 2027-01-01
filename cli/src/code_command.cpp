@@ -126,14 +126,34 @@ int run_code(const CommandLine& line, CodeEnvironment& environment) {
         err << one_line(notice) << '\n';
     }
 
+    const CodeRules rules = load_code_rules(project.value().root, paths);
+    for (const std::string& warning : rules.settings.warnings) {
+        err << "Aviso: " << one_line(warning) << '\n';
+    }
+    if (!rules.trusted) {
+        err << "Aviso: las reglas allow de .moss/ se ignoran porque no las has aceptado; abre moss "
+               "code en esta carpeta para verlas.\n";
+    }
+    const code::PermissionMode mode = start_mode(line);
+
     // Se destruye al revés: la sesión primero (su hilo de trabajo usa la cola y los flujos).
     TaskQueue queue;
     std::optional<code::TurnOutcome> outcome;
     code::CodeObserver observer;
-    observer.on_tool_ready = [&err](const code::ToolCallInfo& call) {
-        err << kToolMark << one_line(call.summary) << '\n';
+    const code::ToolRegistry registry = code::ToolRegistry::standard();
+    observer.on_tool_ready = [&err, &registry](const code::ToolCallInfo& call) {
+        if (!registry.changes_files(call.name)) { // Las que cambian archivos, con su resultado.
+            err << kToolMark << one_line(call.summary) << '\n';
+        }
     };
-    observer.on_tool_result = [&err](const code::ToolCallInfo&, const code::ToolResult& result) {
+    observer.on_tool_result = [&err, &registry](const code::ToolCallInfo& call,
+                                                const code::ToolResult& result) {
+        if (registry.changes_files(call.name)) {
+            err << kToolMark
+                << one_line(result.change ? change_summary(call, *result.change) : call.summary)
+                << (result.is_error() ? std::string{} : " (" + one_line(result.display) + ")")
+                << '\n';
+        }
         if (result.is_error()) {
             err << "  [error] " << one_line(result.display) << '\n';
         }
@@ -147,6 +167,9 @@ int run_code(const CommandLine& line, CodeEnvironment& environment) {
         .prompt_options = project.value().prompt_options,
         .secrets = code_secrets(config, paths),
         .limits = project.value().limits,
+        .permissions = rules.engine(),
+        .mode = mode,
+        .no_questions = mode == code::PermissionMode::NoQuestions,
         .interactive = false,
     };
     code::CodeSession session{std::move(session_environment),

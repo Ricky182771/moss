@@ -1,6 +1,5 @@
 #include "agent_loop.h"
 
-#include "chatbot/hide_secret.h"
 #include "chatbot/trimmed_completion.h"
 
 #include "tool_internal.h"
@@ -10,6 +9,7 @@
 #include <algorithm>
 #include <string_view>
 #include <utility>
+#include <variant>
 
 namespace chatbot::code {
 
@@ -56,14 +56,33 @@ ToolResult rejected(const std::string& reason) {
     return ToolResult{std::move(text), "Rechazada", ToolStatus::Error};
 }
 
-/// Fin de turno sin respuesta: si fue en la primera petición (el último mensaje es su User, sin
-/// asistente después), ese User sale del historial y regresa en unsent_input.
-TurnOutcome unsent(std::vector<Message>& history, TurnOutcome outcome) {
-    if (!history.empty() && history.back().role == Role::User) {
-        outcome.unsent_input = std::move(history.back().content);
-        history.pop_back();
+/// El bloque final de las instrucciones de sistema.
+std::string mode_block(PermissionMode mode, bool interactive) {
+    std::string text = "\n# Permission mode\n\n";
+    switch (mode) {
+    case PermissionMode::Ask:
+        text += interactive
+                    ? "Ask: each edit and each new file is shown to the user, who approves or "
+                      "rejects it before it is applied."
+                    : "Ask: an edit or a new file needs the user's approval, and nobody can give "
+                      "it in this session. If one is denied, describe the change instead.";
+        break;
+    case PermissionMode::AcceptEdits:
+    case PermissionMode::NoQuestions:
+        text += "Accept edits: your edits and new files are applied right away, without asking.";
+        break;
+    case PermissionMode::Plan:
+        text += "Plan: nothing can be changed now, and `edit` and `write` are not available. "
+                "Research with the other tools and work out a plan: what changes, in which files, "
+                "and how to check it. ";
+        text += interactive
+                    ? "When it is ready, call `exit_plan_mode` with the plan in Markdown; the user "
+                      "approves it or asks you to keep planning. Do not call it to answer a "
+                      "question that needs no changes."
+                    : "Give the plan as your final answer.";
+        break;
     }
-    return outcome;
+    return text + "\n";
 }
 
 bool same_todos(const std::vector<TodoItem>& a, const std::vector<TodoItem>& b) {
@@ -76,10 +95,13 @@ bool same_todos(const std::vector<TodoItem>& a, const std::vector<TodoItem>& b) 
 
 } // namespace
 
-AgentLoop::AgentLoop(CodeSessionEnvironment& env, std::vector<Message>& history, ToolState& tools,
-                     CodeSession::Post post, CodeObserver observer)
-    : env_(env), history_(history), tools_(tools), post_(std::move(post)),
-      observer_(std::move(observer)), options_{env.registry.specs(), true} {}
+AgentLoop::AgentLoop(CodeSessionEnvironment& env, const std::string& instructions,
+                     std::vector<Message>& history, ToolState& tools, CodeSession::Post post,
+                     CodeObserver observer)
+    : env_(env), instructions_(instructions), history_(history), tools_(tools),
+      post_(std::move(post)), observer_(std::move(observer)), options_{{}, true} {
+    apply_mode();
+}
 
 AgentLoop::~AgentLoop() {
     *alive_ = false;
@@ -104,7 +126,10 @@ bool AgentLoop::send(std::string text) {
     repeated_ = 0;
     invalid_ = 0;
     cancel_requested_ = false;
-    history_.push_back(Message{Role::User, std::move(text)});
+    rejected_ = false;
+    undo_.start_turn();
+    sent_note_ = std::exchange(undo_note_, {});
+    history_.push_back(Message{Role::User, sent_note_ + text});
     start_request();
     return true;
 }
@@ -116,37 +141,104 @@ void AgentLoop::cancel() {
         finish(TurnOutcome{TurnEnd::Cancelled, {}, std::nullopt});
         return;
     }
-    if ((state_ == LoopState::Requesting || state_ == LoopState::Running) && !cancel_requested_) {
+    if (state_ != LoopState::Idle && !cancel_requested_) {
         cancel_requested_ = true;
         token_->cancel();
     }
 }
 
-std::optional<ToolCallInfo> AgentLoop::pending_approval() const {
+std::optional<PendingApproval> AgentLoop::pending_approval() const {
     if (state_ != LoopState::AwaitingApproval) {
         return std::nullopt;
     }
-    return calls_[next_].info;
+    PendingApproval pending{calls_[next_].info, ApprovalKind::Other, change_, plan_};
+    if (change_ != nullptr) {
+        pending.kind = change_->creates ? ApprovalKind::Create : ApprovalKind::Edit;
+    } else if (!plan_.empty()) {
+        pending.kind = ApprovalKind::Plan;
+    }
+    return pending;
 }
 
 bool AgentLoop::respond_approval(ApprovalDecision decision, const std::string& reason) {
     if (state_ != LoopState::AwaitingApproval) {
         return false;
     }
-    switch (decision) {
-    case ApprovalDecision::Reject:
-        if (!record(rejected(reason))) {
+    const bool plan = !plan_.empty();
+    if (decision == ApprovalDecision::Reject) {
+        ToolResult result = rejected(reason);
+        if (plan) {
+            result.text = "The user wants to keep planning; plan mode is still on.";
+            result.text += reason.empty() ? "" : " Reason: " + reason;
+            result.display = "Seguir planeando";
+        }
+        const bool stopped = record(result);
+        rejected_ = true;
+        if (!stopped) {
             next_call();
         }
         return true;
-    case ApprovalDecision::AllowAlways:
-        env_.permissions.allow_always(calls_[next_].info.name);
-        break;
-    case ApprovalDecision::Allow:
-        break;
     }
-    run_call();
+    if (decision == ApprovalDecision::AllowAlways) {
+        env_.mode = PermissionMode::AcceptEdits;
+    }
+    if (plan) {
+        const bool ask = decision == ApprovalDecision::Allow;
+        if (ask) {
+            env_.mode = PermissionMode::Ask;
+        }
+        answer(ToolResult{std::string{"The user approved the plan. Plan mode is off: start now. "} +
+                              (ask ? "Each edit is shown to the user for approval."
+                                   : "Your edits are applied without asking."),
+                          ask ? "Aprobado: se pregunta cada edición"
+                              : "Aprobado: se aceptan las ediciones"});
+        next_call();
+    } else if (change_ != nullptr) {
+        apply();
+    } else {
+        run_call();
+    }
     return true;
+}
+
+std::optional<UndoReport> AgentLoop::undo() {
+    if (state_ != LoopState::Idle) {
+        return std::nullopt;
+    }
+    if (worker_.joinable()) {
+        worker_.join(); // Ya terminó: nadie más toca tools_.
+    }
+    UndoReport report = undo_.undo(env_.root, tools_);
+    std::string paths;
+    for (const auto* list : {&report.restored, &report.deleted}) {
+        for (const std::string& path : *list) {
+            paths += (paths.empty() ? "" : ", ") + path;
+        }
+    }
+    if (!paths.empty()) {
+        undo_note_ = "[The user undid the file changes of the previous turn: " + paths + "]\n\n";
+    }
+    return report;
+}
+
+void AgentLoop::apply_mode() {
+    history_.front().content = instructions_ + mode_block(env_.mode, env_.interactive);
+    options_.tools = env_.registry.specs();
+    const bool plan = env_.mode == PermissionMode::Plan;
+    std::erase_if(options_.tools, [&](const ToolSpec& tool) {
+        return tool.name == kExitPlanTool ? !plan || !env_.interactive
+                                          : plan && env_.registry.changes_files(tool.name);
+    });
+}
+
+TurnOutcome AgentLoop::unsent(TurnOutcome outcome) {
+    // Si el último mensaje es el User, no hubo ningún asistente en el turno.
+    if (!history_.empty() && history_.back().role == Role::User) {
+        outcome.unsent_input = history_.back().content.substr(sent_note_.size());
+        undo_note_ = std::exchange(sent_note_, {});
+        history_.pop_back();
+    }
+    return outcome;
 }
 
 bool AgentLoop::set_client(std::unique_ptr<ChatClient> client, std::vector<std::string> secrets) {
@@ -172,6 +264,7 @@ void AgentLoop::start_request() {
         return;
     }
     ++steps_;
+    apply_mode();
     set_state(LoopState::Requesting);
     launch([self = this, alive = alive_, observer = &observer_, post = post_,
             &client = *env_.client, history = history_, limit = env_.limits.history_limit_bytes,
@@ -214,11 +307,11 @@ void AgentLoop::on_request_done(Result<CompletionInfo> result, std::string text,
                                 std::string reasoning) {
     // La respuesta a medias se descarta: nunca queda un asistente incompleto.
     if (cancel_requested_ || (result.is_error() && result.error().kind == ErrorKind::Cancelled)) {
-        finish(unsent(history_, TurnOutcome{TurnEnd::Cancelled, {}, std::nullopt}));
+        finish(unsent(TurnOutcome{TurnEnd::Cancelled, {}, std::nullopt}));
         return;
     }
     if (result.is_error()) {
-        finish(unsent(history_, TurnOutcome{TurnEnd::Error, {}, result.error()}));
+        finish(unsent(TurnOutcome{TurnEnd::Error, {}, result.error()}));
         return;
     }
     const CompletionInfo& info = result.value();
@@ -228,7 +321,7 @@ void AgentLoop::on_request_done(Result<CompletionInfo> result, std::string text,
     if (info.tool_calls.empty()) {
         if (assistant.content.empty()) {
             // Un asistente vacío rompería todas las peticiones siguientes: no se guarda.
-            finish(unsent(history_, TurnOutcome{TurnEnd::Error,
+            finish(unsent(TurnOutcome{TurnEnd::Error,
                                                 {},
                                                 ChatError{ErrorKind::BadResponse, 0,
                                                           "El modelo respondió sin texto ni "
@@ -281,8 +374,10 @@ void AgentLoop::next_call() {
             const std::string times = std::to_string(repeated_);
             stop(TurnEnd::RepeatedCalls,
                  "the same call was repeated " + times + " times in a row, so the turn was stopped.",
-                 "Se detuvo el turno: el modelo repitió la misma llamada " + times +
-                     " veces seguidas.");
+                 rejected_ ? "Se detuvo el turno: el modelo insistió en lo que rechazaste. Dile qué "
+                             "quieres en su lugar."
+                           : "Se detuvo el turno: el modelo repitió la misma llamada " + times +
+                                 " veces seguidas.");
             return;
         }
         set_state(LoopState::Checking);
@@ -292,40 +387,143 @@ void AgentLoop::next_call() {
             }
             continue;
         }
-        switch (env_.permissions.decide(call.raw_name, call.raw_arguments)) {
-        case Permission::Allow:
-            run_call();
-            return;
-        case Permission::Deny:
-            if (record(rejected("A permission rule denies it."))) {
+        if (call.raw_name == kExitPlanTool && env_.mode != PermissionMode::Plan) {
+            if (record(ToolResult{"Plan mode is off, so there is no plan to approve: go on with "
+                                  "the task.",
+                                  "No hay modo Plan", ToolStatus::Error})) {
                 return;
             }
             continue;
-        case Permission::Ask:
-            if (!env_.interactive) {
-                if (record(rejected("It needs approval and nobody can approve it in "
-                                    "non-interactive mode."))) {
+        }
+        const PermissionDecision decision = decide(nullptr);
+        if (decision.permission == Permission::Deny) {
+            if (record(ToolResult{decision.message, decision.display, ToolStatus::Error})) {
+                return;
+            }
+            continue;
+        }
+        if (env_.registry.changes_files(call.raw_name)) {
+            prepare_call(); // Primero se calcula el cambio: la pregunta lo enseña.
+            return;
+        }
+        if (call.raw_name == kExitPlanTool) {
+            ToolContext context = tool_context();
+            ToolResult plan =
+                env_.registry.execute(call.raw_name, call.raw_arguments, context);
+            if (plan.is_error()) {
+                if (record(plan)) {
                     return;
                 }
                 continue;
             }
-            set_state(LoopState::AwaitingApproval);
-            return;
+            plan_ = std::move(plan.text);
         }
+        if (decision.permission == Permission::Ask) {
+            set_state(LoopState::AwaitingApproval);
+        } else {
+            run_call();
+        }
+        return;
     }
     start_request();
+}
+
+PermissionDecision AgentLoop::decide(const std::filesystem::path* prepared) const {
+    const PendingCall& call = calls_[next_];
+    PermissionDecision decision =
+        env_.permissions.decide(env_.root, env_.mode, env_.interactive, call.raw_name,
+                                call.raw_arguments, prepared);
+    if (decision.permission == Permission::Deny) {
+        // Trae texto del modelo (la ruta) y del archivo de reglas.
+        ToolResult result = finished(
+            ToolResult{std::move(decision.message), std::move(decision.display)}, tool_context());
+        decision.message = std::move(result.text);
+        decision.display = std::move(result.display);
+    }
+    return decision;
+}
+
+ToolContext AgentLoop::tool_context() const {
+    return ToolContext{env_.root, *token_, tools_, env_.secrets, env_.prompt_options.run_process,
+                       [this](const std::filesystem::path& path) {
+                           return env_.permissions.read_denied(env_.root, path);
+                       }};
 }
 
 void AgentLoop::run_call() {
     const PendingCall& call = calls_[next_];
     set_state(LoopState::Running);
     launch([self = this, alive = alive_, post = post_, &registry = env_.registry,
-            &root = env_.root, &state = tools_, &token = *token_, secrets = env_.secrets,
-            run_process = env_.prompt_options.run_process, name = call.raw_name,
-            arguments = call.raw_arguments] {
-        ToolContext context{root, token, state, secrets, run_process};
+            context = tool_context(), name = call.raw_name,
+            arguments = call.raw_arguments]() mutable {
         ToolResult result = registry.execute(name, arguments, context);
-        post([self, alive, result = std::move(result), todos = state.todos]() mutable {
+        post([self, alive, result = std::move(result), todos = context.state.todos]() mutable {
+            if (*alive) {
+                self->on_tool_done(std::move(result), std::move(todos));
+            }
+        });
+    });
+}
+
+void AgentLoop::prepare_call() {
+    const PendingCall& call = calls_[next_];
+    launch([self = this, alive = alive_, post = post_, &registry = env_.registry,
+            context = tool_context(), name = call.raw_name,
+            arguments = call.raw_arguments]() mutable {
+        PrepareResult result = registry.prepare(name, arguments, context);
+        post([self, alive, result = std::move(result)]() mutable {
+            if (*alive) {
+                self->on_prepared(std::move(result));
+            }
+        });
+    });
+}
+
+void AgentLoop::on_prepared(PrepareResult result) {
+    if (cancel_requested_) {
+        answer_rest(cancelled_result());
+        finish(TurnOutcome{TurnEnd::Cancelled, {}, std::nullopt});
+        return;
+    }
+    if (const auto* answered = std::get_if<ToolResult>(&result)) {
+        if (!record(*answered)) {
+            next_call();
+        }
+        return;
+    }
+    change_ = std::get<std::shared_ptr<const PreparedChange>>(std::move(result));
+    // Otra vez, sobre la ruta que se va a escribir y con el modo de ahora.
+    const PermissionDecision decision = decide(&change_->path);
+    switch (decision.permission) {
+    case Permission::Allow:
+        apply();
+        return;
+    case Permission::Ask:
+        set_state(LoopState::AwaitingApproval);
+        return;
+    case Permission::Deny:
+        if (!record(ToolResult{decision.message, decision.display, ToolStatus::Error})) {
+            next_call();
+        }
+        return;
+    }
+}
+
+void AgentLoop::apply() {
+    if (!undo_.fits(*change_)) {
+        notify([notice = "/deshacer no podrá revertir " + change_->shown +
+                         ": los cambios de este turno pasan de 64 MiB."](
+                   const CodeObserver& observer) {
+            if (observer.on_notice) {
+                observer.on_notice(notice);
+            }
+        });
+    }
+    set_state(LoopState::Running);
+    launch([self = this, alive = alive_, post = post_, context = tool_context(),
+            change = change_]() mutable {
+        ToolResult result = apply_change(std::move(change), context);
+        post([self, alive, result = std::move(result), todos = context.state.todos]() mutable {
             if (*alive) {
                 self->on_tool_done(std::move(result), std::move(todos));
             }
@@ -342,8 +540,13 @@ void AgentLoop::on_tool_done(ToolResult result, std::vector<TodoItem> todos) {
             }
         });
     }
+    if (result.change != nullptr) {
+        undo_.add(result.change, std::move(result.created_folders));
+    }
     if (cancel_requested_) {
-        // C3 (edit/write): si la herramienta ya terminó, entregar su resultado real, no este.
+        if (change_ != nullptr) {
+            answer(result); // Una escritura no se cancela a la mitad: lo que de verdad pasó.
+        }
         answer_rest(cancelled_result());
         finish(TurnOutcome{TurnEnd::Cancelled, {}, std::nullopt});
         return;
@@ -356,14 +559,11 @@ void AgentLoop::on_tool_done(ToolResult result, std::vector<TodoItem> todos) {
 ToolResult AgentLoop::invalid_call_result(const PendingCall& call) {
     // El registro responde sin ejecutar nada: herramienta desconocida o argumentos que no son
     // un objeto. tools_ no se toca (y el hilo de trabajo no corre).
-    ToolContext context{env_.root, *token_, tools_, env_.secrets, env_.prompt_options.run_process};
+    ToolContext context = tool_context();
     ToolResult result = env_.registry.execute(call.raw_name, call.raw_arguments, context);
     if (!call.valid_arguments && result.status == ToolStatus::InvalidArguments) {
-        std::string echoed = shorten(call.raw_arguments, kMaxEchoedArgumentsBytes);
-        for (const std::string& secret : env_.secrets) {
-            echoed = hide_secret(std::move(echoed), secret);
-        }
-        result.text += " Received: " + echoed;
+        result.text += " Received: " + shorten(hide_secrets(call.raw_arguments, env_.secrets),
+                                               kMaxEchoedArgumentsBytes);
     }
     return result;
 }
@@ -395,6 +595,9 @@ void AgentLoop::answer(const ToolResult& result) {
         }
     });
     ++next_;
+    change_ = nullptr;
+    plan_.clear();
+    rejected_ = false;
 }
 
 void AgentLoop::answer_rest(const ToolResult& result) {

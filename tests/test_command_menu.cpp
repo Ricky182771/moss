@@ -284,11 +284,12 @@ TEST_CASE("El menú solo lista los comandos del modo que recibe", "[command_menu
 
     CHECK(menu.mode() == kChat);
 
-    // Modo código: /model, /clear y /ayuda; ninguno del chat.
+    // Modo código: los suyos; ninguno del chat.
     menu.update("/", true, chatbot::cli::CommandMode::Code);
     CHECK(menu.is_open());
     CHECK(menu.mode() == chatbot::cli::CommandMode::Code);
-    CHECK(shown(menu) == std::vector<std::string>{"/model", "/clear", "/ayuda"});
+    CHECK(shown(menu) == std::vector<std::string>{"/model", "/clear", "/permisos", "/deshacer",
+                                                  "/ayuda"});
     menu.update("/b", true, chatbot::cli::CommandMode::Code);
     CHECK(menu.matches().empty());
     CHECK(menu.handle(chatbot::cli::ListKey::Enter).type == chatbot::cli::CommandMenuAction::Type::Pass);

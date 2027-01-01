@@ -12,7 +12,7 @@ Moss es un chatbot tipo asistente general que corre en la terminal (pantalla com
 - **RPC (`rpc/`)**: ejecutable `moss-rpc`, la app sin pantalla por JSON-RPC 2.0 sobre stdin/stdout, para la interfaz gráfica (Flutter) y otras interfaces. Usa la misma lógica que la TUI (`Session`), sin FTXUI ni addons. Protocolo en `rpc/PROTOCOL.md`.
 - **Addons (`addons/`)**: bots que usan el mismo núcleo (hoy, Telegram), compilados por defecto solo en Linux; la app los arranca (`moss telegram`) y los configura en F2 → Addons (sección 14). `core` no sabe que existen; de `addons/`, `cli/` solo usa `chatbot::addon_settings`.
 - **Procesos (`process/`)**: `chatbot::process`, programas externos sin shell (`run_process`, `find_in_path`); la usan `cli/` y `code/`.
-- **Moss Code (`code/`)**: `chatbot::code`, el motor del modo agente de programación (herramientas de lectura, `ProjectRoot`, `AgentLoop`), sin terminal; `moss code -p` en C1; `moss code` abre su pantalla de solo lectura en C2 (`cli/src/code_screen.cpp` y `CodeMode`). Opción `CHATBOT_BUILD_CODE` (ON). Diseño: `guias/18-moss-code.md`; uso: `guias/19-moss-code-uso.md`.
+- **Moss Code (`code/`)**: `chatbot::code`, el motor del modo agente de programación (herramientas de leer y editar, `ProjectRoot`, permisos, `AgentLoop`), sin terminal; `moss code -p` corre sin pantalla y `moss code` abre la suya (`cli/src/code_screen.cpp` y `CodeMode`). Opción `CHATBOT_BUILD_CODE` (ON). Diseño: `guias/18-moss-code.md`; uso: `guias/19-moss-code-uso.md`.
 - **Interfaz gráfica (`gui/`)**: app de Flutter (`moss-gui`) que arranca `moss-rpc` como proceso hijo; sin lógica del núcleo (sección 16).
 - **Servidor**: API de NVIDIA NIM (plan gratuito), compatible con OpenAI: `POST {base_url}/chat/completions`.
 
@@ -112,7 +112,7 @@ moss/
 
 - `chatbot_core` (namespace `moss`) no depende de FTXUI ni addons, ni usa la terminal. `chatbot_markdown` (`chatbot::markdown`, namespace `chatbot::md`) no depende de core ni FTXUI; md4c en privado. El dibujo de markdown también usa `chatbot::md`.
 - `chatbot_process` solo depende de core. `chatbot_code` solo de `chatbot::core`, `chatbot::process` y nlohmann/json privado: nunca FTXUI, `cli/` ni addons; no calcula las carpetas de Moss (se le pasan).
-- Moss Code: toda ruta que pide el modelo pasa por `ProjectRoot` y los archivos se abren solo con `read_file`/`walk`; `git` y `rg` por ruta absoluta y sin shell; resultados con `hide_secret` y tope.
+- Moss Code: toda ruta que pide el modelo pasa por `ProjectRoot` y los archivos se abren solo con `read_file`/`walk` y se escriben solo con `write_file` (nunca en `.git` ni `.moss`; solo `/permisos quitar` cambia `.moss/settings.local.json`), tras `PermissionEngine`; `git` y `rg` por ruta absoluta y sin shell; resultados con `hide_secret` y tope.
 - `chatbot_cli_lib` solo depende de `chatbot::core`, `chatbot::markdown`, `chatbot::addon_settings`, `chatbot::process`, `chatbot::code` (con `CHATBOT_BUILD_CODE`) y nlohmann/json privado; sin FTXUI ni includes de `core/src`.
 - RPC solo depende de `chatbot_cli_lib` (con su `chatbot::addon_settings`, como `cli/`) y nlohmann/json; nunca FTXUI, `chatbot_cli_ui` ni addons (`chatbot::bot`, Telegram). Siempre se compila, también en Windows y sin addons. **Todo cambio de protocolo se documenta en `rpc/PROTOCOL.md` en el mismo PR**, incluida su tabla de estado.
 - `gui/` no es target de CMake: habla con `moss-rpc` solo por `rpc/PROTOCOL.md` (sección 16).
@@ -197,7 +197,7 @@ Presets de configure, build y test con el mismo nombre:
 - `tsan`: Debug con ThreadSanitizer.
 - `release`: Release (`-O3 -DNDEBUG`), mismos warnings y pruebas; ninguna prueba depende de `assert`.
 - En Linux todos incluyen Telegram por defecto. `dev-telegram` y `release-telegram` ya no existen; una caché con addons apagados necesita `-DCHATBOT_BUILD_TELEGRAM=ON` para encenderlos.
-- **Poca memoria (6 GB):** compilar con `cmake --build --preset asan -j2` y probar con `ctest --preset asan -j1`.
+- **Poca memoria (7 GB):** compilar con `-j6` en `dev` y `release` y con `-j3` en `asan` y `tsan`; probar con `ctest -j1`. Si el compilador muere por memoria, `-j2`.
 - **Codespace (opcional):** `tools/remote.sh check <preset>` compila y prueba en la nube el árbol de trabajo, también sin commit; `up` lo crea y `down` lo detiene.
 
 Comandos de verificación:
@@ -287,7 +287,7 @@ Detalle: guias/14-addons.md
 Definidos en `.claude/agents/`, con modelos más baratos para bajar el consumo por sesión. El agente principal planea, decide y escribe el código delicado; delega lo demás:
 
 - **`explorer`** (haiku, solo lectura): antes de tocar un módulo, para encontrar dónde está algo y leer la guía de la tabla "Antes de tocar un módulo". Devuelve `archivo:línea` y un resumen corto.
-- **`test-runner`** (haiku, no edita): para verificar cualquier cambio. Compila y prueba el preset pedido en el codespace si existe (`tools/remote.sh`) y, si no, en local con `-j2` y `ctest -j1`, sin `tools/smoke` ni API real.
+- **`test-runner`** (haiku, no edita): para verificar cualquier cambio. Compila y prueba el preset pedido en el codespace si existe (`tools/remote.sh`) y, si no, en local con `-j6` (`-j3` en `asan` y `tsan`) y `ctest -j1`, sin `tools/smoke` ni API real.
 - **`reviewer`** (sonnet, no edita): antes de dar algo por terminado, revisa el diff contra este archivo y devuelve hallazgos bloqueantes o menores.
 
 El agente principal no corre builds ni lee salidas largas directamente si `test-runner` puede hacerlo. La regla 3 (mostrar la salida real) se cumple con las líneas que `test-runner` copia tal cual: comandos, códigos de salida, resumen de ctest, warnings, errores y reportes de sanitizador.

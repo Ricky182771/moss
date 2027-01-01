@@ -1,0 +1,5 @@
+[
+  {"reasoning": "Leo el archivo antes de cambiarlo.", "tool_calls": [{"id": "call_0_read", "name": "read", "arguments": {"path": "src/util.cpp"}}]},
+  {"reasoning": "Cambio la marca.", "tool_calls": [{"id": "call_0_edit", "name": "edit", "arguments": {"path": "src/util.cpp", "old_string": "GRILLO-4410", "new_string": "GRILLO-5521"}}]},
+  {"content": "Cambié la marca."}
+]

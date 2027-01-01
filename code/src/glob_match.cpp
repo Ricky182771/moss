@@ -98,7 +98,12 @@ GlobPattern::GlobPattern(std::string_view pattern, bool ignore_case) : ignore_ca
     }
     whole_path_ = pattern.find('/') != std::string_view::npos;
     std::vector<std::string> variants;
-    expand_braces(std::string{pattern}, variants, kMaxAlternatives);
+    // Una de más, para saber si se pasa del tope.
+    expand_braces(std::string{pattern}, variants, kMaxAlternatives + 1);
+    if (variants.size() > kMaxAlternatives) {
+        complete_ = false;
+        variants.resize(kMaxAlternatives);
+    }
 
     for (const std::string& variant : variants) {
         const std::u32string p = decode(variant);

@@ -92,21 +92,23 @@ TEST_CASE("Menú de comandos: columnas alineadas", "[command_menu_view]") {
     CHECK(rows[1].rfind("  /", 0) == 0);
 }
 
-TEST_CASE("Menú de comandos: en modo código, sus tres comandos y sus columnas",
+TEST_CASE("Menú de comandos: en modo código, sus comandos y sus columnas",
           "[command_menu_view]") {
     CommandMenu menu;
     menu.update("/", true, chatbot::cli::CommandMode::Code);
     const ftxui::Screen screen = draw(menu, all_available(), 100, chatbot::cli::terminal_palette());
     const std::vector<std::string> rows = rows_of(screen);
-    REQUIRE(rows.size() == 4);
+    REQUIRE(rows.size() == 6);
     CHECK(rows[1].find("  /model [proveedor] [modelo]") == 0);
     CHECK(rows[2].find("  /clear") == 0);
-    CHECK(rows[3].find("  /ayuda") == 0);
+    CHECK(rows[3].find("  /permisos [quitar <número>]") == 0);
+    CHECK(rows[4].find("  /deshacer") == 0);
+    CHECK(rows[5].find("  /ayuda") == 0);
     // Alineado al más largo del modo, no al /guardar del chat.
     const int description = 2 + ftxui::string_width("/model [proveedor] [modelo]") + 2;
     CHECK(column_of(screen, 1, "Cambia de modelo") == description);
     CHECK(column_of(screen, 2, "Empieza una sesión nueva") == description);
-    CHECK(column_of(screen, 3, "Muestra las teclas") == description);
+    CHECK(column_of(screen, 5, "Muestra las teclas") == description);
 }
 
 TEST_CASE("Menú de comandos: el cursor lleva la selección a todo lo ancho", "[command_menu_view]") {

@@ -19,8 +19,8 @@ Moss ya no es parte del servicio social: Moss Code es de uso general, para cualq
 | D5 | Instrucciones del proyecto | `AGENTS.md` en la raíz del proyecto (el estándar abierto que ya usan Moss y OpenCode); si no hay, `CLAUDE.md`. Más uno personal en `~/.config/moss/AGENTS.md` | Decidido |
 | D6 | Pensamiento en el modo código | **Se reenvía**, con la misma llave en que llegó (`reasoning_content` o `reasoning`), en los mensajes del asistente de una sesión de código. Es una excepción a la regla de M3 ("nunca se reenvía"), y solo en el modo código: el chat no cambia | Propuesta (casi obligada, ver 3.4) |
 | D7 | Idioma de las herramientas | Nombres, descripciones e instrucciones de sistema del modo código **en inglés** (los modelos usan mejor las herramientas así). El modelo te contesta en español, y todo lo que ves en la pantalla está en español | Decidido |
-| D8 | Modos de permiso | Como Claude Code, con Shift+Tab: **Preguntar** (por defecto) → **Aceptar ediciones** → **Plan**. **Sin preguntar** solo con la bandera `--sin-preguntar` | Propuesta |
-| D9 | Reglas guardadas | `.moss/settings.json` (del proyecto, se puede subir a git) y `.moss/settings.local.json` (tuyo, ignorado por git), con la sintaxis de Claude Code: `bash(cmake --build:*)` | Propuesta |
+| D8 | Modos de permiso | Como Claude Code, con Shift+Tab: **Preguntar** (por defecto) → **Aceptar ediciones** → **Plan**. **Sin preguntar** solo con la bandera `--sin-preguntar` | **Decidido (C3)** |
+| D9 | Reglas guardadas | `.moss/settings.json` (del proyecto, se puede subir a git) y `.moss/settings.local.json` (tuyo, ignorado por git), con la sintaxis de Claude Code: `bash(cmake --build:*)` | **Decidido (C3)** |
 | D10 | Comandos con shell | La herramienta `bash` corre `bash -c` (es lo que el modelo espera). Es una excepción a "procesos sin shell" de `AGENTS.md`: solo para comandos que pidió el modelo y que tú aprobaste | Propuesta |
 | D11 | Dónde se guardan las sesiones | Carpeta aparte `…/moss/code/`, con su propio formato. No salen en la barra del chat, y una versión vieja de Moss no las ve | Propuesta |
 | D12 | `grep` | `rg` (ripgrep) si está en el `PATH`; si no, una búsqueda propia con `std::regex` y límites de tamaño | Decidido |
@@ -329,6 +329,23 @@ Las instrucciones del chat (`system_prompt` de `config.json`) **no** aplican en 
 - Ctrl+O es "salida completa" en el modo código y "foco a la barra" en el chat.
 - El resumen de `todo_write` es `Tareas` (la cuenta va en el resultado).
 - `main.cpp` soltó lo que comparten las dos pantallas: `scroll.h`, `key_events.h`, `appearance_startup.h`, `screen_input.h`, `prompt_menus.h` y `settings_binding.h`.
+### Lo que cambió al implementarlo (C3)
+
+- **Preparar y aplicar son dos pasos.** La herramienta arma el cambio completo en memoria (`PreparedChange`), la pregunta enseña ese diff y al aprobar se escribe ese mismo texto, si el archivo sigue igual byte por byte. Así no se aplica algo distinto de lo que se enseñó.
+- **Una sola puerta para escribir:** `ProjectRoot::write_file`. Vuelve a resolver la ruta, entra carpeta por carpeta sin seguir enlaces, escribe un temporal al lado y lo cambia por el original.
+- **`.git` y `.moss` no se escriben nunca**, en ningún nivel, modo ni regla (el diseño solo protegía la carpeta de Moss). Un `.git/hooks/…` o un `core.fsmonitor` es ejecutar código, y una regla en `.moss/` es darse permiso. Fuera de la raíz se sigue rechazando, también con permiso.
+- **El orden de los permisos es fijo** (`decide_permission`): ruta, `deny`, lo que solo lee, modo Plan, `exit_plan_mode`, el modo, `allow`, preguntar.
+- **Confianza (no estaba en el diseño):** las `allow` de un proyecto se ignoran hasta que las aceptas, y otra vez si cambia cualquier regla (quitar una `deny` también permite más). Sin eso, clonar un repo ajeno bastaría para que se editara sin preguntar. Con `-p` nunca se pregunta: se ignoran con aviso.
+- **`[t]` cambia el modo de la sesión** a Aceptar ediciones y no escribe ninguna regla: escribir en `.moss/` por una tecla era más permiso del que se pidió. Las reglas `bash(…)` y `.git/info/exclude` quedan para C4.
+- Una `deny` que no se entiende apaga todas las `allow`: es mejor preguntar de más que dejar pasar lo que se quiso negar.
+- En **Plan** las herramientas de editar no se ofrecen y, si el modelo las inventa, se niegan. `exit_plan_mode` solo existe en Plan y con pantalla.
+- **Las teclas de la pregunta** van en `approval_keys.h`: los primeros 400 ms se ignoran y cada tecla reinicia la cuenta, para que lo que ya ibas escribiendo no apruebe nada (con pausas más largas entre teclas, sí puede).
+- La pregunta enseña la ruta real, no la que escribió el modelo (puede ser un enlace).
+- El diff enseña los controles, los cambios de dirección y todo lo que no se ve como texto (`\x1B`, `\u202E`), y pasa por `hide_secret`.
+- Cancelar mientras se escribe no deja nada a medias: la escritura termina y su resultado dice que sí se aplicó.
+- **`/deshacer`** compara antes de restaurar: un archivo que cambiaste después no se toca. Guarda un turno, hasta 64 MiB, y el modelo se entera en el siguiente mensaje.
+- Los permisos viven en `CodeSession` y `CodeMode`, sin FTXUI, para que C6 los use por RPC.
+- Riesgos que quedan: `19-moss-code-uso.md`, sección Seguridad.
 ---
  
 ## 10. RPC y GUI (C6, boceto)
@@ -367,7 +384,7 @@ Todo aditivo, sin cambiar `protocol_version`:
 | **C0** (En revisión, PR #64) | Tool calling en el núcleo (3.1–3.5): `Role::Tool`, `ToolCall`, `content: null`, `tools`/`tool_choice`, el acumulador, `CompletionInfo.tool_calls`, `ToolCallStarted`, el pensamiento con su llave, recorte por grupos. `tools/fake-llm.py` con guiones de llamadas. La sonda `moss-tools-probe`. **Sin herramientas reales ni pantalla.** El chat no cambia en nada |
 | **C1** (En revisión, PR #65) | El motor sin pantalla: `code/` con `chatbot_code`, `ProjectRoot`, `read`, `glob`, `grep`, `todo_write`, `AgentLoop` con sus límites y cancelación, las instrucciones con `AGENTS.md`, y `moss code -p` (solo herramientas de lectura). Linux y Windows |
 | **C2** (En revisión, PR #66) | La TUI del modo código, de solo lectura: `moss code`, la vista de herramientas y tareas, la línea de estado, Esc, `/model`, `/clear`, Ctrl+O |
-| **C3** | Editar: `edit`, `write`, diffs, la pregunta de aprobación, los modos (Shift+Tab, Plan con `exit_plan_mode`), las reglas de `.moss/`, `/permisos` y `/deshacer` |
+| **C3** (En revisión) | Editar: `edit`, `write`, diffs, la pregunta de aprobación, los modos (Shift+Tab, Plan con `exit_plan_mode`), las reglas de `.moss/`, `/permisos` y `/deshacer` |
 | **C4** | Comandos en Linux: `bash` con grupo de procesos, entorno filtrado, reglas de comandos compuestos, salida en vivo, `!comando` |
 | **C5** | Sesiones y contexto: guardar después de cada paso, `--continuar` y `/reanudar`, uso de tokens, `/compact` y compactación automática, `/init` |
 | **C6** | RPC y GUI (sección 10) |

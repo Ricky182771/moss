@@ -28,13 +28,21 @@ struct Tool {
     std::string label;       ///< En español, para la pantalla ("Leer").
     /// Lo que sigue a la etiqueta en el resumen ("cli/src/main.cpp (1–200)"); vacío: solo etiqueta.
     std::function<std::string(const nlohmann::json& arguments)> summarize;
+    /// Las que cambian archivos la dejan vacía y ponen prepare.
     std::function<ToolResult(const nlohmann::json& arguments, ToolContext& context)> run;
+    std::function<PrepareResult(const nlohmann::json& arguments, ToolContext& context)> prepare{};
 };
 
 [[nodiscard]] std::shared_ptr<const Tool> make_read_tool();
 [[nodiscard]] std::shared_ptr<const Tool> make_glob_tool();
 [[nodiscard]] std::shared_ptr<const Tool> make_grep_tool();
 [[nodiscard]] std::shared_ptr<const Tool> make_todo_write_tool();
+[[nodiscard]] std::shared_ptr<const Tool> make_edit_tool();
+[[nodiscard]] std::shared_ptr<const Tool> make_write_tool();
+[[nodiscard]] std::shared_ptr<const Tool> make_exit_plan_tool();
+
+/// La herramienta que presenta el plan: solo existe en modo Plan.
+inline constexpr std::string_view kExitPlanTool = "exit_plan_mode";
 
 /// glob y grep con los programas en estas rutas absolutas (nullopt: sin git, se recorre la
 /// carpeta; sin rg, solo la búsqueda propia). Las herramientas los llaman con find_program; las
@@ -80,6 +88,17 @@ using ProjectFiles = std::variant<std::vector<WalkFile>, PathError>;
                                               const RelativeFilter& keep,
                                               const std::optional<std::string>& git_path);
 
+/// Una regla de .moss/ separada: "edit(tests/**)" es {"edit", "tests/**"}; "edit", {"edit"}.
+struct RuleParts {
+    std::string tool;
+    std::optional<std::string> pattern;
+};
+
+/// nullopt si la regla no se entiende: otra herramienta, sin cerrar, patrón vacío o uno que nunca
+/// coincidiría con una ruta del proyecto (absoluto, con "..", o que se pasa de los topes de
+/// GlobPattern). "carpeta/" es "carpeta/**".
+[[nodiscard]] std::optional<RuleParts> parse_rule(std::string_view text);
+
 /// La ruta en UTF-8 (en POSIX, los bytes tal cual), con separadores nativos o con '/'.
 [[nodiscard]] std::string utf8_text(const std::filesystem::path& path);
 [[nodiscard]] std::string generic_text(const std::filesystem::path& path);
@@ -90,6 +109,13 @@ using ProjectFiles = std::variant<std::vector<WalkFile>, PathError>;
 /// Texto del modelo para mostrar: como mucho max_bytes (sin partir un carácter), con "…" si se
 /// corta.
 [[nodiscard]] std::string shorten(std::string_view text, std::size_t max_bytes);
+
+/// text sin ninguna de secrets. Antes de recortar: de una key a medias ya no se reconoce nada.
+[[nodiscard]] std::string hide_secrets(std::string text, const std::vector<std::string>& secrets);
+
+/// Lo último de todo resultado: sin keys (hide_secret con context.secrets), nunca vacío y con
+/// cap_tool_output.
+[[nodiscard]] ToolResult finished(ToolResult result, const ToolContext& context);
 
 /// Error de ruta como resultado: el mensaje (inglés) tal cual y un display en español.
 [[nodiscard]] ToolResult path_error_result(const PathError& error);

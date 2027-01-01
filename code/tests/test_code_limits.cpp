@@ -1,7 +1,6 @@
-// Límites del turno desde config.json → "code", y el PermissionEngine de C1.
+// Límites del turno desde config.json → "code".
 
 #include "chatbot/code/code_limits.h"
-#include "chatbot/code/permissions.h"
 
 #include "temp_dir.hpp"
 
@@ -15,8 +14,6 @@
 using chatbot::code::CodeLimits;
 using chatbot::code::LoadedCodeLimits;
 using chatbot::code::load_code_limits;
-using chatbot::code::Permission;
-using chatbot::code::PermissionEngine;
 
 namespace {
 
@@ -91,20 +88,4 @@ TEST_CASE("code limits: \"code\" que no es objeto o config.json roto", "[code_li
     check_defaults(broken.limits);
     REQUIRE(broken.warnings.size() == 1);
     CHECK(broken.warnings[0].find("límites predeterminados") != std::string::npos);
-}
-
-TEST_CASE("permisos de C1: lectura sin preguntar, lo demás pregunta, permitir siempre",
-          "[permissions]") {
-    PermissionEngine engine;
-    for (const char* name : {"read", "glob", "grep", "todo_write"}) {
-        CHECK(engine.decide(name, "{}") == Permission::Allow);
-    }
-    CHECK(engine.decide("edit", "{}") == Permission::Ask);
-    engine.allow_always("edit");
-    CHECK(engine.decide("edit", "{}") == Permission::Allow);
-    CHECK(engine.decide("bash", "{}") == Permission::Ask);
-
-    PermissionEngine denying{[](std::string_view, std::string_view) { return Permission::Deny; }};
-    denying.allow_always("read");
-    CHECK(denying.decide("read", "{}") == Permission::Deny);
 }
