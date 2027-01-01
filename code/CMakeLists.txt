@@ -40,6 +40,7 @@ add_library(chatbot_code STATIC
     src/diff.cpp
     src/edit_text.cpp
     src/permissions.cpp
+    src/permission_settings.cpp
     src/output_cap.cpp
     src/project_root.cpp
     src/glob_match.cpp

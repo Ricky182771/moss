@@ -140,7 +140,7 @@ bool AgentLoop::respond_approval(ApprovalDecision decision, const std::string& r
         }
         return true;
     case ApprovalDecision::AllowAlways:
-        env_.permissions.allow_always(calls_[next_].info.name);
+        env_.mode = PermissionMode::AcceptEdits;
         break;
     case ApprovalDecision::Allow:
         break;
@@ -292,23 +292,18 @@ void AgentLoop::next_call() {
             }
             continue;
         }
-        switch (env_.permissions.decide(call.raw_name, call.raw_arguments)) {
+        const PermissionDecision decision = env_.permissions.decide(
+            env_.root, env_.mode, env_.interactive, call.raw_name, call.raw_arguments);
+        switch (decision.permission) {
         case Permission::Allow:
             run_call();
             return;
         case Permission::Deny:
-            if (record(rejected("A permission rule denies it."))) {
+            if (record(ToolResult{decision.message, decision.display, ToolStatus::Error})) {
                 return;
             }
             continue;
         case Permission::Ask:
-            if (!env_.interactive) {
-                if (record(rejected("It needs approval and nobody can approve it in "
-                                    "non-interactive mode."))) {
-                    return;
-                }
-                continue;
-            }
             set_state(LoopState::AwaitingApproval);
             return;
         }
@@ -320,10 +315,13 @@ void AgentLoop::run_call() {
     const PendingCall& call = calls_[next_];
     set_state(LoopState::Running);
     launch([self = this, alive = alive_, post = post_, &registry = env_.registry,
-            &root = env_.root, &state = tools_, &token = *token_, secrets = env_.secrets,
+            &root = env_.root, &permissions = env_.permissions, &state = tools_, &token = *token_, secrets = env_.secrets,
             run_process = env_.prompt_options.run_process, name = call.raw_name,
             arguments = call.raw_arguments] {
-        ToolContext context{root, token, state, secrets, run_process};
+        ToolContext context{root, token, state, secrets, run_process,
+                            [&root, &permissions](const std::filesystem::path& path) {
+                                return permissions.read_denied(root, path);
+                            }};
         ToolResult result = registry.execute(name, arguments, context);
         post([self, alive, result = std::move(result), todos = state.todos]() mutable {
             if (*alive) {

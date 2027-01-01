@@ -335,6 +335,9 @@ Outcome search_own(const Query& query, ToolContext& context,
         if (context.cancel.is_cancelled()) {
             return cancelled_result();
         }
+        if (context.read_denied && context.read_denied(file.path)) {
+            continue;
+        }
         const ReadResult read = context.root.read_file(file.path, kMaxFileBytes);
         const auto* content = std::get_if<FileContent>(&read);
         if (content == nullptr || content->truncated ||
@@ -418,7 +421,8 @@ struct RgParsed {
 /// La salida de rg --json (un mensaje por línea): match y context de un archivo, luego su end.
 /// Todo es texto ajeno: cada ruta pasa por resolve() y la que falla se salta; un archivo con
 /// binary_offset (rg vio un NUL) se descarta entero, como en la búsqueda propia.
-RgParsed parse_rg(std::string_view out, const Query& query, const ProjectRoot& root) {
+RgParsed parse_rg(std::string_view out, const Query& query, const ToolContext& context) {
+    const ProjectRoot& root = context.root;
     RgParsed parsed;
     FileHits current;
     for (std::size_t start = 0; start < out.size();) {
@@ -466,7 +470,8 @@ RgParsed parse_rg(std::string_view out, const Query& query, const ProjectRoot& r
             }
             const ResolvedPath resolved = root.resolve(*path);
             const auto* canonical = std::get_if<fs::path>(&resolved);
-            if (canonical == nullptr || !query.keeps(*canonical)) {
+            if (canonical == nullptr || !query.keeps(*canonical) ||
+                (context.read_denied && context.read_denied(*canonical))) {
                 continue;
             }
             file.display = root.display(*canonical);
@@ -592,7 +597,7 @@ std::optional<Outcome> search_rg(const Query& query, ToolContext& context,
     if (result.exit_code == 2 && result.err.find("regex parse error") != std::string::npos) {
         return Outcome{invalid_pattern(shorten(result.err, kMaxShownErrorBytes))};
     }
-    RgParsed parsed = parse_rg(result.out, query, context.root);
+    RgParsed parsed = parse_rg(result.out, query, context);
     const bool truncated = result.out.size() >= process::kMaxProcessOutput;
     // 0: hubo coincidencias; 1: ninguna; 2: algún error, pero con "summary" terminó de buscar.
     const bool finished =

@@ -898,13 +898,12 @@ TEST_CASE("code session: Deny y el modo sin interfaz rechazan sin preguntar",
         options.rule = [](std::string_view name, std::string_view) {
             return name == "count" ? Permission::Deny : Permission::Allow;
         };
-        expected = "The user rejected this action. Reason: A permission rule denies it.";
+        expected = "Denied.";
     }
     SECTION("sin interfaz, Ask se rechaza") {
         options.rule = [](std::string_view, std::string_view) { return Permission::Ask; };
         options.interactive = false;
-        expected = "The user rejected this action. Reason: It needs approval and nobody can "
-                   "approve it in non-interactive mode.";
+        expected = "Nobody can approve it.";
     }
     harness.open(options);
     harness.respond({calls_response({{"c1", "count", "{}"}}), answer_response("Entendido.")});

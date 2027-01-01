@@ -97,6 +97,8 @@ struct CodeSessionEnvironment {
     std::vector<std::string> secrets{};
     CodeLimits limits{};
     PermissionEngine permissions{};
+    /// El modo con que empieza la sesión.
+    PermissionMode mode = PermissionMode::Ask;
     /// false (moss code -p): lo que haya que preguntar se rechaza sin esperar.
     bool interactive = true;
 };

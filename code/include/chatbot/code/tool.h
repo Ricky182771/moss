@@ -89,6 +89,8 @@ struct ToolContext {
     std::vector<std::string> secrets{};
     /// Para glob y grep (git, rg).
     ProcessLauncher run_process = process::run_process;
+    /// Archivos (ya resueltos) que una regla deny no deja leer: grep se los salta. Vacío: ninguno.
+    std::function<bool(const std::filesystem::path& path)> read_denied{};
 };
 
 /// Una herramienta; se define en src/ (usa nlohmann::json, dependencia privada).

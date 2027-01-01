@@ -84,6 +84,17 @@ using ProjectFiles = std::variant<std::vector<WalkFile>, PathError>;
                                               const RelativeFilter& keep,
                                               const std::optional<std::string>& git_path);
 
+/// Una regla de .moss/ separada: "edit(tests/**)" es {"edit", "tests/**"}; "edit", {"edit"}.
+struct RuleParts {
+    std::string tool;
+    std::optional<std::string> pattern;
+};
+
+/// nullopt si la regla no se entiende: otra herramienta, sin cerrar, patrón vacío o uno que nunca
+/// coincidiría con una ruta del proyecto (absoluto, con "..", o que se pasa de los topes de
+/// GlobPattern). "carpeta/" es "carpeta/**".
+[[nodiscard]] std::optional<RuleParts> parse_rule(std::string_view text);
+
 /// La ruta en UTF-8 (en POSIX, los bytes tal cual), con separadores nativos o con '/'.
 [[nodiscard]] std::string utf8_text(const std::filesystem::path& path);
 [[nodiscard]] std::string generic_text(const std::filesystem::path& path);
