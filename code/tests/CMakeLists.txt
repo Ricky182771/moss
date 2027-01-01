@@ -2,6 +2,8 @@
 add_executable(chatbot_code_tests
     test_code_limits.cpp
     test_code_session.cpp
+    test_diff.cpp
+    test_edit_text.cpp
     test_glob_match.cpp
     test_glob_tool.cpp
     test_grep_tool.cpp
