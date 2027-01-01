@@ -235,6 +235,23 @@ TEST_CASE("la carpeta a la que lleva un enlace .moss o .git tampoco se escribe",
           kAllow);
 }
 
+TEST_CASE("un enlace .git roto, o hacia su propia carpeta, protege lo que cuelga de ella",
+          "[permisos]") {
+    ToolFixture fixture;
+    fixture.file("a/x.txt", "");
+    fixture.file("b/x.txt", "");
+    fixture.file("c/x.txt", "");
+    project_root_test::symlink_or_skip("falta", fixture.project.proy / "a" / ".git");
+    project_root_test::symlink_or_skip(".", fixture.project.proy / "b" / ".git");
+    for (const char* path : {"a/falta", "b/config", "b/hooks/pre-commit"}) {
+        INFO(path);
+        CHECK(decide(PermissionEngine{}, fixture, PermissionMode::NoQuestions, "write", path) ==
+              kDeny);
+    }
+    CHECK(decide(PermissionEngine{}, fixture, PermissionMode::NoQuestions, "write", "c/y.txt") ==
+          kAllow);
+}
+
 TEST_CASE("grep no enseña líneas de un archivo que read tiene prohibido", "[permisos]") {
     ToolFixture fixture;
     fixture.file(".env", "CLAVE=uno\n");
@@ -299,6 +316,11 @@ TEST_CASE("una regla deny rota apaga lo que permite sin preguntar", "[permisos]"
                      R"json({"permissions": {"allow": ["edit"], "Deny": ["edit(src/**)"]}})json");
         warning = "la llave \"Deny\" no se conoce";
     }
+    SECTION("permissions mal escrita") {
+        fixture.file(".moss/settings.json",
+                     R"json({"permissions": {"allow": ["edit"]}, "deny": ["edit(src/**)"]})json");
+        warning = "la llave \"deny\" no se conoce";
+    }
     SECTION("por un enlace: sería un archivo que el modelo sí puede editar") {
         fixture.file("docs/reglas.json", R"json({"permissions": {"allow": ["edit"]}})json");
         fs::create_directories(fixture.project.proy / ".moss");
@@ -309,7 +331,7 @@ TEST_CASE("una regla deny rota apaga lo que permite sin preguntar", "[permisos]"
     SECTION("una deny sobre un enlace roto") {
         write_rules(fixture, {"edit"}, {"edit(.env)"});
         project_root_test::symlink_or_skip("falta.env", fixture.project.proy / ".env");
-        warning = "nombra un enlace roto";
+        warning = "nombra un enlace que no se puede seguir";
     }
     SECTION("es una carpeta") {
         fs::create_directories(fixture.project.proy / ".moss" / "settings.json");

@@ -1,6 +1,7 @@
 // ProjectRoot en Windows con Win32: uniones (no piden privilegios) y enlaces simbólicos (que no
 // se siguen; si Windows no deja crearlos, SKIP). CMake solo compila este archivo en Windows.
 
+#include "chatbot/code/permissions.h"
 #include "project_root_fixture.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -147,6 +148,7 @@ TEST_CASE("ProjectRoot (Windows): los enlaces simbólicos no se siguen", "[proje
     dir_symlink_or_skip((project.proy / "src").native(), project.proy / "enlace-src", cleanup);
     // Un enlace hacia un servidor: mirarlo sin seguirlo no conecta con él.
     dir_symlink_or_skip(L"\\\\servidor-que-no-existe\\recurso", project.proy / "red", cleanup);
+    dir_symlink_or_skip(L"\\\\servidor-que-no-existe\\recurso", project.proy / ".moss", cleanup);
     const ProjectRoot root = open_root(project.proy);
 
     const PathError local = failure(root.resolve("enlace-src\\a.txt"));
@@ -155,6 +157,8 @@ TEST_CASE("ProjectRoot (Windows): los enlaces simbólicos no se siguen", "[proje
 
     const auto start = std::chrono::steady_clock::now();
     CHECK(failure_kind(root, "red\\x.txt") == PathErrorKind::Unresolvable);
+    CHECK(chatbot::code::load_permission_settings(root).broken);
+    CHECK(root.check_writable(root.path() / "b.txt").has_value());
     CHECK(failure(root.resolve_entry(root.path() / "red")).kind == PathErrorKind::Unresolvable);
     CHECK(walk_all(root, root.path()) == std::vector<std::string>{"src/a.txt"});
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(

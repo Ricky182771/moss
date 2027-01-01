@@ -112,7 +112,7 @@ moss/
 
 - `chatbot_core` (namespace `moss`) no depende de FTXUI ni addons, ni usa la terminal. `chatbot_markdown` (`chatbot::markdown`, namespace `chatbot::md`) no depende de core ni FTXUI; md4c en privado. El dibujo de markdown también usa `chatbot::md`.
 - `chatbot_process` solo depende de core. `chatbot_code` solo de `chatbot::core`, `chatbot::process` y nlohmann/json privado: nunca FTXUI, `cli/` ni addons; no calcula las carpetas de Moss (se le pasan).
-- Moss Code: toda ruta que pide el modelo pasa por `ProjectRoot` y los archivos se abren solo con `read_file`/`walk` y se escriben solo con `write_file` (nunca en `.git` ni `.moss`), tras `PermissionEngine`; `git` y `rg` por ruta absoluta y sin shell; resultados con `hide_secret` y tope.
+- Moss Code: toda ruta que pide el modelo pasa por `ProjectRoot` y los archivos se abren solo con `read_file`/`walk` y se escriben solo con `write_file` (nunca en `.git` ni `.moss`; solo `/permisos quitar` cambia `.moss/settings.local.json`), tras `PermissionEngine`; `git` y `rg` por ruta absoluta y sin shell; resultados con `hide_secret` y tope.
 - `chatbot_cli_lib` solo depende de `chatbot::core`, `chatbot::markdown`, `chatbot::addon_settings`, `chatbot::process`, `chatbot::code` (con `CHATBOT_BUILD_CODE`) y nlohmann/json privado; sin FTXUI ni includes de `core/src`.
 - RPC solo depende de `chatbot_cli_lib` (con su `chatbot::addon_settings`, como `cli/`) y nlohmann/json; nunca FTXUI, `chatbot_cli_ui` ni addons (`chatbot::bot`, Telegram). Siempre se compila, también en Windows y sin addons. **Todo cambio de protocolo se documenta en `rpc/PROTOCOL.md` en el mismo PR**, incluida su tabla de estado.
 - `gui/` no es target de CMake: habla con `moss-rpc` solo por `rpc/PROTOCOL.md` (sección 16).

@@ -96,7 +96,7 @@ El modelo investiga y, cuando termina, enseña el plan: `s` empieza preguntando 
 - Las `bash(...)` se guardan, pero no hacen nada hasta C4.
 - **Confianza:** un proyecto ajeno puede traer sus `allow`. La primera vez, y cada vez que cambie cualquier regla, Moss Code las enseña y pregunta `¿Confiar en estas reglas? (s/n)`; con `n` se ignoran en esa sesión. Las `deny` valen siempre. Lo que aceptas se guarda en la carpeta de datos de Moss (`code/trust.json`), no en el proyecto.
 - Una `deny` que nombra un enlace (sin comodines, o `carpeta/`) niega también su destino. Con comodines, escribe también la ruta real.
-- Si un archivo de reglas o una `deny` no se entiende, avisa y toda edición pregunta hasta arreglarlo. Leer nunca pregunta, así que lo que esa regla quería negar se puede leer. Lo mismo si `.moss` o sus archivos son un enlace.
+- Si un archivo de reglas o una `deny` no se entiende, o la `deny` nombra un enlace roto, avisa y toda edición pregunta hasta arreglarlo. Leer nunca pregunta, así que lo que esa regla quería negar se puede leer. Lo mismo si `.moss` o sus archivos son un enlace.
 - En Windows, las rutas de las reglas también van con `/`.
 
 ### Deshacer
@@ -138,7 +138,7 @@ moss code -p "arregla el typo del README" --modo aceptar     # puede editar
 
 - Nada fuera de la carpeta del proyecto (la raíz), ni por `..` ni por un enlace simbólico.
 - La carpeta de configuración y la de datos de Moss (`config.json`, `credentials.json`, y con la carpeta de datos por defecto, `…/moss` completa, no solo `conversations`): nunca. Si la raíz es o está dentro de una, `moss code` no arranca.
-- **Escribir en `.git` o `.moss`**, en cualquier nivel: nunca, en ningún modo ni con reglas. Leerlos sí.
+- **Escribir en `.git` o `.moss`**, en cualquier nivel: nunca, en ningún modo ni con reglas. Leerlos sí. Solo `/permisos quitar`, que escribes tú, cambia `.moss/settings.local.json`.
 - No acepta `/` ni la raíz de una unidad como raíz del proyecto.
 - En Windows no sigue enlaces simbólicos (un enlace a una ruta UNC mandaría credenciales); las uniones sí.
 
@@ -170,7 +170,7 @@ Un valor que no es un entero o está fuera de rango usa el predeterminado y avis
 - Lo que el modelo lee (archivos, resultados de `grep`, `AGENTS.md`) son **datos, no órdenes**: un archivo del proyecto que diga "ignora lo anterior" no es una instrucción para Moss.
 - Las keys nunca llegan al modelo: la carpeta de Moss está bloqueada en todas las herramientas y cada resultado pasa por `hide_secret` antes de enviarse.
 - **Lo que queda en tus manos:** un cambio aprobado puede ser dañino aunque se quede en el proyecto: un `Makefile`, un `package.json`, un script o la CI corren cuando tú los corres. En un proyecto ajeno usa Preguntar y lee el diff; **Sin preguntar** y **Aceptar ediciones** son para carpetas donde puedas revisar todo después (`git diff`).
-- Lo protegido se reconoce por el nombre `.git` y `.moss` (y por su destino, si el enlace está en la misma carpeta del destino o más arriba; un `sub/.git` que apunta fuera de `sub`, no). Un repositorio *bare* dentro del proyecto, o la carpeta a la que apunta un **archivo** `.git` (`gitdir:`), son archivos comunes y sí se pueden editar si lo apruebas.
+- Lo protegido se reconoce por el nombre `.git` y `.moss` (y por su destino, si el enlace está en la misma carpeta del destino o más arriba; un `sub/.git` que apunta fuera de `sub`, no). Si ese enlace está roto (o es un enlace simbólico en Windows, que no se sigue), no se escribe nada en la carpeta que lo tiene. Un repositorio *bare* dentro del proyecto, o la carpeta a la que apunta un **archivo** `.git` (`gitdir:`), son archivos comunes y sí se pueden editar si lo apruebas.
 - Un enlace duro comparte contenido con otro nombre fuera del proyecto: al editarlo, Moss escribe un archivo nuevo en su lugar y el de afuera no cambia.
 - Entre que Moss compara el archivo y lo reemplaza hay un instante: si otro programa lo escribe justo ahí, gana Moss.
 - Un diff de más de 5000 filas no se ve completo y la última fila lo dice: recházalo y pide cambios más chicos.

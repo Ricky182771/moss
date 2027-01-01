@@ -34,13 +34,15 @@ std::string in_quotes(std::string_view text) {
 std::variant<std::optional<std::string>, PathError> read_settings(const ProjectRoot& root,
                                                                   RuleSource source) {
     const fs::path path = root.path() / fs::path{std::string{rule_file(source)}};
-    std::error_code error;
-    if (fs::symlink_status(path, error).type() == fs::file_type::not_found) {
-        return std::optional<std::string>{};
-    }
+    // Antes que nada: en Windows, mirar dentro de un .moss que apunta a un servidor ya conecta.
     const ResolvedPath resolved = root.resolve(rule_file(source));
     if (const auto* problem = std::get_if<PathError>(&resolved)) {
         return *problem;
+    }
+    std::error_code error;
+    if (fs::symlink_status(std::get<fs::path>(resolved), error).type() ==
+        fs::file_type::not_found) {
+        return std::optional<std::string>{};
     }
     // Por un enlace, las reglas serían un archivo común del proyecto, que el modelo sí puede editar.
     if (std::get<fs::path>(resolved) != path) {
@@ -79,7 +81,7 @@ ordered_json parse_settings(const std::string& text) {
 }
 
 /// Un patrón de ruta sin comodines que nombra un enlace: la ruta real, relativa a la raíz; si no,
-/// vacío. nullopt si el enlace está roto: no se sabe qué hay que negar.
+/// vacío. nullopt si el enlace no se puede seguir: no se sabe qué hay que negar.
 std::optional<std::string> link_target(const ProjectRoot& root, std::string_view rule) {
     const std::optional<RuleParts> parts = parse_rule(rule);
     if (!parts || !parts->pattern || parts->tool == "bash") {
@@ -124,7 +126,9 @@ void load_file(const ProjectRoot& root, RuleSource source, PermissionSettings& s
     }
     for (const auto& [key, value] : parsed.items()) {
         if (key != "permissions") {
-            warn("la llave " + in_quotes(key) + " no se conoce y se ignora.", false);
+            // Una lista o un objeto puede traer las deny de quien escribió mal "permissions".
+            warn("la llave " + in_quotes(key) + " no se conoce y se ignora.",
+                 value.is_structured());
         }
     }
     const auto permissions = parsed.find("permissions");
@@ -156,7 +160,9 @@ void load_file(const ProjectRoot& root, RuleSource source, PermissionSettings& s
             const std::optional<std::string> target =
                 deny ? link_target(root, rule) : std::string{};
             if (!target) {
-                warn("la regla deny " + in_quotes(rule) + " nombra un enlace roto.", true);
+                warn("la regla deny " + in_quotes(rule) +
+                         " nombra un enlace que no se puede seguir.",
+                     true);
             }
             settings.rules.push_back(PermissionRule{rule, deny, source, target.value_or("")});
         }
