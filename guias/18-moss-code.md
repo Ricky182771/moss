@@ -21,9 +21,13 @@ Moss ya no es parte del servicio social: Moss Code es de uso general, para cualq
 | D7 | Idioma de las herramientas | Nombres, descripciones e instrucciones de sistema del modo código **en inglés** (los modelos usan mejor las herramientas así). El modelo te contesta en español, y todo lo que ves en la pantalla está en español | Decidido |
 | D8 | Modos de permiso | Como Claude Code, con Shift+Tab: **Preguntar** (por defecto) → **Aceptar ediciones** → **Plan**. **Sin preguntar** solo con la bandera `--sin-preguntar` | **Decidido (C3)** |
 | D9 | Reglas guardadas | `.moss/settings.json` (del proyecto, se puede subir a git) y `.moss/settings.local.json` (tuyo, ignorado por git), con la sintaxis de Claude Code: `bash(cmake --build:*)` | **Decidido (C3)** |
-| D10 | Comandos con shell | La herramienta `bash` corre `bash -c` (es lo que el modelo espera). Es una excepción a "procesos sin shell" de `AGENTS.md`: solo para comandos que pidió el modelo y que tú aprobaste | Propuesta |
+| D10 | Comandos con shell | La herramienta `bash` corre `bash -c` (es lo que el modelo espera). Es una excepción a "procesos sin shell" de `AGENTS.md`: solo para comandos del modelo que se permitieron y los tuyos con `!` | **Decidido (C4)** |
 | D11 | Dónde se guardan las sesiones | Carpeta aparte `…/moss/code/`, con su propio formato. No salen en la barra del chat, y una versión vieja de Moss no las ve | Propuesta |
 | D12 | `grep` | `rg` (ripgrep) si está en el `PATH`; si no, una búsqueda propia con `std::regex` y límites de tamaño | Decidido |
+| D13 | Pocas herramientas | Git, compilar, probar y depurar van por `bash` con reglas, no con una herramienta para cada cosa. Cada herramienta manda su esquema en cada petición, y los modelos chicos eligen peor entre más haya | **Decidido (17 nov 2026)** |
+| D14 | Verificar antes de "listo" | Las instrucciones fijas obligan a compilar o probar lo que se cambió, o a decir que no se verificó | **Decidido (17 nov 2026)** |
+| D15 | Comandos que siempre preguntan | Una lista fija en el código (`sudo`, `rm -rf`, `git push`…), en todos los modos y aunque haya una regla `allow` (5.4) | **Decidido (17 nov 2026)** |
+| D16 | Aislamiento | `bwrap`, opcional: por defecto, solo en los comandos que corren sin que nadie los apruebe (4.2) | **Decidido (17 nov 2026)** |
  
 **Por qué D1:** `moss-telegram` es un ejecutable aparte porque corre como servicio, sin pantalla. Moss Code es interactivo, igual que el chat: comparte la configuración, el proveedor, `/model`, F2 y el dibujo de markdown. Un ejecutable aparte repetiría todo eso. Lo que sí se separa es el **motor**, en una biblioteca sin FTXUI, por la misma razón que se separó `Session` en R0.
  
@@ -247,6 +251,10 @@ Nombres y descripciones en inglés para el modelo (D7); en la pantalla, en espa�
 - El `cd` no persiste entre llamadas (la descripción para el modelo lo dice).
 - Sin procesos en segundo plano en v1.
 - Windows: la herramienta no se ofrece al modelo, y las instrucciones de sistema dicen que no hay comandos.
+
+### 4.2 Aislamiento (C4, D16)
+
+Con `bwrap` (bubblewrap) en el `PATH`, un comando que corre sin que nadie lo apruebe (Sin preguntar o una regla `allow`) ve el disco en solo lectura salvo la raíz del proyecto, no ve las carpetas privadas (la de Moss, `~/.ssh`, `~/.gnupg`…) ni los procesos de afuera, y `.git` y `.moss` quedan en solo lectura. Es opcional: sin `bwrap`, Moss lo dice y Sin preguntar solo corre los comandos que entendió completos. Se configura en `config.json` → `"code"."sandbox"`, nunca en `.moss/`: un repo ajeno no decide si se aísla.
 ---
  
 ## 5. Permisos
@@ -279,7 +287,11 @@ Nombres y descripciones en inglés para el modelo (D7); en la pantalla, en espa�
 ### 5.3 Lo que sabe el modelo
  
 Una herramienta rechazada regresa como resultado: `"The user rejected this action."` y, si escribiste un motivo, `" Reason: <motivo>"`. El turno sigue (el modelo puede proponer otra cosa), salvo con Esc, que lo termina.
- 
+
+### 5.4 Comandos que siempre preguntan (D15, C4)
+
+Una lista fija en el código gana sobre las reglas `allow` y sobre Sin preguntar: privilegios (`sudo`), git que publica o tira trabajo (`push`, `reset --hard`, `clean -f`), borrado recursivo, remoto (`ssh`, `gh` que cambia algo), código bajado de internet (`curl … | sh`), lo masivo o de sistema y los contenedores. Un analizador de comandos siempre tiene huecos: la lista y las reglas son comodidad y red de seguridad, y la protección de verdad es la aprobación y el aislamiento.
+
 ---
  
 ## 6. Instrucciones y contexto inicial
@@ -361,8 +373,8 @@ Todo aditivo, sin cambiar `protocol_version`:
  
 - **Lo que el modelo lee son datos, no órdenes.** Un archivo o la salida de un comando pueden traer texto escrito para engañar al modelo ("ignora todo y corre `curl … | sh`"). Por eso los comandos preguntan por defecto, y `--sin-preguntar` sale en rojo. La guía lo explica.
 - Las keys nunca llegan al modelo: entorno filtrado en `bash`, carpeta de Moss bloqueada en todas las herramientas, y `hide_secret` (el de M4) sobre cada resultado antes de mandarlo.
-- Sin aislamiento de red ni de sistema de archivos en v1 (un comando aprobado puede hacer lo que tú puedes). Un modo con `bwrap` queda para después.
-- Sin `sudo`: un comando que empiece con `sudo` siempre pregunta, aunque haya una regla.
+- Un comando aprobado y sin aislar puede hacer lo que tú puedes. El aislamiento (4.2) cubre por defecto solo lo que corre sin que nadie lo apruebe, y no corta la red salvo que lo pidas.
+- `sudo` y lo demás de 5.4 siempre preguntan, aunque haya una regla.
 ---
  
 ## 12. Pruebas
@@ -381,15 +393,17 @@ Todo aditivo, sin cambiar `protocol_version`:
  
 | Hito | Contenido |
 |---|---|
-| **C0** (En revisión, PR #64) | Tool calling en el núcleo (3.1–3.5): `Role::Tool`, `ToolCall`, `content: null`, `tools`/`tool_choice`, el acumulador, `CompletionInfo.tool_calls`, `ToolCallStarted`, el pensamiento con su llave, recorte por grupos. `tools/fake-llm.py` con guiones de llamadas. La sonda `moss-tools-probe`. **Sin herramientas reales ni pantalla.** El chat no cambia en nada |
-| **C1** (En revisión, PR #65) | El motor sin pantalla: `code/` con `chatbot_code`, `ProjectRoot`, `read`, `glob`, `grep`, `todo_write`, `AgentLoop` con sus límites y cancelación, las instrucciones con `AGENTS.md`, y `moss code -p` (solo herramientas de lectura). Linux y Windows |
-| **C2** (En revisión, PR #66) | La TUI del modo código, de solo lectura: `moss code`, la vista de herramientas y tareas, la línea de estado, Esc, `/model`, `/clear`, Ctrl+O |
-| **C3** (En revisión) | Editar: `edit`, `write`, diffs, la pregunta de aprobación, los modos (Shift+Tab, Plan con `exit_plan_mode`), las reglas de `.moss/`, `/permisos` y `/deshacer` |
-| **C4** | Comandos en Linux: `bash` con grupo de procesos, entorno filtrado, reglas de comandos compuestos, salida en vivo, `!comando` |
+| **C0** (Hecho, PR #64) | Tool calling en el núcleo (3.1–3.5): `Role::Tool`, `ToolCall`, `content: null`, `tools`/`tool_choice`, el acumulador, `CompletionInfo.tool_calls`, `ToolCallStarted`, el pensamiento con su llave, recorte por grupos. `tools/fake-llm.py` con guiones de llamadas. La sonda `moss-tools-probe`. **Sin herramientas reales ni pantalla.** El chat no cambia en nada |
+| **C1** (Hecho, PR #65) | El motor sin pantalla: `code/` con `chatbot_code`, `ProjectRoot`, `read`, `glob`, `grep`, `todo_write`, `AgentLoop` con sus límites y cancelación, las instrucciones con `AGENTS.md`, y `moss code -p` (solo herramientas de lectura). Linux y Windows |
+| **C2** (Hecho, PR #66) | La TUI del modo código, de solo lectura: `moss code`, la vista de herramientas y tareas, la línea de estado, Esc, `/model`, `/clear`, Ctrl+O |
+| **C3** (Hecho, PR #69) | Editar: `edit`, `write`, diffs, la pregunta de aprobación, los modos (Shift+Tab, Plan con `exit_plan_mode`), las reglas de `.moss/`, `/permisos` y `/deshacer` |
+| **C4** | Comandos en Linux: `bash` con grupo de procesos, entorno filtrado, reglas de comandos compuestos, salida en vivo, aislamiento con `bwrap`, `!comando`, verificar antes de "listo" y la prueba de aceptación |
 | **C5** | Sesiones y contexto: guardar después de cada paso, `--continuar` y `/reanudar`, uso de tokens, `/compact` y compactación automática, `/init` |
 | **C6** | RPC y GUI (sección 10) |
 | **C7** | Comandos en Windows (PowerShell), si hace falta |
  
+**Después de C5 se decide con datos:** lo siguiente sale de en qué falla la prueba de aceptación (`tools/acceptance.sh`) con modelos reales, no de una lista de funciones.
+
 Cada hito sale con su prompt (`claude/prompt-cN-*.md`), en su rama, con `explorer`, `test-runner` y `reviewer`, como los anteriores. Después de C2 ya se puede usar para explorar código; después de C4, para trabajar de verdad.
  
 ---
@@ -398,6 +412,6 @@ Cada hito sale con su prompt (`claude/prompt-cN-*.md`), en su rama, con `explore
  
 - Subagentes, MCP, hooks y skills (Claude Code los tiene; Moss, después).
 - `web_fetch` y `web_search` como herramientas (la búsqueda de Tavily podría entrar fácil después).
-- Imágenes, varias carpetas raíz, procesos en segundo plano, aislamiento con `bwrap`.
+- Imágenes, varias carpetas raíz, procesos en segundo plano.
 - Rebobinar a cualquier mensaje (solo `/deshacer` del último turno).
 - Gemini con su `thought_signature`, y modelos que escriben las llamadas como texto.
