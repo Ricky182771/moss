@@ -496,7 +496,8 @@ TEST_CASE("bash: el orden de decisión", "[permisos]") {
 TEST_CASE("las reglas bash(…) en un comando completo", "[permisos]") {
     ToolFixture fixture;
     fs::create_directories(fixture.project.proy / "sub");
-    write_rules(fixture, {"bash(cmake --build:*)", "bash(ctest:*)", "bash(ls)", "bash(./x.sh)"},
+    write_rules(fixture, {"bash(cmake --build:*)", "bash(ctest:*)", "bash(ls)", "bash(./x.sh)",
+                          "bash(bash build.sh)", "bash(make)", "bash(git status:*)"},
                 {"bash(npm:*)", "bash(eval:*)"});
     const PermissionEngine engine = engine_for(fixture);
     REQUIRE(engine.settings().warnings.empty());
@@ -505,15 +506,17 @@ TEST_CASE("las reglas bash(…) en un comando completo", "[permisos]") {
     };
     for (const char* command :
          {"cmake --build --preset dev", "cmake --build x && ctest --preset dev 2>&1 | ctest", "ls",
-          "./x.sh", "cd sub && ctest", "cd ./sub && ls", "cd . ; ls", "cd sub"}) {
+          "./x.sh", "cd sub && ctest", "cd . ; ctest", "cd sub"}) {
         INFO(command);
         CHECK(asking(command) == kAllow);
         CHECK(decide_bash(engine, fixture, PermissionMode::Ask, command).by_rule);
     }
     for (const char* command :
-         {"cmake -S .", "ls -la", "ctest && make", "ctest > x", "ctest | tee x", "echo $(ctest)",
+         {"cmake -S .", "ls -la", "ctest && make x", "ctest > x", "ctest | tee x", "echo $(ctest)",
           "cd .. && ls", "cd / && ls", "cd - && ls", "cd ~ && ls", "cd && ls", "cd sub && cd .. && ls",
-          "ls && cd sub", "cd sub && ./x.sh", "cd sub > x && ls", "cd .moss/../.. && ls",
+          "ls && cd sub", "cd sub && ./x.sh",
+          // En otra carpeta, una regla exacta nombra otra cosa.
+          "cd sub && ls", "cd sub && bash build.sh", "cd sub && make", "cd sub && git status", "cd sub > x && ls", "cd .moss/../.. && ls",
           "/tmp/ctest", "env ctest"}) {
         INFO(command);
         CHECK(asking(command) == kAsk);
@@ -577,6 +580,8 @@ TEST_CASE("bash: la pregunta y lo que ofrece la tecla t", "[permisos]") {
           Rules{"bash(cmake --build:*)", "bash(ctest --preset:*)"});
     CHECK(offers("ls && ctest --preset a; ctest --preset b") == Rules{"bash(ctest --preset:*)"});
     CHECK(offers("python3 x.py") == Rules{"bash(python3 x.py)"});
+    CHECK(offers("cd . && ctest --preset a") == Rules{"bash(ctest --preset:*)"});
+    CHECK(offers("cd . && python3 x.py").empty());
     for (const char* command :
          {"a b && c d && e f && g h", "rm -rf x", "echo $(ls)", "make > x", "cat *.c", "git push"}) {
         INFO(command);

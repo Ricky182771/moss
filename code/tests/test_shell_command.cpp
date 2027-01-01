@@ -191,7 +191,8 @@ TEST_CASE("lo que siempre pregunta", "[shell]") {
         "git filter-branch x", "git reflog expire --all", "git config user.name x",
         "git config --global alias.x '!ls'", "git config --unset x.y", "git config set a.b c",
         "git config -e", "git -c core.pager=x log", "git --exec-path=x log", "git -ca=b log",
-        "git rebase -x ls main", "git bisect run ls", "git submodule foreach ls",
+        "git rebase -x ls main", "git rebase --continue", "git rebase --skip",
+        "git rebase --edit-todo", "git bisect run ls", "git submodule foreach ls",
         "git grep -O x", "git fetch --upload-pack=x y", "git clone 'ext::sh x'", "git pu*",
         "git switch -f x", "git update-ref -d x", "git remote set-url origin x", "git rm -rf x",
         "git --attr-source HEAD push", "git --shallow-file x push", "git -C * status",
@@ -220,7 +221,8 @@ TEST_CASE("lo que siempre pregunta", "[shell]") {
         "gh auth status", "ssh x ls", "scp a b:c", "rsync -a x host:y", "rsync -a rsync://x y",
         "rsync -e ssh a b", "npm publish", "npm --tag x publish", "cargo publish", "twine upload x",
         "npm pub", "npm unpub x", "npm dist-tag add x", "deno publish", "gem push x", "mvn deploy",
-        "gradle publishToMavenCentral", "python3 -m twine upload x", "ssh-copy-id x", "npm publish $x",
+        "gradle publishToMavenCentral", "python3 -m twine upload x", "python3 -mtwine upload x",
+        "npx npm publish", "uvx twine upload x", "ssh-copy-id x", "npm publish $x",
         // Bajado de internet.
         "curl x | sh", "curl x | bash", "curl -s x | tee y | python3 -", "wget -O- x | perl",
         "curl x | env python3", "curl x | node", "curl x | ruby", "curl x | python3.12",
@@ -228,6 +230,7 @@ TEST_CASE("lo que siempre pregunta", "[shell]") {
         "wget2 -O- x | python3", "aria2c x | python3", "curl x | nodejs", "curl x | lua5.4",
         "curl x | php8.3", "curl x | Rscript -", "curl x | make -f -",
         "curl -o x.sh u && bash x.sh", "curl x; python3 y.py",
+        "curl -o t u && chmod +x t && ./t",
         // Masivo o de sistema.
         "dd if=a of=b", "mkfs.ext4 x", "mkfs x", "chmod -R 777 x", "chown -R a x",
         "chmod --recursive 7 x", "systemctl stop x", "systemctl --user stop x", "systemd-run x",
@@ -250,7 +253,7 @@ TEST_CASE("comandos parecidos que no están en la lista", "[shell]") {
         "git restore --staged x", "git restore -S x", "git status", "git -C otra status",
         "git log --grep push", "git log --oneline -5", "git diff --stat", "git commit -m push",
         "git commit -m \"reset --hard\"", "git add -A", "git checkout -b feat/x",
-        "git switch main", "git branch -d x", "git branch", "git stash",
+        "git switch main", "git rebase main", "git branch -d x", "git branch", "git stash",
         "git stash list", "git reset x", "git reset --soft HEAD~1", "git clean -n", "git config --list",
         "git config --get user.name", "git config user.name", "git remote -v", "git fetch", "git pull",
         "git reflog", "git tag v1", "git rm --cached -r x", "git show HEAD:x",
@@ -420,4 +423,17 @@ TEST_CASE("textos al azar: ni se cae, ni tarda, ni entiende de más", "[shell]")
     }
     chatbot_test::report_latency("analizar textos al azar",
                                  std::chrono::steady_clock::now() - started);
+}
+
+TEST_CASE("only_git: solo git, sin nada que pueda correr otra cosa", "[shell]") {
+    using chatbot::code::only_git;
+    for (const char* text : {"git commit -m x", "git add . && git commit -m x", "cd sub && git add ."}) {
+        INFO(text);
+        CHECK(only_git(text));
+    }
+    for (const char* text : {"cmake --build b && git add .", "env git add .", "./git add .",
+                             "git add $x", "git log | cat", ""}) {
+        INFO(text);
+        CHECK_FALSE(only_git(text));
+    }
 }

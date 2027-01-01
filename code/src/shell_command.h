@@ -64,6 +64,9 @@ struct ShellRule {
 [[nodiscard]] bool rule_denies(const ShellRule& rule, std::string_view text,
                                const std::optional<ShellCommand>& parsed);
 
+/// true si el comando se entiende y cada parte es git, tal cual, sin envoltorios (o un cd).
+[[nodiscard]] bool only_git(std::string_view text);
+
 /// El patrón que se le ofrece al usuario para permitir part siempre: "cmake --build:*", o el comando
 /// exacto si el programa puede ejecutar cualquier otra cosa. nullopt si no se puede ofrecer.
 [[nodiscard]] std::optional<std::string> suggested_pattern(const ShellPart& part);

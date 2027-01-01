@@ -116,11 +116,16 @@ struct PermissionEngine::Compiled {
         return nullptr;
     }
 
-    /// true si una allow cubre part. trusted: también cuentan las de los archivos.
-    [[nodiscard]] bool allows_part(const ShellPart& part, bool trusted) const {
+    /// true si una allow cubre part. trusted: también cuentan las de los archivos. moved: después
+    /// de un cd, "make" o "bash build.sh" son otros archivos que los que se aceptaron: solo cubre
+    /// una regla de prefijo, y git (que ejecuta lo que diga la configuración del repositorio que
+    /// encuentre ahí) solo bash sola.
+    [[nodiscard]] bool allows_part(const ShellPart& part, bool trusted, bool moved) const {
         return std::any_of(rules.begin(), rules.end(), [&](const Rule& candidate) {
             return !candidate.rule.deny && candidate.tool == kBashTool &&
-                   (trusted || candidate.accepted) && rule_allows(candidate.command, part);
+                   (trusted || candidate.accepted) && rule_allows(candidate.command, part) &&
+                   (!moved || candidate.command.words.empty() ||
+                    (candidate.command.prefix && candidate.command.words.front() != "git"));
         });
     }
 };
@@ -215,7 +220,7 @@ PermissionDecision PermissionEngine::decide_command(const ProjectRoot& root, Per
         const bool moved = enters_project_folder(command->front(), root);
         for (const ShellPart& part : *command) {
             if (!(moved && &part == &command->front()) &&
-                ((moved && depends_on_folder(part)) || !compiled_->allows_part(part, trusted_))) {
+                ((moved && depends_on_folder(part)) || !compiled_->allows_part(part, trusted_, moved))) {
                 missing.push_back(&part);
             }
         }
@@ -236,8 +241,8 @@ PermissionDecision PermissionEngine::decide_command(const ProjectRoot& root, Per
             const std::optional<ShellRule> parsed =
                 pattern ? parse_shell_rule(*pattern) : std::nullopt;
             if (!parsed || !rule_allows(*parsed, *part) || rule.size() > kMaxOfferBytes ||
-                (command->size() > 1 && depends_on_folder(*part) &&
-                 enters_project_folder(command->front(), root))) {
+                (enters_project_folder(command->front(), root) &&
+                 (depends_on_folder(*part) || !parsed->prefix))) {
                 decision.offers.clear();
                 return decision;
             }

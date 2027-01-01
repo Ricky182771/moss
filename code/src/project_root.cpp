@@ -383,6 +383,11 @@ std::optional<PathError> ProjectRoot::check_writable(const fs::path& resolved) c
                               " is never written, in any mode): " +
                               shown_path(display(resolved)));
     };
+    // Con objects y refs al lado, un HEAD vuelve repositorio a cualquier carpeta, y su config le
+    // dice a git qué ejecutar.
+    if (same_component(resolved.filename(), from_utf8("HEAD"), true)) {
+        return protected_path("HEAD");
+    }
     // La ruta completa: abrir moss code dentro de un .git no lo hace escribible.
     for (const fs::path& part : resolved) {
         for (const std::string_view name : kProtectedNames) {

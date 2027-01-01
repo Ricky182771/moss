@@ -463,13 +463,13 @@ std::optional<std::string_view> always_asks(std::string_view program) {
 
 constexpr auto kPublishers = std::to_array<std::string_view>(
     {"npm", "pnpm", "yarn", "bun", "deno", "cargo", "poetry", "uv", "hatch", "pdm", "dart",
-     "flutter", "gem", "mvn", "gradle", "gradlew"});
+     "flutter", "gem", "mvn", "gradle", "gradlew", "npx", "pnpx", "bunx", "uvx", "pipx"});
 
 /// true si word, un argumento de program, publica.
 bool publishes(std::string_view program, std::string_view word) {
     const bool node = program == "npm" || program == "pnpm" || program == "yarn";
     return word.starts_with("publish") || word.starts_with("unpub") || word == "yank" ||
-           word == "deploy" || (program == "gem" && word == "push") ||
+           word == "deploy" || word == "twine" || (program == "gem" && word == "push") ||
            (node && (word == "pub" || word == "deprecate" || word == "dist-tag"));
 }
 
@@ -617,7 +617,9 @@ std::optional<std::string_view> git_reason(const Words& words, bool unknown_args
         args.has_long("--exec") ||
         std::any_of(args.others.begin(), args.others.end(),
                     [](std::string_view word) { return word.starts_with("ext::"); }) ||
-        (verb == "rebase" && args.has_short("x")) ||
+        // Sigue un rebase que dejó a medias quién sabe quién: su lista puede traer "exec".
+        (verb == "rebase" && (args.has_short("x") || args.has_long("--continue") ||
+                              args.has_long("--skip") || args.has_long("--edit-todo"))) ||
         (verb == "grep" && (args.has_short("O") || args.has_long("--open-files-in-pager"))) ||
         (verb == "clone" && (args.has_short("uc") || args.has_long("--config") ||
                              args.has_long("--template"))) ||
@@ -763,7 +765,7 @@ std::optional<std::string_view> command_reason(const Words& words, bool unknown_
     }
     if (is_interpreter(program) &&
         std::any_of(words.begin() + 1, words.end(),
-                    [](const ShellWord& word) { return word.text == "twine"; })) {
+                    [](const ShellWord& word) { return word.text.ends_with("twine"); })) {
         return kRemote;
     }
     return std::nullopt;
@@ -973,7 +975,9 @@ std::optional<std::string_view> always_ask_reason(std::string_view text,
                 return reason;
             }
             const std::string_view program = program_name(command.front().text);
-            if (downloaded && is_interpreter(program)) {
+            // También "chmod +x t && ./t".
+            if (downloaded && (is_interpreter(program) ||
+                               command.front().text.find('/') != std::string::npos)) {
                 return kDownloaded;
             }
             downloads = downloads || is_downloader(program);
@@ -1006,6 +1010,14 @@ std::optional<ShellRule> parse_shell_rule(std::string_view pattern) {
         rule.words.push_back(word.text);
     }
     return rule;
+}
+
+bool only_git(std::string_view text) {
+    const std::optional<ShellCommand> parsed = parse_shell_command(text);
+    return parsed && std::all_of(parsed->begin(), parsed->end(), [](const ShellPart& part) {
+               const std::string& program = part.words().front().text;
+               return part.commands.size() == 1 && (program == "git" || program == "cd");
+           });
 }
 
 bool rule_allows(const ShellRule& rule, const ShellPart& part) {
