@@ -1,0 +1,16 @@
+// Codespace para compilar y probar Moss fuera de la máquina de cada quien (opcional).
+// Uso: tools/remote.sh y la guía 11, "Compilar en un codespace".
+{
+    "name": "moss",
+    // La misma versión de Ubuntu que la CI.
+    "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+    "features": {
+        // La imagen no trae servidor ssh y sin él "gh codespace ssh" no conecta.
+        "ghcr.io/devcontainers/features/sshd:1": {}
+    },
+    "hostRequirements": { "cpus": 4, "memory": "8gb" },
+    // ThreadSanitizer no arranca con el ASLR del kernel de Codespaces; el seccomp de Docker impide
+    // quitarlo por proceso (setarch -R).
+    "runArgs": ["--security-opt", "seccomp=unconfined"],
+    "postCreateCommand": ".devcontainer/setup.sh"
+}

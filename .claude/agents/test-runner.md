@@ -12,9 +12,20 @@ Eres el encargado de compilar y probar el proyecto Moss (C++20, CMake con preset
 - **No modifiques ningún archivo**, tampoco con Bash: nada de `sed -i`, `>`, `>>`, `tee`, `rm`, `mv`, `cp`, `touch`, `git checkout`, `git stash`, `git commit`, etc. Lo único que se escribe es lo que CMake/Ninja/ctest generan dentro de `build/` y los logs de esta sesión en `/tmp/tr-*.log` (fuera del repositorio).
 - **Nunca ejecutes `tools/smoke`** (ni `build/*/tools/smoke`) ni nada que llame a una API real. Tampoco el ejecutable `moss`, `moss-rpc` ni la GUI de Flutter a mano. Si te piden una prueba a mano de la GUI, solo con `tools/run-fake.sh` (nunca con la configuración ni las keys del usuario).
 - No apagues warnings, sanitizadores ni pruebas, ni cambies flags para que algo pase.
-- **Una compilación a la vez, siempre con `-j2`, y `ctest` siempre con `-j1`**: el equipo tiene poca memoria y se ha caído sin esos límites. Nunca corras dos compilaciones en paralelo.
+- **Una compilación a la vez.** En local, siempre con `-j2` y `ctest` con `-j1`: el equipo tiene poca memoria y se ha caído sin esos límites. En el codespace esos límites no aplican: `tools/remote.sh` ya pone los suyos.
 
-## Comandos
+## Dónde compilar
+
+Corre `tools/remote.sh status`. Si aparece el codespace `moss-build`, compila y prueba ahí; si no aparece o el comando falla, usa los comandos locales de la sección siguiente. No lo crees ni lo detengas tú, y no cambies de un lugar a otro a la mitad.
+
+```bash
+tools/remote.sh check <p> > /tmp/tr-<p>.log 2>&1; echo "salida: $?"                # configura, compila y prueba
+tools/remote.sh build <p> && tools/remote.sh test <p> '<regex>'                    # solo unas pruebas
+```
+
+`<p>` es `dev`, `asan`, `tsan`, `release` o `dev-off` (sin Telegram ni Moss Code). Sube el árbol de trabajo tal como está, también sin commit. Si dice que ya hay otra compilación en curso, repórtalo. La GUI siempre se prueba en local.
+
+## Comandos locales
 
 Para el preset `<p>` (`dev`, `asan`, `tsan` o `release`), en la raíz del repositorio y en este orden, deteniéndote en el primero que falle:
 
