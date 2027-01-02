@@ -15,6 +15,8 @@ Uso (comando completo en gui/README.md):
                             [--tls CERT KEY] [--script ARCHIVO.json]
                             [--log-requests ARCHIVO.jsonl]
                             [--require-reasoning-replay]
+                            [--usage final|text|all|null] [--reject-stream-options]
+                            [--context-window N] [--max-context-bytes N]
 
 Con --tls responde por HTTPS con TLS 1.2 como máximo (lo que tiene Schannel en
 Windows 10): lo usa la CI de Windows (tools/check-rpc-https.ps1).
@@ -24,6 +26,13 @@ la lista JSON del archivo (formato en tests/data/fake-llm/README.md): texto,
 pensamiento y llamadas a herramientas. Con --log-requests se guarda el cuerpo
 de cada petición (nunca cabeceras) y con --require-reasoning-replay se exige que
 los asistentes con llamadas devuelvan su pensamiento.
+
+El contexto: --usage manda los tokens usados (un token por cada 3.5 bytes del
+cuerpo) en un pedazo sin "choices", junto con el último texto, en todos los
+pedazos o como null; solo si la petición trae stream_options.include_usage.
+--reject-stream-options responde 400 si lo trae. --context-window N lo dice en
+/models y --max-context-bytes N responde 400, sin gastar un paso del guion, a los
+cuerpos de más de N bytes.
 """
 
 import argparse
@@ -68,7 +77,7 @@ def chunks(text, size):
 
 
 SCRIPT_KEYS = {"content", "reasoning", "reasoning_key", "tool_calls", "chunk_size",
-               "variant", "finish_reason", "mixed_first_chunk"}
+               "variant", "finish_reason", "mixed_first_chunk", "wait"}
 CALL_KEYS = {"id", "name", "arguments", "omit_id"}
 VARIANTS = ("indexed", "no_index", "single_chunk")
 REASONING_KEYS = ("reasoning_content", "reasoning")
@@ -106,6 +115,7 @@ def load_script(path):
         check(where, step, "variant", (str,), VARIANTS)
         check(where, step, "mixed_first_chunk", (bool,))
         check(where, step, "chunk_size", (int,))
+        check(where, step, "wait", (int, float))
         if step.get("chunk_size", 1) < 1:
             raise ValueError("%s: \"chunk_size\" debe ser >= 1" % where)
         check(where, step, "tool_calls", (list,))
@@ -142,6 +152,8 @@ class Handler(BaseHTTPRequestHandler):
     lock = threading.Lock()  # protege el cursor del guion, el contador de ids y el registro
     next_step = 0
     next_call_id = 0
+    usage = None  # La forma de mandar los tokens en esta petición.
+    input_tokens = 0
     server_version = "fake-llm"  # run-fake.sh lo busca en la cabecera Server.
 
     def log_message(self, fmt, *args):  # Sin la conversación en el registro.
@@ -171,7 +183,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.rstrip("/") != "/v1/models":
             return self.send_json(404, {"error": {"message": "No existe."}})
-        self.send_json(200, {"object": "list", "data": [{"id": m, "object": "model"} for m in MODELS]})
+        window = {"context_length": self.opts.context_window} if self.opts.context_window else {}
+        self.send_json(200, {"object": "list",
+                             "data": [{"id": m, "object": "model", **window} for m in MODELS]})
 
     def do_POST(self):
         if self.path.rstrip("/") != "/v1/chat/completions":
@@ -193,6 +207,17 @@ class Handler(BaseHTTPRequestHandler):
             )
         if self.opts.require_reasoning_replay and replay_missing(request):
             return self.send_json(400, {"error": {"message": REPLAY_ERROR}})
+        if self.opts.reject_stream_options and "stream_options" in request:
+            return self.send_json(400, {"error": {"message": "Unrecognized request argument supplied: "
+                                                             "stream_options"}})
+        limit = self.opts.max_context_bytes
+        if limit and length > limit:
+            return self.send_json(400, {"error": {
+                "message": "This model's maximum context length is %d tokens. However, your messages "
+                           "resulted in %d tokens." % (self.tokens(limit), self.tokens(length)),
+                "code": "context_length_exceeded"}})
+        self.usage = self.opts.usage if (request.get("stream_options") or {}).get("include_usage") else None
+        self.input_tokens = self.tokens(length)
         model = request.get("model", "fake")
         if self.script is not None:
             return self.scripted(request, model)
@@ -209,6 +234,10 @@ class Handler(BaseHTTPRequestHandler):
                     "finish_reason": "stop",
                 }],
             })
+
+    @staticmethod
+    def tokens(size):
+        return -(-size * 2 // 7)
 
     def take_step(self):
         """Siguiente elemento del guion y los ids que le tocan; None si se agotó."""
@@ -233,6 +262,7 @@ class Handler(BaseHTTPRequestHandler):
         if taken is None:
             return self.send_json(500, {"error": {"message": "fake-llm: script exhausted"}})
         step, calls = taken
+        time.sleep(step.get("wait", 0))
         key = step.get("reasoning_key", "reasoning_content")
         content, reasoning = step.get("content"), step.get("reasoning")
         finish = step.get("finish_reason", "tool_calls" if calls else "stop")
@@ -299,24 +329,42 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         delay = 0.25 if self.opts.slow else 0.04
 
+        sent = [0]
+
         def event(delta, finish=None):
+            sent[0] += len(json.dumps(delta))
             body = {
                 "id": "fake-1",
                 "object": "chat.completion.chunk",
                 "model": model,
                 "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
             }
+            if self.usage == "null":
+                body["usage"] = None
+            elif self.usage == "all" or self.usage == "text" and finish:
+                body["usage"] = usage()
             self.wfile.write(b"data: " + json.dumps(body).encode() + b"\n\n")
             self.wfile.flush()
             time.sleep(delay)
+
+        def usage():
+            out = self.tokens(sent[0])
+            return {"prompt_tokens": self.input_tokens, "completion_tokens": out,
+                    "total_tokens": self.input_tokens + out}
+
+        def done():
+            if self.usage == "final":
+                self.wfile.write(b"data: " + json.dumps({"choices": [], "usage": usage()}).encode()
+                                 + b"\n\n")
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
 
         try:
             if deltas is not None:  # Respuesta del guion: ya viene armada.
                 for d in deltas:
                     event(d)
                 event({}, finish)
-                self.wfile.write(b"data: [DONE]\n\n")
-                self.wfile.flush()
+                done()
                 return
             event({"role": "assistant", "content": None})
             if self.opts.reasoning:
@@ -325,8 +373,7 @@ class Handler(BaseHTTPRequestHandler):
             for part in chunks(ANSWER, 8):
                 event({"content": part})
             event({}, "stop")
-            self.wfile.write(b"data: [DONE]\n\n")
-            self.wfile.flush()
+            done()
         except (BrokenPipeError, ConnectionResetError):
             pass  # Moss canceló (Esc o Detener).
 
@@ -349,6 +396,14 @@ def main():
     parser.add_argument("--require-reasoning-replay", action="store_true",
                         help="400 si una petición con tools devuelve un asistente con "
                              "tool_calls sin reasoning_content ni reasoning")
+    parser.add_argument("--usage", choices=("final", "text", "all", "null"),
+                        help="cómo manda los tokens usados a quien pide include_usage")
+    parser.add_argument("--reject-stream-options", action="store_true",
+                        help="400 si la petición trae stream_options")
+    parser.add_argument("--context-window", type=int, metavar="TOKENS",
+                        help="context_length de los modelos en /models")
+    parser.add_argument("--max-context-bytes", type=int, metavar="BYTES",
+                        help="400 de contexto a los cuerpos más grandes")
     Handler.opts = parser.parse_args()
     if Handler.opts.script:
         try:

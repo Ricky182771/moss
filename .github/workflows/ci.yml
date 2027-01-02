@@ -101,6 +101,10 @@ jobs:
       - name: Moss Code de punta a punta
         run: python3 -I tools/check-code-e2e.py build/${{ matrix.preset }}/cli/moss
 
+      # Se va la luz: SIGKILL en cada punto de un turno, y después se reanuda.
+      - name: Moss Code tras un kill -9
+        run: python3 -I tools/check-code-kill.py build/${{ matrix.preset }}/cli/moss
+
       # Sin CHAT_API_KEY el programa debe salir con código 1 y el error de
       # configuración, sin abrir la interfaz ni conectarse a nada.
       - name: Arranque sin API key

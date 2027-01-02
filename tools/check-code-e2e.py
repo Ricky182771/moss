@@ -326,13 +326,13 @@ def check_log(case, log):
                 raise Fail("un mensaje tool trae %r: %r" % (unwanted, m.get("content")))
 
 
-def start_server(work, env, port, script, log):
+def start_server(work, env, port, script, log, extra=()):
     server_err = work / "fake-llm.err"
     with open(server_err, "wb") as err:
         server = subprocess.Popen(
             [sys.executable, "-I", str(REPO / "tools" / "fake-llm.py"), "--port", str(port),
              "--script", str(SCRIPTS / script), "--log-requests", str(log),
-             "--require-reasoning-replay"],
+             "--require-reasoning-replay", *extra],
             env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err)
     try:
         wait_for_server(server, port, server_err)
