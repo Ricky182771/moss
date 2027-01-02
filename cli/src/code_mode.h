@@ -127,8 +127,8 @@ command_rows(const std::string& command, const std::vector<std::string>& secrets
                                                     const CodePaths& paths,
                                                     std::function<std::time_t()> now);
 
-/// Lo que no debe llegar al modelo: la key del modelo, las del entorno y todas las de
-/// credentials.json (la búsqueda, otros proveedores y cualquier otra). Sin vacíos ni repetidos.
+/// Lo que no debe llegar al modelo: la key del modelo, las del entorno y todas las
+/// guardadas que se pudieron leer (la búsqueda, otros proveedores y cualquier otra). Sin vacíos ni repetidos.
 [[nodiscard]] std::vector<std::string> code_secrets(const Config& config, const CodePaths& paths);
 
 /// La carpeta de datos de la app por defecto, sin CHAT_DATA_DIR: el padre de las conversaciones.

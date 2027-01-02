@@ -130,7 +130,7 @@ public:
     /// CHAT_API_KEY) …abcd", "guardada: …abcd", "no se pudo abrir la guardada",
     /// "opcional en local" o "".
     [[nodiscard]] std::string key_status() const;
-    /// Hay key en credentials.json para el proveedor.
+    /// Hay una key guardada para el proveedor.
     [[nodiscard]] bool has_saved_key() const { return !saved_key().empty(); }
     /// Por qué no se pudo leer la key guardada del proveedor, o vacío.
     [[nodiscard]] std::string key_problem() const;

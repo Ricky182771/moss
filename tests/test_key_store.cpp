@@ -123,6 +123,7 @@ TEST_CASE("migrar: la versión 1 pasa al llavero o a DPAPI, con un solo aviso", 
     CHECK(store.migrate() == (keyring ? "Tus API keys ahora están en el llavero del sistema."
                                       : "Tus API keys ahora están cifradas con tu cuenta de "
                                         "Windows."));
+    CHECK(store.closed_names().empty()); // Moss Code las tapa desde este arranque.
     CHECK(keys_of(store) == kKeys);
     CHECK(disk.clean());
     CHECK(disk.json().at("version") == 2);

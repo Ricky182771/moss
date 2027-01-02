@@ -106,7 +106,7 @@ struct ProviderChoice {
     bool needs_key = true;
     bool endpoint = false;  ///< Un endpoint de "endpoints".
     bool current = false;   ///< Es el de config.json.
-    bool key_saved = false; ///< Hay key en credentials.json (credentials_key).
+    bool key_saved = false; ///< Hay una guardada (credentials_key).
     bool local = false;     ///< Servidor local: no necesita key.
     bool selectable = false;
     std::string note{}; ///< "", kNoKeyNote o kKeyClosedNote (si no es selectable).
@@ -245,7 +245,7 @@ public:
     [[nodiscard]] const std::vector<std::string>& startup_warnings() const {
         return startup_warnings_;
     }
-    /// Hay key de búsqueda (CHAT_SEARCH_API_KEY o credentials.json).
+    /// Hay key de búsqueda (CHAT_SEARCH_API_KEY o guardada).
     /// También si está en un llavero que no se ha abierto: se abre con la primera búsqueda.
     [[nodiscard]] bool has_search_key() const {
         return search_provider_ != nullptr || search_closed_;
@@ -359,9 +359,9 @@ private:
     /// (Re)construye el cliente y el runner con config_ (completa). El
     /// runner viejo se destruye (join) antes que el cliente que usa.
     void connect();
-    /// Proveedor de /buscar con la key vigente (CHAT_SEARCH_API_KEY o
-    /// credentials.json), o nullptr si no hay; si credentials.json no se
-    /// puede leer, nullptr y el motivo en warning.
+    /// Proveedor de /buscar con la key vigente (CHAT_SEARCH_API_KEY o la
+    /// guardada), o nullptr si no hay; si no se pudo leer, nullptr y el
+    /// motivo en warning.
     [[nodiscard]] std::shared_ptr<SearchProvider> load_search(std::string& warning) const;
     /// Las opciones de load_config con lo de env_.
     [[nodiscard]] ConfigOptions config_options() const;

@@ -619,6 +619,12 @@ std::string KeyStore::migrate() {
     if (force_file_) {
         return lowered_notice(before.value().kind == File::Kind::Keyring);
     }
+    if (after.kind == File::Kind::Keyring) {
+        // Ya se leyeron: closed_names() no debe darlas por cerradas (code_secrets no las taparía).
+        opened_id_ = after.id;
+        opened_ = StoredKeys{};
+        opened_->credentials.keys = before.value().keys;
+    }
     return after.kind == File::Kind::Keyring
                ? "Tus API keys ahora están en el llavero del sistema."
                : "Tus API keys ahora están cifradas con tu cuenta de Windows.";

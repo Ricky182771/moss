@@ -13,13 +13,13 @@ inline constexpr std::string_view kMissingSearchKey =
     "Configura la key de búsqueda en Configuración (F2) → Búsqueda web";
 
 /// Estado del formulario "Búsqueda web", sin FTXUI: la key de Tavily
-/// escrita, la guardada en credentials.json ("search:tavily") y la de
+/// escrita, la guardada ("search:tavily") y la de
 /// CHAT_SEARCH_API_KEY, que bloquea el campo. La key nunca se muestra en
 /// claro (mask_key). Se usa solo desde el hilo de la interfaz.
 class SearchSettings {
 public:
     SearchSettings() = default;
-    /// saved: la de credentials.json (vacía si no hay); env: la de
+    /// saved: la guardada (vacía si no hay); env: la de
     /// CHAT_SEARCH_API_KEY si está definida y no vacía.
     /// closed: hay una guardada, pero no se pudo leer.
     SearchSettings(std::string saved, std::optional<std::string> env, bool closed = false);

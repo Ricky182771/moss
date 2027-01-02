@@ -99,8 +99,8 @@ if(WIN32)
     target_link_libraries(chatbot_core PRIVATE shell32 ole32)
 endif()
 
-# El llavero de verdad (chatbot/system_key_vault.h), aparte: solo lo enlazan moss, moss-rpc y
-# moss-tools-probe. Las pruebas enlazan tests/forbidden_key_vault.cpp en su lugar. libsecret se
+# El llavero de verdad (chatbot/system_key_vault.h), aparte: solo lo enlazan los
+# ejecutables que leen keys. Las pruebas enlazan tests/forbidden_key_vault.cpp en su lugar. libsecret se
 # carga con dlopen: ni headers ni enlace. OBJECT: la usa chatbot_cli_lib, y así no importa el orden
 # en que se enlacen.
 if(WIN32)
