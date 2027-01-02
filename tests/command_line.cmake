@@ -1,17 +1,9 @@
-# moss <addon> con el ejecutable real (cmake -P, sin red): copia moss a
-# carpetas nuevas y un moss-telegram falso (un script que imprime sus
-# argumentos, uno por línea entre < >) junto a él o en el PATH.
+# La línea de comandos de moss con el ejecutable real (cmake -P, sin red).
 #
 #   -DCHATBOT=<ruta del ejecutable> -DWORK=<carpeta de trabajo>
 #
-# - Junto a moss: lo arranca con los argumentos tal cual (también con
-#   espacios, vacíos y $), y su código de salida es el del addon.
-# - En el PATH: lo arranca.
-# - Modo portable (moss.portable): no busca en el PATH → 69, "junto a
-#   moss." sin "ni en el PATH".
-# - Sin addon: 69 con el mensaje. Argumento desconocido: 2 con el uso.
+# - --help: 0 con el uso. Argumento desconocido: 2 con el uso.
 # - moss code sin -p y sin terminal ni configuración: 1 (sin Moss Code, 69); con -p sin texto: 2.
-# - Windows: 1 con "Los addons todavía no están disponibles en Windows.".
 
 foreach(variable CHATBOT WORK)
     if(NOT DEFINED ${variable})
@@ -29,15 +21,6 @@ function(copy_chatbot folder out_var)
     file(MAKE_DIRECTORY "${WORK}/${folder}")
     file(COPY "${CHATBOT}" DESTINATION "${WORK}/${folder}")
     set(${out_var} "${WORK}/${folder}/${name}" PARENT_SCOPE)
-endfunction()
-
-# El addon falso: imprime cada argumento entre < > y sale con 7.
-function(fake_addon folder)
-    file(MAKE_DIRECTORY "${WORK}/${folder}")
-    file(WRITE "${WORK}/${folder}/moss-telegram"
-         "#!/bin/sh\nfor a in \"$@\"; do printf '<%s>\\n' \"$a\"; done\nexit 7\n")
-    file(CHMOD "${WORK}/${folder}/moss-telegram" PERMISSIONS OWNER_READ OWNER_WRITE
-         OWNER_EXECUTE)
 endfunction()
 
 # Corre program con PATH=path y el resto de los argumentos; deja status, out
@@ -75,58 +58,18 @@ endif()
 if(CMAKE_HOST_WIN32)
     # Con el PATH de siempre: sin él, moss.exe no encuentra las DLL de MSYS2.
     copy_chatbot(windows moss)
-    execute_process(COMMAND "${moss}" telegram RESULT_VARIABLE status OUTPUT_VARIABLE out
+    execute_process(COMMAND "${moss}" --nada RESULT_VARIABLE status OUTPUT_VARIABLE out
                     ERROR_VARIABLE err)
-    expect("Windows" 1)
-    expect_text("Windows" "${err}" "Los addons todavía no están disponibles en Windows.")
+    expect("Windows" 2)
+    expect_text("Windows" "${err}" "argumento desconocido: --nada")
     return()
 endif()
 
-# Junto a moss, con argumentos difíciles; el PATH no tiene nada.
-copy_chatbot(junto moss)
-fake_addon(junto)
-# Aquí sin run(): ${ARGN} tira los argumentos vacíos.
-execute_process(
-    COMMAND "${CMAKE_COMMAND}" -E env "PATH=${empty_path}" "${moss}" telegram "--help" "a b"
-        "" "$HOME" "--config-version"
-    RESULT_VARIABLE status
-    OUTPUT_VARIABLE out
-    ERROR_VARIABLE err)
-expect("junto a moss" 7)
-set(expected_out "<--help>\n<a b>\n<>\n<$HOME>\n<--config-version>\n")
-if(NOT out STREQUAL expected_out)
-    message(FATAL_ERROR "junto a moss: argumentos distintos:\n${out}")
-endif()
-
-# En el PATH.
+# --help y argumento desconocido.
 copy_chatbot(solo moss)
-fake_addon(en_path)
-run("${moss}" "${WORK}/en_path" telegram uno)
-expect("en el PATH" 7)
-if(NOT out STREQUAL "<uno>\n")
-    message(FATAL_ERROR "en el PATH: argumentos distintos:\n${out}")
-endif()
-run("${moss}" "${WORK}/en_path" --help)
-expect("--help con el addon en el PATH" 0)
-expect_text("--help" "${out}" "Telegram: instalado en ${WORK}/en_path/moss-telegram")
-
-# Modo portable: el del PATH no cuenta.
-copy_chatbot(portable moss)
-file(TOUCH "${WORK}/portable/moss.portable")
-run("${moss}" "${WORK}/en_path" telegram)
-expect("portable" 69)
-expect_text("portable" "${err}" "No encontré moss-telegram junto a moss.")
-fake_addon(portable)
-run("${moss}" "${WORK}/en_path" telegram dos)
-expect("portable con el addon junto" 7)
-
-# Sin addon (en la carpeta del build sí está: va junto a moss).
-copy_chatbot(sin_addon moss)
-run("${moss}" "${empty_path}" telegram)
-expect("sin addon" 69)
-expect_text("sin addon" "${err}" "No encontré moss-telegram junto a moss ni en el PATH.")
-
-# Argumento desconocido.
+run("${moss}" "${empty_path}" --help)
+expect("--help" 0)
+expect_text("--help" "${out}" "moss code [carpeta]")
 run("${moss}" "${empty_path}" --nada)
 expect("argumento desconocido" 2)
 expect_text("argumento desconocido" "${err}" "argumento desconocido: --nada")
@@ -148,4 +91,4 @@ run("${moss}" "${empty_path}" code -p)
 expect("code -p sin texto" 2)
 expect_text("code -p sin texto" "${err}" "-p necesita un texto.")
 
-message(STATUS "moss <addon>: bien")
+message(STATUS "línea de comandos: bien")

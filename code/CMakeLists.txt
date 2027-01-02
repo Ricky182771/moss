@@ -1,6 +1,6 @@
 # Motor de Moss Code (guias/18-moss-code.md): herramientas, permisos y bucle del
 # agente, sin terminal ni FTXUI. Depende del núcleo y de chatbot::process; nunca
-# de cli/, FTXUI ni addons. Se compila con CHATBOT_BUILD_CODE (ON por defecto).
+# de cli/ ni FTXUI. Se compila con CHATBOT_BUILD_CODE (ON por defecto).
 find_package(nlohmann_json 3.9 REQUIRED)
 
 # Rutas del proyecto (project_root.h): CMake elige la parte de cada sistema.

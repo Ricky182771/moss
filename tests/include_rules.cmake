@@ -1,13 +1,8 @@
-# Dirección de las dependencias en los #include (AGENTS.md, sección
-# "Addons"). La revisión del enlace la hace cmake/dependency_rules.cmake al
-# configurar; esta revisa el código fuente, también con los addons apagados:
+# Dirección de las dependencias en los #include (AGENTS.md, sección 5). La
+# revisión del enlace la hace cmake/dependency_rules.cmake al configurar; esta
+# revisa el código fuente:
 #   cmake -DSOURCE_DIR=<raíz del proyecto> -P include_rules.cmake
-# - core/, process/, markdown/, code/, cli/, rpc/, tools/ y tests/ nunca incluyen nada de
-#   addons/ (chatbot/bot/..., chatbot/telegram/... ni rutas con addons/),
-#   salvo chatbot/addon_settings/... en cli/, rpc/, tools/ y tests/.
-# - core/, process/, markdown/ y code/ tampoco incluyen chatbot/addon_settings/ (está encima).
-# - addons/settings/ no incluye chatbot/bot/ ni chatbot/telegram/ (está debajo).
-# - process/, markdown/, code/ y addons/ nunca incluyen FTXUI ni headers de cli/src.
+# - process/, markdown/ y code/ nunca incluyen FTXUI ni headers de cli/src.
 # - rpc/ nunca incluye FTXUI (sí los headers de chatbot_cli_lib).
 # Imprime cada violación con archivo y línea, y falla si hay alguna.
 
@@ -53,40 +48,8 @@ macro(add_violation file number text)
     list(APPEND violations "${relative}:${number}: ${text}")
 endmacro()
 
-# 1. Nada fuera de addons/ incluye algo de addons/.
-foreach(directory core process markdown code cli rpc tools tests)
-    sources_under(${directory} files)
-    foreach(file IN LISTS files)
-        read_includes("${file}" includes)
-        foreach(include IN LISTS includes)
-            string(REPLACE "|" ";" parts "${include}")
-            list(GET parts 0 number)
-            list(GET parts 1 path)
-            if(path MATCHES "^chatbot/(bot|telegram)/" OR path MATCHES "(^|/)addons/")
-                add_violation("${file}" ${number} "incluye ${path}, que es de addons/")
-            elseif(path MATCHES "^chatbot/addon_settings/" AND directory MATCHES "^(core|process|markdown|code)$")
-                add_violation("${file}" ${number} "incluye ${path}, que está encima de ${directory}/")
-            endif()
-        endforeach()
-    endforeach()
-endforeach()
-
-# 2. addons/settings/ no incluye la capa de los bots ni a Telegram.
-sources_under(addons/settings files)
-foreach(file IN LISTS files)
-    read_includes("${file}" includes)
-    foreach(include IN LISTS includes)
-        string(REPLACE "|" ";" parts "${include}")
-        list(GET parts 0 number)
-        list(GET parts 1 path)
-        if(path MATCHES "^chatbot/(bot|telegram)/")
-            add_violation("${file}" ${number} "incluye ${path}: addons/settings está debajo")
-        endif()
-    endforeach()
-endforeach()
-
-# 3. markdown/ y addons/ no incluyen FTXUI ni headers de cli/src.
-foreach(directory process markdown code addons)
+# 1. process/, markdown/ y code/ no incluyen FTXUI ni headers de cli/src.
+foreach(directory process markdown code)
     if(NOT IS_DIRECTORY "${SOURCE_DIR}/${directory}")
         continue()
     endif()
@@ -110,7 +73,7 @@ foreach(directory process markdown code addons)
     endforeach()
 endforeach()
 
-# 4. rpc/ no incluye FTXUI.
+# 2. rpc/ no incluye FTXUI.
 sources_under(rpc files)
 foreach(file IN LISTS files)
     read_includes("${file}" includes)

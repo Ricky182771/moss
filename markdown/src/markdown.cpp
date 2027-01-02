@@ -94,8 +94,7 @@ class Builder {
 public:
     /// source: el texto que se parsea, para reconocer qué punteros de md4c
     /// caen dentro de él (spans()).
-    Builder(std::string_view source, const ParseOptions& options)
-        : source_(source), options_(options) {
+    explicit Builder(std::string_view source) : source_(source) {
         root_.kind = Block::Kind::Document;
         footnotes_.kind = Block::Kind::Document;
         stack_.push_back(Frame{&root_, false});
@@ -308,7 +307,7 @@ public:
             if (type == MD_TEXT_NULLCHAR) {
                 top.code += kReplacement;
             } else {
-                top.code += options_.raw_code ? std::string{raw} : sanitize(raw);
+                top.code += sanitize(raw);
             }
             return;
         }
@@ -324,7 +323,7 @@ public:
         std::string content;
         switch (type) {
         case MD_TEXT_SOFTBR:
-            content = options_.keep_soft_breaks && code_ == 0 ? "\n" : " ";
+            content = " ";
             break;
         case MD_TEXT_NULLCHAR:
             content = std::string{kReplacement};
@@ -333,7 +332,7 @@ public:
             content = decode_entity(raw);
             break;
         default: // NORMAL, CODE, LATEXMATH, HTML (literal).
-            content = code_ > 0 && options_.raw_code ? std::string{raw} : sanitize(raw);
+            content = sanitize(raw);
             break;
         }
         Block& block = text_block();
@@ -473,7 +472,6 @@ private:
     }
 
     std::string_view source_;
-    ParseOptions options_;
     std::vector<detail::TextSpan> spans_;
     std::size_t top_ = kNoTop;
     const MD_ATTRIBUTE* pending_attribute_ = nullptr;
@@ -664,12 +662,12 @@ std::string sanitize(std::string_view text) {
 
 namespace detail {
 
-ParsedSpans parse_with_spans(std::string_view markdown, const ParseOptions& options) {
+ParsedSpans parse_with_spans(std::string_view markdown) {
     try {
         if (markdown.size() > std::numeric_limits<MD_SIZE>::max()) {
             return ParsedSpans{plain_document(markdown), {}};
         }
-        Builder builder{markdown, options};
+        Builder builder{markdown};
         MD_PARSER parser{};
         parser.abi_version = 0;
         parser.flags = kParserFlags;
@@ -700,10 +698,6 @@ ParsedSpans parse_with_spans(std::string_view markdown, const ParseOptions& opti
 
 Document parse(std::string_view markdown) {
     return detail::parse_with_spans(markdown).document;
-}
-
-Document parse(std::string_view markdown, const ParseOptions& options) {
-    return detail::parse_with_spans(markdown, options).document;
 }
 
 } // namespace chatbot::md

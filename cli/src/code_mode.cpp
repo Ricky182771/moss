@@ -661,9 +661,7 @@ CodePaths code_paths(const CodeModeEnvironment& environment) {
         .env_secrets = {},
     };
     if (session.env) {
-        for (const char* name : {"CHAT_SEARCH_API_KEY", "CHAT_TELEGRAM_TOKEN"}) {
-            paths.env_secrets.emplace_back(session.env(name));
-        }
+        paths.env_secrets.emplace_back(session.env("CHAT_SEARCH_API_KEY"));
     }
     return paths;
 }

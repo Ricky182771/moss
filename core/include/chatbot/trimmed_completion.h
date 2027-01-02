@@ -35,7 +35,7 @@ struct TrimmedCompletion {
 /// pasó por on_delta. Si el recorte quitó algo, los ids de
 /// CompletionInfo::tool_calls se revisan otra vez contra history completo,
 /// para que no choquen con los de un grupo recortado.
-/// La usan la interfaz (RequestRunner) y los addons. Nunca lanza excepciones.
+/// La usa la interfaz (RequestRunner). Nunca lanza excepciones.
 [[nodiscard]] TrimmedCompletion complete_trimmed(ChatClient& client,
                                                  const std::vector<Message>& history,
                                                  std::size_t limit_bytes,

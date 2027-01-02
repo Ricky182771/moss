@@ -1,5 +1,5 @@
-# Dirección de las dependencias (AGENTS.md, secciones 5 y "Addons"): core,
-# chatbot::markdown y los addons nunca dependen de cli/ ni de FTXUI. La
+# Dirección de las dependencias (AGENTS.md, sección 5): core y
+# chatbot::markdown nunca dependen de cli/ ni de FTXUI. La
 # revisión se hace al configurar, recorriendo las dependencias de enlace de
 # cada target (también las transitivas y las privadas de las bibliotecas
 # estáticas); si encuentra una prohibida, la configuración falla.
@@ -63,25 +63,9 @@ function(chatbot_forbid_ui_dependencies target)
     foreach(dependency IN LISTS dependencies)
         if(dependency IN_LIST forbidden OR dependency MATCHES "^ftxui::")
             message(FATAL_ERROR
-                "${target} depende de ${dependency}: core, chatbot::markdown y los addons "
-                "nunca dependen de cli/ ni de FTXUI, y moss-rpc solo de chatbot_cli_lib "
-                "(AGENTS.md, secciones 5 y \"Addons\").")
-        endif()
-    endforeach()
-endfunction()
-
-# Falla la configuración si target (cli/, core o chatbot::markdown) depende
-# de un addon: de addons/ solo se puede usar chatbot::addon_settings. Se
-# llama al final, cuando ya existen los targets de CHATBOT_ADDON_TARGETS.
-function(chatbot_forbid_addon_dependencies target)
-    get_property(forbidden GLOBAL PROPERTY CHATBOT_ADDON_TARGETS)
-    chatbot_collect_dependencies(${target} dependencies)
-    list(REMOVE_ITEM dependencies ${target})
-    foreach(dependency IN LISTS dependencies)
-        if(dependency IN_LIST forbidden)
-            message(FATAL_ERROR
-                "${target} depende de ${dependency}: de addons/, cli/ solo puede usar "
-                "chatbot::addon_settings (AGENTS.md, sección \"Addons\").")
+                "${target} depende de ${dependency}: core y chatbot::markdown nunca "
+                "dependen de cli/ ni de FTXUI, y moss-rpc solo de chatbot_cli_lib "
+                "(AGENTS.md, sección 5).")
         endif()
     endforeach()
 endfunction()

@@ -279,13 +279,6 @@ bool is_executable_file(const std::string& path) {
            ::access(path.c_str(), X_OK) == 0;
 }
 
-std::string exec_program(const std::string& path, const std::vector<std::string>& argv) {
-    std::vector<std::string> args = argv;
-    const std::vector<char*> c_args = c_pointers(args);
-    ::execv(path.c_str(), c_args.data());
-    return std::strerror(errno);
-}
-
 namespace {
 
 bool is_in_folder(const std::string& path, const std::string& folder) {
@@ -324,10 +317,6 @@ std::optional<std::string> find_in_path_outside(std::string_view program,
         }
         rest.remove_prefix(end + 1);
     }
-}
-
-std::optional<unsigned long> current_user_id() {
-    return static_cast<unsigned long>(::getuid());
 }
 
 } // namespace chatbot::process

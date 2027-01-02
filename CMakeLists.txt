@@ -82,28 +82,7 @@ endfunction()
 
 option(CHATBOT_BUILD_TESTS "Compilar las pruebas (requiere Catch2 v3)" ON)
 
-# Addons (addons/, sección "Addons" de AGENTS.md): cada uno con su opción.
-# Telegram, encendido por defecto solo en Linux (Termux dice Android: ahí y
-# en Windows, apagado). Apagado, la app igual ve y configura un
-# moss-telegram copiado junto a ella o en el PATH. Como toda opción, se
-# queda en la caché de CMake: para cambiar el valor por defecto en una
-# carpeta ya configurada, bórrala o pasa -DCHATBOT_BUILD_TELEGRAM=ON una vez.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(chatbot_telegram_default ON)
-else()
-    set(chatbot_telegram_default OFF)
-endif()
-option(CHATBOT_BUILD_TELEGRAM "Compilar el addon de Telegram (solo Linux por ahora)"
-       ${chatbot_telegram_default})
-set(CHATBOT_ADDON_OPTIONS CHATBOT_BUILD_TELEGRAM)
-set(CHATBOT_ANY_ADDON OFF)
-foreach(addon_option IN LISTS CHATBOT_ADDON_OPTIONS)
-    if(${addon_option})
-        set(CHATBOT_ANY_ADDON ON)
-    endif()
-endforeach()
-
-# Motor de Moss Code (code/, guias/18-moss-code.md): sin addons ni terminal,
+# Motor de Moss Code (code/, guias/18-moss-code.md): sin terminal,
 # también en Windows. Apagado, code/ no se compila y lo demás sigue igual.
 option(CHATBOT_BUILD_CODE "Compilar chatbot_code, el motor de Moss Code" ON)
 
@@ -113,7 +92,7 @@ if(CHATBOT_BUILD_TESTS)
     enable_testing()
     # Catch2 v3 es obligatoria (sección 4). Se usa la del sistema si existe
     # una v3; si no, FetchContent con versión fija (nunca master/main). Se
-    # busca aquí para que la vean tests/ y las pruebas de addons/.
+    # busca aquí para que la vean todas las pruebas.
     find_package(Catch2 3 QUIET COMPONENTS Catch2WithMain)
     if(NOT Catch2_FOUND)
         include(FetchContent)
@@ -134,31 +113,19 @@ add_subdirectory(markdown)
 if(CHATBOT_BUILD_CODE)
     add_subdirectory(code)
 endif()
-# Reglas de la configuración de los addons (chatbot::addon_settings): siempre,
-# también con los addons apagados y en Windows, porque la usa la pantalla de
-# configuración de cli/. Antes de cli/.
-add_subdirectory(addons/settings)
 add_subdirectory(cli)
 add_subdirectory(tools)
 
 if(CHATBOT_BUILD_TESTS)
     add_subdirectory(tests)
 endif()
-# moss-rpc (rpc/PROTOCOL.md): siempre, también en Windows y sin addons.
-# Después de tests/: sus pruebas usan los helpers de tests/.
+# moss-rpc (rpc/PROTOCOL.md): siempre, también en Windows. Después de tests/:
+# sus pruebas usan los helpers de tests/.
 add_subdirectory(rpc)
 
-# Después de cli/: la revisión de dependencias de los addons necesita que
-# existan los targets de cli/ y de FTXUI para reconocerlos.
-if(CHATBOT_ANY_ADDON)
-    add_subdirectory(addons)
-endif()
-
-# core, chatbot::markdown y chatbot::addon_settings nunca dependen de cli/ ni
-# de FTXUI (sección 5).
+# core y chatbot::markdown nunca dependen de cli/ ni de FTXUI (sección 5).
 chatbot_forbid_ui_dependencies(chatbot_core)
 chatbot_forbid_ui_dependencies(chatbot_markdown)
-chatbot_forbid_ui_dependencies(chatbot_addon_settings)
 chatbot_forbid_ui_dependencies(chatbot_process)
 if(CHATBOT_BUILD_CODE)
     chatbot_forbid_ui_dependencies(chatbot_code)
@@ -167,13 +134,3 @@ endif()
 # el dibujo (chatbot_cli_ui).
 chatbot_forbid_ui_dependencies(chatbot_rpc_lib chatbot_cli_lib)
 chatbot_forbid_ui_dependencies(moss-rpc chatbot_cli_lib)
-# Y al revés: de addons/, cli/ (y core y chatbot::markdown, nada) solo usa
-# chatbot::addon_settings, nunca chatbot::bot ni un addon.
-foreach(app_target chatbot_core chatbot_markdown chatbot_addon_settings chatbot_cli_lib
-                   chatbot_cli_ui moss chatbot_rpc_lib moss-rpc)
-    chatbot_forbid_addon_dependencies(${app_target})
-endforeach()
-chatbot_forbid_addon_dependencies(chatbot_process)
-if(CHATBOT_BUILD_CODE)
-    chatbot_forbid_addon_dependencies(chatbot_code)
-endif()

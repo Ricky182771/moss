@@ -31,10 +31,8 @@ FetchContent_Declare(
         -P "${PROJECT_SOURCE_DIR}/cmake/apply_patch.cmake")
 FetchContent_MakeAvailable(ftxui)
 
-# Lógica de la conversación y del hilo de trabajo: solo depende del núcleo,
-# de chatbot::markdown y, de addons/, solo de chatbot::addon_settings (las
-# reglas de la configuración de los addons); sin FTXUI, para poder probarla
-# sin terminal.
+# Lógica de la conversación y del hilo de trabajo: solo depende del núcleo y
+# de chatbot::markdown; sin FTXUI, para poder probarla sin terminal.
 find_package(Threads REQUIRED)
 # Portapapeles: la API de Win32 solo en Windows. Los programas externos
 # (posix_spawnp) son chatbot::process.
@@ -58,8 +56,7 @@ else()
     set(CHATBOT_CODE_COMMAND_SOURCES src/code_command_stub.cpp)
 endif()
 add_library(chatbot_cli_lib STATIC
-    src/addon_form.cpp
-    src/addon_launcher.cpp
+    src/command_line.cpp
     src/app_startup.cpp
     src/block_actions.cpp
     src/clipboard.cpp
@@ -85,17 +82,15 @@ add_library(chatbot_cli_lib STATIC
     src/request_runner.cpp
     src/search_settings.cpp
     src/session.cpp
-    src/service_control.cpp
     src/sidebar.cpp
-    src/telegram_addon.cpp
     src/terminal_reply.cpp)
 target_compile_features(chatbot_cli_lib PUBLIC cxx_std_20)
 target_include_directories(chatbot_cli_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 find_package(nlohmann_json 3.9 REQUIRED)
-# moss --version (addon_launcher.cpp).
+# moss --version (command_line.cpp).
 target_compile_definitions(chatbot_cli_lib PRIVATE CHATBOT_VERSION="${PROJECT_VERSION}")
 target_link_libraries(chatbot_cli_lib
-    PUBLIC chatbot::core chatbot::process chatbot::markdown chatbot::addon_settings Threads::Threads
+    PUBLIC chatbot::core chatbot::process chatbot::markdown Threads::Threads
     PRIVATE nlohmann_json::nlohmann_json)
 if(CHATBOT_BUILD_CODE)
     target_link_libraries(chatbot_cli_lib PRIVATE chatbot::code)
@@ -131,7 +126,7 @@ target_link_libraries(chatbot_cli_ui PUBLIC chatbot_cli_lib ftxui::dom ftxui::sc
 chatbot_set_warnings(chatbot_cli_ui)
 
 # Ejecutable de la interfaz: el único que usa ftxui::component.
-add_executable(moss src/main.cpp src/addons_panel.cpp src/key_events.cpp src/prompt_menus.cpp
+add_executable(moss src/main.cpp src/key_events.cpp src/prompt_menus.cpp
     src/screen_input.cpp src/settings_binding.cpp src/settings_screen.cpp src/text_area.cpp)
 target_link_libraries(moss PRIVATE chatbot_cli_lib chatbot_cli_ui ftxui::component)
 # La pantalla de Moss Code (moss code sin -p); sin CHATBOT_BUILD_CODE, run_code_screen es el

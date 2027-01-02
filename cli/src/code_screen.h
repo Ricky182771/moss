@@ -51,7 +51,7 @@ struct CodeScreenContext {
     Appearance& appearance;      ///< La vigente; cambia al guardar la apariencia en F2.
     Palette& palette;            ///< Con lo que se dibuja todo; cambia con la apariencia.
     Symbols detected_symbols = Symbols::Unicode; ///< StartupAppearance::detected_symbols.
-    RequestRunner::Post post; ///< screen_post: F2 → Addons y la lista del selector de /model.
+    RequestRunner::Post post; ///< screen_post: F2 y la lista del selector de /model.
     /// El transporte de la lista del selector de /model (curl; falso en las pruebas).
     ModelsLoader::TransportFactory picker_transport;
     /// La terminal (run_code_screen): Ctrl+C, Ctrl+Z, el pegado y el loop. nullptr en las

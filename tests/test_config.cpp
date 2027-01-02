@@ -1,4 +1,5 @@
 #include "chatbot/config.h"
+#include "chatbot/credentials.h"
 #include "config_internal.h"
 #include "env_guard.hpp"
 #include "fake_transport.hpp"
@@ -603,12 +604,12 @@ TEST_CASE("load_config_section: la sección como texto, en el orden del archivo"
     const std::string path = (temp.path() / "config.json").string();
 
     // Sin archivo: no hay sección, y no es un error.
-    const auto missing = chatbot::load_config_section(path, "addons");
+    const auto missing = chatbot::load_config_section(path, "extra");
     REQUIRE(missing.is_ok());
     CHECK_FALSE(missing.value().has_value());
 
-    write_whole(path, R"({"model": "m", "addons": {"zeta": 1, "alfa": {"b": 2, "a": 1}}})");
-    const auto section = chatbot::load_config_section(path, "addons");
+    write_whole(path, R"({"model": "m", "extra": {"zeta": 1, "alfa": {"b": 2, "a": 1}}})");
+    const auto section = chatbot::load_config_section(path, "extra");
     REQUIRE(section.is_ok());
     REQUIRE(section.value().has_value());
     CHECK(*section.value() == R"({"zeta":1,"alfa":{"b":2,"a":1}})");
@@ -617,7 +618,7 @@ TEST_CASE("load_config_section: la sección como texto, en el orden del archivo"
     CHECK_FALSE(absent.value().has_value());
 
     write_whole(path, "[1, 2]");
-    const auto invalid = chatbot::load_config_section(path, "addons");
+    const auto invalid = chatbot::load_config_section(path, "extra");
     REQUIRE(invalid.is_error());
     CHECK(invalid.error().kind == chatbot::ErrorKind::Config);
 }
@@ -628,13 +629,13 @@ TEST_CASE("save_config_section: escribe y borra la sección sin tocar lo demás"
     const std::string path = (temp.path() / "config.json").string();
     write_whole(path, R"({"provider": "nvidia", "zeta": true, "model": "m"})");
 
-    REQUIRE_FALSE(chatbot::save_config_section(path, "addons", R"({"telegram": {"version": 1}})"));
+    REQUIRE_FALSE(chatbot::save_config_section(path, "extra", R"({"otro": {"version": 1}})"));
     CHECK(read_whole(path) == "{\n"
                               "    \"provider\": \"nvidia\",\n"
                               "    \"zeta\": true,\n"
                               "    \"model\": \"m\",\n"
-                              "    \"addons\": {\n"
-                              "        \"telegram\": {\n"
+                              "    \"extra\": {\n"
+                              "        \"otro\": {\n"
                               "            \"version\": 1\n"
                               "        }\n"
                               "    }\n"
@@ -644,7 +645,7 @@ TEST_CASE("save_config_section: escribe y borra la sección sin tocar lo demás"
     REQUIRE_FALSE(chatbot::save_config_section(path, "zeta", "false"));
     CHECK(read_whole(path).find("\"zeta\": false,\n    \"model\"") != std::string::npos);
 
-    REQUIRE_FALSE(chatbot::save_config_section(path, "addons", std::nullopt));
+    REQUIRE_FALSE(chatbot::save_config_section(path, "extra", std::nullopt));
     CHECK(read_whole(path) == "{\n"
                               "    \"provider\": \"nvidia\",\n"
                               "    \"zeta\": false,\n"
@@ -657,13 +658,34 @@ TEST_CASE("save_config_section: con JSON inválido no toca el archivo", "[config
     const std::string path = (temp.path() / "config.json").string();
     const std::string original = R"({"model": "m"})";
     write_whole(path, original);
-    const auto bad_value = chatbot::save_config_section(path, "addons", "{sin cerrar");
+    const auto bad_value = chatbot::save_config_section(path, "extra", "{sin cerrar");
     REQUIRE(bad_value.has_value());
     CHECK(bad_value->kind == chatbot::ErrorKind::Config);
     CHECK(read_whole(path) == original);
 
     write_whole(path, "no es json");
-    const auto bad_file = chatbot::save_config_section(path, "addons", "{}");
+    const auto bad_file = chatbot::save_config_section(path, "extra", "{}");
     REQUIRE(bad_file.has_value());
     CHECK(read_whole(path) == "no es json");
+}
+
+TEST_CASE("una configuración de antes, con \"addons\" y los secretos del bot, sigue abriendo",
+          "[config][compatibilidad]") {
+    const chatbot_test::ScopedTempDir temp;
+    const std::string path = (temp.path() / "config.json").string();
+    write_whole(path, R"({"model": "m", "addons": {"telegram": {"version": 1, "enabled": true}}})");
+    REQUIRE_FALSE(chatbot::save_config_file(
+                      path, {"nvidia", "https://integrate.api.nvidia.com/v1", "m2"})
+                      .has_value());
+    const auto kept = chatbot::load_config_section(path, "addons");
+    REQUIRE(kept.is_ok());
+    CHECK(kept.value() == R"({"telegram":{"version":1,"enabled":true}})");
+
+    const std::string credentials_path = (temp.path() / "credentials.json").string();
+    chatbot::Credentials credentials;
+    credentials.keys = {{"telegram", "123456:TOKEN"}, {"telegram:api_key", "nvapi-del-bot"}};
+    REQUIRE_FALSE(chatbot::save_credentials(credentials_path, credentials).has_value());
+    const auto loaded = chatbot::load_credentials(credentials_path);
+    REQUIRE(loaded.is_ok());
+    CHECK(loaded.value().keys == credentials.keys);
 }

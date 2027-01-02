@@ -280,8 +280,7 @@ int run_code_command(const CommandLine& line) {
         .app_data_dir = default_app_data_dir(),
         .portable_dir = process_portable_data_dir(),
         .home = personal_home(),
-        .env_secrets = {std::string{process_env("CHAT_SEARCH_API_KEY")},
-                        std::string{process_env("CHAT_TELEGRAM_TOKEN")}},
+        .env_secrets = {std::string{process_env("CHAT_SEARCH_API_KEY")}},
         .make_client =
             [](const Config& config) {
                 return std::make_unique<ChatClient>(config, std::make_unique<CurlTransport>());

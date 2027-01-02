@@ -1,7 +1,5 @@
 #include "settings_binding.h"
 
-#include "app_startup.h"
-
 #include "chatbot/config.h"
 #include "chatbot/platform.h"
 #include "chatbot/result.h"
@@ -60,7 +58,7 @@ SettingsScreen make_settings_screen(ModelsLoader& loader, const SettingsContext&
         [context] { context.on_close(); });
 }
 
-void bind_settings(SettingsScreen& settings, const SettingsContext& context, Session::Post post) {
+void bind_settings(SettingsScreen& settings, const SettingsContext& context) {
     settings.set_portable_dir(process_portable_data_dir());
     settings.set_model_params_handlers(
         [context](const ModelParams& draft) { return context.session.check_model_params(draft); },
@@ -85,8 +83,6 @@ void bind_settings(SettingsScreen& settings, const SettingsContext& context, Ses
         }
         return result;
     });
-    settings.set_addons_environment(
-        addons_environment(std::move(post), executable_path().value_or("")));
 }
 
 std::optional<std::string> open_settings(SettingsScreen& settings, const SettingsContext& context,

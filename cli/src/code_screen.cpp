@@ -84,7 +84,7 @@ CodeScreen::CodeScreen(CodeScreenContext context)
                         .on_open = [this] { right_tab_ = 1; },
                         .on_close =
                             [this] {
-                                // F2 → Addons guarda keys en credentials.json sin on_saved: los
+                                // F2 puede guardar keys sin on_saved (la de búsqueda): los
                                 // secretos que se tapan se recalculan al cerrar.
                                 (void)mode_.config_changed();
                                 right_tab_ = 0;
@@ -103,7 +103,7 @@ CodeScreen::CodeScreen(CodeScreenContext context)
     }
     history_.set_style(HistoryStyle::Code);
     history_.set_buttons_visible(false);
-    bind_settings(settings_, settings_context_, std::move(context.post));
+    bind_settings(settings_, settings_context_);
 
     // A la vista, el modo código o la configuración (F2).
     const ftxui::Component code = ftxui::Renderer(input_area_, [this] { return render(); });

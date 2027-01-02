@@ -28,13 +28,10 @@ add_executable(chatbot_tests
     test_model_params.cpp
     test_paste.cpp
     test_provider_settings.cpp
-    test_addon_launcher.cpp
+    test_command_line.cpp
     test_approval_keys.cpp
     test_platform.cpp
-    test_addon_form.cpp
     test_child_process.cpp
-    test_service_control.cpp
-    test_telegram_addon.cpp
     test_published_date.cpp
     test_redirect.cpp
     test_response.cpp
@@ -79,8 +76,7 @@ chatbot_windows_manifest(chatbot_tests)
 
 add_test(NAME chatbot_tests COMMAND chatbot_tests)
 
-# chatbot::markdown sola: sin el núcleo, sin cli/ y sin FTXUI, como la usan
-# los addons.
+# chatbot::markdown sola: sin el núcleo, sin cli/ y sin FTXUI.
 add_executable(chatbot_markdown_tests
     test_markdown.cpp
     test_source_blocks.cpp)
@@ -94,14 +90,12 @@ add_test(NAME chatbot_markdown_tests COMMAND chatbot_markdown_tests)
 # Pruebas de la vista de markdown: dibujan con ftxui::Screen (sin terminal).
 # Van aparte para que chatbot_tests no enlace FTXUI.
 add_executable(chatbot_ui_tests
-    ${PROJECT_SOURCE_DIR}/cli/src/addons_panel.cpp
     ${PROJECT_SOURCE_DIR}/cli/src/key_events.cpp
     ${PROJECT_SOURCE_DIR}/cli/src/screen_input.cpp
     ${PROJECT_SOURCE_DIR}/cli/src/settings_screen.cpp
     ${PROJECT_SOURCE_DIR}/cli/src/text_area.cpp
     test_screen_input.cpp
     test_settings_screen.cpp
-    test_addons_panel.cpp
     test_command_menu_view.cpp
     test_model_picker_view.cpp
     test_history_view.cpp
@@ -165,29 +159,23 @@ if(NOT WIN32)
     set_tests_properties(chatbot_portable_readonly PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP:")
 endif()
 
-# moss <addon> con el ejecutable real y un addon falso junto a él, en el
-# PATH y en modo portable (addon_launcher.cmake).
-add_test(NAME chatbot_addon_launcher
+# La línea de comandos con el ejecutable real (command_line.cmake).
+add_test(NAME chatbot_command_line
     COMMAND ${CMAKE_COMMAND} -DCHATBOT=$<TARGET_FILE:moss> -DBUILD_CODE=${CHATBOT_BUILD_CODE}
-        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/addon_launcher
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/addon_launcher.cmake)
+        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/command_line
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/command_line.cmake)
 
 # La versión: VERSION es la única fuente, gui/pubspec.yaml dice la misma y
 # cada ejecutable la da con --version (version.cmake).
 set(chatbot_version_executables "$<TARGET_FILE:moss>|$<TARGET_FILE:moss-rpc>")
-if(CHATBOT_BUILD_TELEGRAM)
-    string(APPEND chatbot_version_executables "|$<TARGET_FILE:moss-telegram>")
-endif()
 add_test(NAME chatbot_version
     COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
         "-DEXECUTABLES=${chatbot_version_executables}"
         -P ${CMAKE_CURRENT_SOURCE_DIR}/version.cmake)
 
-# Dirección de las dependencias en los #include: nada fuera de addons/
-# incluye chatbot/bot/ ni chatbot/telegram/ (cli/ solo chatbot/addon_settings/),
-# y markdown/ y addons/ no incluyen cli/ ni FTXUI. Corre siempre, también con
-# los addons apagados (include_rules.cmake). La segunda revisa que la regla
-# falle de verdad con un árbol de mentira (include_rules_check.cmake).
+# Dirección de las dependencias en los #include (include_rules.cmake). La
+# segunda revisa que la regla falle de verdad con un árbol de mentira
+# (include_rules_check.cmake).
 add_test(NAME chatbot_include_rules
     COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/include_rules.cmake)

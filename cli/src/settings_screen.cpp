@@ -95,12 +95,9 @@ SettingsScreen::SettingsScreen(ModelsLoader& loader, const Palette& palette, OnS
     : loader_(loader), palette_(palette), on_save_(std::move(on_save)),
       on_save_appearance_(std::move(on_save_appearance)),
       on_save_system_prompt_(std::move(on_save_system_prompt)),
-      on_save_search_key_(std::move(on_save_search_key)), on_close_(std::move(on_close)),
-      addons_(
-          palette, [this](std::string notice) { status_ = std::move(notice); },
-          [this] { save(); }) {
+      on_save_search_key_(std::move(on_save_search_key)), on_close_(std::move(on_close)) {
     category_names_ = {"Proveedor", "Colores y Accesibilidad", "Configuración del modelo",
-                       "Búsqueda web", "Addons"};
+                       "Búsqueda web"};
     model_tab_names_ = {"Instrucciones", "Parámetros", "Avanzado"};
     for (const std::string_view choice : kReasoningChoices) {
         reasoning_names_.emplace_back(choice);
@@ -116,11 +113,6 @@ SettingsScreen::SettingsScreen(ModelsLoader& loader, const Palette& palette, OnS
     categories.entries = &category_names_;
     categories.selected = &category_;
     categories.entries_option.transform = row_transform(palette_, false);
-    categories.on_change = [this] {
-        if (category_ == kAddons) {
-            addons_.show(); // El estado, la primera vez que se ve.
-        }
-    };
     categories_ = ftxui::Menu(categories);
 
     ftxui::RadioboxOption theme_list;
@@ -366,7 +358,7 @@ SettingsScreen::SettingsScreen(ModelsLoader& loader, const Palette& palette, OnS
     });
     const ftxui::Component form = ftxui::Container::Vertical({
         ftxui::Container::Tab(
-            {provider_form, appearance_form, model_form, search_form, addons_.component()},
+            {provider_form, appearance_form, model_form, search_form},
             &category_),
         ftxui::Container::Horizontal({save_button_, cancel_button_}),
     });
@@ -414,7 +406,6 @@ void SettingsScreen::open(ProviderSettings settings, Config base, Appearance app
     checked_draft_.reset();
     model_tab_ = 0;
     reasoning_open_ = false;
-    addons_.open(base_.model);
     dropdown_open_ = false;
     confirm_discard_ = false;
     confirm_delete_ = false;
@@ -430,12 +421,8 @@ void SettingsScreen::open(ProviderSettings settings, Config base, Appearance app
 void SettingsScreen::focus() { categories_->TakeFocus(); }
 
 PasteTarget SettingsScreen::paste_target() const {
-    if (!settings_ || confirm_discard_ || confirm_delete_ || dropdown_open_ || reasoning_open_ ||
-        addons_.question()) {
+    if (!settings_ || confirm_discard_ || confirm_delete_ || dropdown_open_ || reasoning_open_) {
         return PasteTarget::None;
-    }
-    if (addons_.text_field_focused()) {
-        return PasteTarget::SingleLine;
     }
     if (prompt_input_->Focused() || extra_input_->Focused()) {
         return PasteTarget::MultiLine;
@@ -497,7 +484,7 @@ bool SettingsScreen::background_enabled() const {
 bool SettingsScreen::request_close() {
     if (settings_ &&
         (settings_->dirty() || appearance_dirty() || system_prompt_dirty() || search_.dirty() ||
-         addons_.dirty() || model_params_dirty())) {
+         model_params_dirty())) {
         confirm_discard_ = true;
         return false;
     }
@@ -516,7 +503,6 @@ void SettingsScreen::close() {
     dropdown_open_ = false;
     reasoning_open_ = false;
     status_.clear();
-    addons_.close();
     on_close_();
 }
 
@@ -598,9 +584,8 @@ void SettingsScreen::save() {
     const bool appearance_changed = appearance_dirty();
     const bool prompt_changed = system_prompt_dirty();
     const bool search_changed = search_.dirty();
-    const bool addons_changed = addons_.pending();
     const bool params_changed = model_params_dirty();
-    // Las instrucciones, la key de búsqueda y los addons se revisan antes de
+    // Las instrucciones y la key de búsqueda se revisan antes de
     // guardar nada: un error no deja guardada solo una parte.
     if (prompt_changed) {
         if (const std::optional<std::string> error =
@@ -613,10 +598,6 @@ void SettingsScreen::save() {
         status_ = *error;
         return;
     }
-    if (const std::optional<std::string> error = addons_.check()) {
-        status_ = *error;
-        return;
-    }
     std::optional<ModelParams> params;
     if (params_changed) {
         if (!model_check().problems.empty()) {
@@ -625,15 +606,12 @@ void SettingsScreen::save() {
         }
         params = model_form_.draft();
     }
-    if (addons_.ask_before_saving()) {
-        return; // "Se descartarán: …": al contestar que sí, se vuelve a guardar.
-    }
     // Si solo cambió la apariencia, las instrucciones o la key de búsqueda,
     // el proveedor no se guarda (ni se reconstruye el cliente); si no cambió
     // nada, se guarda como siempre.
     const bool provider_changed =
         settings_->dirty() || (!appearance_changed && !prompt_changed && !search_changed &&
-                               !addons_changed && !params_changed);
+                               !params_changed);
     if (provider_changed) {
         if (const std::optional<std::string> error = settings_->validate()) {
             status_ = *error; // Antes de escribir nada.
@@ -681,15 +659,6 @@ void SettingsScreen::save() {
         search_.mark_saved();
         search_key_text_.clear();
     }
-    if (addons_changed) {
-        if (const std::optional<std::string> error = addons_.commit()) {
-            status_ = *error;
-            return;
-        }
-        // Se queda abierta: las preguntas y el resultado del servicio salen
-        // en la línea de estado.
-        return;
-    }
     close();
 }
 
@@ -720,10 +689,6 @@ void SettingsScreen::move_focus(int step) {
     } else if (category_ == kSearch) {
         if (!search_.key_locked()) {
             order.push_back(search_key_input_);
-        }
-    } else if (category_ == kAddons) {
-        for (const ftxui::Component& component : addons_.focus_order()) {
-            order.push_back(component);
         }
     } else {
         order.push_back(dropdown_);
@@ -772,13 +737,7 @@ bool SettingsScreen::handle_event(const ftxui::Event& event) {
         if (reply == YesNo::Ignore) {
             return true;
         }
-        if (addons_.question()) {
-            if (reply == YesNo::Cancel) {
-                addons_.cancel_question();
-            } else {
-                addons_.answer(reply == YesNo::Yes);
-            }
-        } else if (confirm_delete_) {
+        if (confirm_delete_) {
             if (reply == YesNo::Yes) {
                 delete_endpoint();
             } else {
@@ -803,10 +762,6 @@ bool SettingsScreen::handle_event(const ftxui::Event& event) {
         }
         dropdown_open_ = false;
         reasoning_open_ = false;
-    }
-    // Antes que Esc: con el registro abierto, Esc solo lo cierra.
-    if (category_ == kAddons && addons_.handle_event(event)) {
-        return true;
     }
     if (event == ftxui::Event::Escape) {
         (void)request_close();
@@ -1210,9 +1165,7 @@ ftxui::Element SettingsScreen::render() const {
         return ftxui::emptyElement();
     }
     ftxui::Element status;
-    if (addons_.question()) {
-        status = ftxui::paragraph(addons_.question()->text) | ftxui::bold;
-    } else if (confirm_discard_) {
+    if (confirm_discard_) {
         status = ftxui::text("¿Descartar los cambios? (s/n)") | ftxui::bold;
     } else if (confirm_delete_) {
         const std::string name = settings_->provider_list()[settings_->provider()].name;
@@ -1235,10 +1188,7 @@ ftxui::Element SettingsScreen::render() const {
     } else if (category_ == kModel) {
         status = ftxui::text("Tab: campo · Enter: nueva línea · Esc: cerrar") |
                  palette_.ink(&Theme::notice);
-    } else if (category_ == kAddons && addons_.log_open()) {
-        status = ftxui::text("PgUp/PgDn, Inicio/Fin: desplazar · Esc: volver") |
-                 palette_.ink(&Theme::notice);
-    } else if (category_ == kSearch || category_ == kAddons) {
+    } else if (category_ == kSearch) {
         status = ftxui::text("Tab: campo · Esc: cerrar") | palette_.ink(&Theme::notice);
     } else {
         status = ftxui::text("Tab: campo · ↑/↓ y Enter: modelo · Esc: cerrar") |
@@ -1255,9 +1205,6 @@ ftxui::Element SettingsScreen::render() const {
         break;
     case kSearch:
         page = render_search();
-        break;
-    case kAddons:
-        page = addons_.render();
         break;
     default:
         page = render_provider();

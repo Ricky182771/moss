@@ -1,6 +1,5 @@
-# Programas externos sin shell (chatbot/child_process.h): la usan cli/ (portapapeles,
-# systemctl, el lanzador de addons) y chatbot_code (git y rg). Solo
-# depende del núcleo (CancelToken); sin FTXUI ni addons. CMake elige el .cpp por
+# Programas externos sin shell (chatbot/child_process.h): la usan cli/ (portapapeles)
+# y chatbot_code (git y rg). Solo depende del núcleo (CancelToken); sin FTXUI. CMake elige el .cpp por
 # plataforma: el de Windows solo trae lo mínimo para compilar.
 if(WIN32)
     set(CHATBOT_PROCESS_SOURCE src/child_process_windows.cpp)
