@@ -17,6 +17,7 @@ Solo biblioteca estandar.
 """
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -39,6 +40,8 @@ LIMIT = 120  # Segundos para que moss termine.
 
 READ_TOOLS = ["glob", "grep", "read", "todo_write"]
 TOOLS = sorted(READ_TOOLS + ["edit", "write"] + (["bash"] if LINUX else []))
+# Archivos de unos 12 KB: en una ventana de 16 000 tokens (56 000 bytes) no caben cinco.
+BIG = {"grande%d.txt" % n: ("archivo %d %s\n" % (n, "x" * 90) * 120).encode() for n in range(1, 6)}
 EDITED = (PROJECT / "src" / "util.cpp").read_bytes().replace(b"GRILLO-4410", b"GRILLO-5521")
 
 CASES = [
@@ -146,6 +149,30 @@ CASES = [
         "stderr_has": ["Aviso: las reglas allow de .moss/ se ignoran", "[error] Necesita aprobación"],
         "requests": 3,
         "tool_has": ["GRILLO-4410", "needs the user's approval"],
+    },
+    {  # Un turno que no cabe: el servidor lo rechaza, se compacta y sigue.
+        "script": "code-ventana.json",
+        "prompt": "Lee todo",
+        "project": BIG,
+        "server": ["--usage", "final", "--max-context-bytes", "56000"],
+        "exit": 0,
+        "stdout": "Leí los cinco.\n",
+        "stderr_has": ["Contexto compactado: 1", "· 8 peticiones · podado 0 · compactado 1.\n"],
+        "requests": 8,
+        "tool_has": ["archivo 5"],
+        "last_has": ["RESUMEN: leí cuatro archivos.", "verbatim:\n\nLee todo\n"],
+    },
+    {  # Con la ventana configurada basta con podar, y el servidor nunca rechaza nada.
+        "script": "code-podar.json",
+        "prompt": "Lee todo",
+        "project": BIG,
+        "config": {"provider": "nvidia", "models": {"nvidia": {"fake": {"context_window": 16000}}}},
+        "server": ["--usage", "text", "--max-context-bytes", "56000", "--reject-stream-options"],
+        "exit": 0,
+        "stdout": "Leí los cuatro.\n",
+        "stderr_has": ["del contexto.", "· compactado 0.\n"],
+        "requests": 6,  # La primera se repite sin stream_options.
+        "tool_has": ["[Old tool output removed"] * 3 + ["archivo 4"],
     },
 ]
 
@@ -314,6 +341,9 @@ def check_log(case, log):
         for m in r["messages"]:
             if m.get("role") == "assistant" and m.get("tool_calls") and not m.get("reasoning_content"):
                 raise Fail("peticion %d: un asistente con tool_calls sin reasoning_content" % i)
+    for want in case.get("last_has", []):
+        if not any(want in (m.get("content") or "") for m in reqs[-1]["messages"]):
+            raise Fail("la ultima peticion no trae %r" % want)
     tool = [m for m in reqs[-1]["messages"] if m.get("role") == "tool"]
     if len(tool) != len(case["tool_has"]):
         raise Fail("la ultima peticion trae %d mensajes tool, se esperaban %d"
@@ -363,7 +393,9 @@ def run_acceptance(moss, script, row):
                               env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=600)
         out = text_of(done.stdout)
         lines = [" ".join(line.split()) for line in out.splitlines()]
-        if not any(line.startswith("fake " + row + " ") for line in lines) \
+        # Al final: contexto maximo, compactaciones y tiempo.
+        if not any(line.startswith("fake " + row + " ") and re.search(r" \d+ % 0 \d+ s$", line)
+                   for line in lines) \
                 or done.returncode != (1 if "NO" in row else 0):
             kept = Path(out.rsplit(": ", 1)[-1].strip())
             logs = "".join("\n--- %s\n%s" % (p.name, text_of(p.read_bytes())[-3000:])
@@ -480,7 +512,7 @@ def run_case(moss, case):
             (project / name).write_bytes(data)
         expected = {**files_in(project), **case.get("files", {})}
         log = work / "peticiones.jsonl"
-        server = start_server(work, env, port, case["script"], log)
+        server = start_server(work, env, port, case["script"], log, case.get("server", ()))
         try:
             done = subprocess.run([str(bin_dir / Path(moss).name), "code", str(project), "-p", case["prompt"]]
                                   + case.get("args", []), env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=LIMIT)

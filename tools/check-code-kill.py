@@ -60,6 +60,13 @@ CASES = [
      "when": ("lines", 2), "seen": ["primero", "echo lento"], "interrupted": True},
     {"name": "despues de editar", "script": [step(READ), step(EDIT), {"content": "tarde", "wait": 60}],
      "when": ("requests", 3), "seen": ["Edited src/util.cpp"]},
+    # Dos salidas de 15 KB no caben en 40 000 bytes: la tercera peticion se rechaza y la cuarta es la
+    # del resumen, que no llega.
+    {"name": "compactando", "server": ["--max-context-bytes", "40000"],
+     "script": [step(bash("echo uno >> corridas; seq 3000")),
+                step(bash("echo dos >> corridas; seq 4000 7000")),
+                {"content": "tarde", "wait": 60}],
+     "when": ("requests", 4), "seen": ["2999", "6999"]},
 ]
 # Y donde caiga: un turno con de todo, cortado en momentos repartidos.
 ANYWHERE = [step(READ), step(EDIT, bash("echo uno >> corridas; sleep 0.2"), READ),
