@@ -27,22 +27,19 @@ En [releases](https://github.com/Ricky182771/moss/releases); cómo instalar, en 
 | Debian 12, Ubuntu 22.04 o más nuevos | `moss_<versión>-1_amd64.deb` |
 | Otro Linux x86_64 | `moss-<versión>-linux-x86_64.tar.gz` |
 
-## Compilar
+## Configurar
 
-CMake 3.21+, Ninja, GCC o Clang con C++20, libcurl, nlohmann/json y `git`. En Fedora:
+1. Abre `moss` o `moss-gui` y pulsa F2.
+2. Elige tu proveedor y pega tu API key.
+3. Elige un modelo y guarda.
 
-```bash
-sudo dnf install gcc-c++ cmake ninja-build libcurl-devel json-devel git
-cmake --preset release && cmake --build --preset release
-./build/release/cli/moss
-```
-
-La GUI (Flutter 3.47.9): [gui/README.md](gui/README.md). Otros sistemas y pruebas: [guias/11-compilacion.md](guias/11-compilacion.md).
+Los detalles, en [guias/configurar.md](guias/configurar.md).
 
 ## Documentación
 
 - [Usar la terminal](guias/uso.md) · [Moss Code](guias/19-moss-code-uso.md) · [Configurar](guias/configurar.md)
 - [Protocolo de `moss-rpc`](rpc/PROTOCOL.md), para hacer otra interfaz.
+- Compilar: [la terminal](guias/11-compilacion.md) y [la GUI](gui/README.md).
 - Contribuir: [reglas del proyecto](AGENTS.md) y [empaquetado](guias/17-empaquetado.md).
 
 ## Privacidad
