@@ -10,7 +10,7 @@
 #   tools/remote.sh commits <base>        compila y prueba (dev) cada commit de base..HEAD
 #   tools/remote.sh status | down         estado | detiene el codespace
 #
-# Presets: dev, asan, tsan, release y dev-off (sin Telegram ni Moss Code).
+# Presets: dev, asan, tsan, release y dev-off (sin Moss Code).
 set -euo pipefail
 
 REPO="${MOSS_REMOTE_REPO:-Ricky182771/moss}"
@@ -58,7 +58,7 @@ sync_tree() {
 flags() {
     case "$1" in
         dev|asan|tsan|release) printf -- '--preset %s' "$1" ;;
-        dev-off) printf -- '--preset dev -B build/dev-off -DCHATBOT_BUILD_TELEGRAM=OFF -DCHATBOT_BUILD_CODE=OFF' ;;
+        dev-off) printf -- '--preset dev -B build/dev-off -DCHATBOT_BUILD_CODE=OFF' ;;
         *) die "preset desconocido: ${1:-(vacío)}" ;;
     esac
 }

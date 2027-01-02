@@ -12,7 +12,7 @@
 #    kClientVersion y el --version de los ejecutables.
 # 2. Compila el C++ con el preset release y la GUI con flutter build linux.
 # 3. Arma en build/package/root el árbol que se instala: /usr/lib/moss (la
-#    GUI con moss, moss-rpc y moss-telegram al lado, sin símbolos de
+#    GUI con moss y moss-rpc al lado, sin símbolos de
 #    depuración, AVISOS-TERCEROS.txt y LICENSE) y /usr/share (.desktop,
 #    íconos y metainfo, validados).
 # 4. Saca moss-<versión>-linux-x86_64.tar.gz (la carpeta moss-<versión>/ con
@@ -84,7 +84,7 @@ fi
 id=io.github.ricky182771.moss
 build=$root/build/release/cli
 bundle=$root/gui/build/linux/x64/release/bundle
-programs=(moss moss-rpc moss-telegram moss-telegram-probe)
+programs=(moss moss-rpc)
 
 # --- 1. La versión -------------------------------------------------------------
 
@@ -111,10 +111,10 @@ if ((!skip_build)); then
 fi
 for program in "${programs[@]}"; do
     [[ -x $build/$program ]] ||
-        die "no existe $build/$program: compila sin --skip-build (con Telegram encendido)"
+        die "no existe $build/$program: compila sin --skip-build"
 done
 [[ -x $bundle/moss-gui ]] || die "no existe $bundle/moss-gui: compila sin --skip-build"
-for program in moss moss-rpc moss-telegram; do
+for program in moss moss-rpc; do
     said=$("$build/$program" --version < /dev/null) || die "$program --version falló"
     [[ $said == "$program $version" ]] ||
         die "$program --version dice '$said', no '$program $version': ¿build viejo? (sin --skip-build)"
@@ -216,12 +216,12 @@ EOF
     cat << EOF
 AVISOS DE TERCEROS - Moss $version para Linux (x86_64)
 
-moss, moss-rpc, moss-telegram y moss-gui son software libre bajo la
+moss, moss-rpc y moss-gui son software libre bajo la
 Licencia Pública General de GNU, versión 3 o, a tu elección, cualquier
 versión posterior (ver LICENSE). Llevan dentro:
 
-- enlazados estáticos: md4c y nlohmann/json (en moss, moss-rpc y
-  moss-telegram) y FTXUI (en moss);
+- enlazados estáticos: md4c y nlohmann/json (en moss y moss-rpc) y FTXUI
+  (en moss);
 - en la interfaz gráfica (moss-gui, lib/ y data/): Flutter, su motor y los
   paquetes de Dart, y las fuentes Geist y Geist Mono.
 
@@ -235,11 +235,11 @@ EOF
 parche del PR #1351 de FTXUI (https://github.com/ArthurSonzogni/FTXUI/pull/1351)." \
         "$deps/ftxui-src/LICENSE"
     section "md4c 0.6.0" \
-        "Incluido como: enlazado estático en moss, moss-rpc y moss-telegram
+        "Incluido como: enlazado estático en moss y moss-rpc
 (solo la biblioteca de parseo; fuentes de FetchContent)." \
         "$deps"/md4c-src/LICENSE*
     section "nlohmann/json" \
-        "Incluido como: compilado dentro de moss, moss-rpc y moss-telegram
+        "Incluido como: compilado dentro de moss y moss-rpc
 (biblioteca de solo headers, del sistema donde se compiló)." \
         "${json_licenses[@]}"
     section "Geist y Geist Mono" \

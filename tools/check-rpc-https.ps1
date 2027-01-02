@@ -89,7 +89,7 @@ try {
         }
     }
 
-    $stdin.WriteLine('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1,"client":{"name":"ci","version":"0"}}}')
+    $stdin.WriteLine('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":2,"client":{"name":"ci","version":"0"}}}')
     $init = @(Read-Until '"id":1,' 20)[-1]
     if ($init -notmatch '"ready":true') { throw "initialize sin ready:true: $init" }
     if ($init -notmatch '"conversation":"([^"]+)"') { throw "initialize sin conversation: $init" }

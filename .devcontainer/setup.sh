@@ -5,7 +5,7 @@ set -euo pipefail
 
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
-    cmake ninja-build g++ clang libcurl4-openssl-dev nlohmann-json3-dev catch2 tzdata \
+    cmake ninja-build g++ clang libcurl4-openssl-dev nlohmann-json3-dev catch2 \
     ripgrep bubblewrap
 
 # Para tools/remote.sh (rsync) y la prueba a mano (tmux, python3).

@@ -23,7 +23,7 @@ unset CHAT_API_KEY CHAT_BASE_URL CHAT_MODEL CHAT_SEARCH_API_KEY CHAT_DATA_DIR CH
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1,"client":{"name":"ci","version":"0"}}}'
+init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":2,"client":{"name":"ci","version":"0"}}}'
 gui_value='{"año":"ñandú 👍"}'
 gui_set='{"jsonrpc":"2.0","id":2,"method":"settings.gui.set","params":{"value":'"$gui_value"'}}'
 gui_get='{"jsonrpc":"2.0","id":3,"method":"settings.gui.get","params":{}}'

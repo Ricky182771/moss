@@ -70,7 +70,7 @@ jobs:
           retention-days: ${{ inputs.retention-days }}
           if-no-files-found: error
 
-  # En otra máquina, sin MSYS2 ni Flutter en el PATH: lo que tendría un alumno.
+  # En otra máquina, sin MSYS2 ni Flutter en el PATH: lo que tendría cualquier persona.
   test:
     name: probar (sin MSYS2)
     needs: build

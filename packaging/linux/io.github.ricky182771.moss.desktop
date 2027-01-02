@@ -9,6 +9,6 @@ Exec=moss-gui
 Icon=io.github.ricky182771.moss
 Terminal=false
 Categories=Utility;Development;
-Keywords=chat;asistente;inteligencia artificial;IA;modelo de lenguaje;terminal;telegram;assistant;artificial intelligence;AI;LLM;language model;
+Keywords=chat;asistente;inteligencia artificial;IA;modelo de lenguaje;terminal;assistant;artificial intelligence;AI;LLM;language model;
 StartupNotify=true
 StartupWMClass=io.github.ricky182771.moss

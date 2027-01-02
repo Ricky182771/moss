@@ -67,7 +67,7 @@ function Test-Rpc {
     $out = Join-Path $root 'rpc-out.txt'
     $err = Join-Path $root 'rpc-err.txt'
     @(
-        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1,"client":{"name":"ci","version":"0"}}}'
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":2,"client":{"name":"ci","version":"0"}}}'
         '{"jsonrpc":"2.0","id":2,"method":"shutdown","params":{}}'
         '{"jsonrpc":"2.0","method":"exit"}'
     ) | Set-Content -Encoding utf8NoBOM $in

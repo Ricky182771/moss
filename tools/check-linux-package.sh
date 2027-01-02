@@ -83,7 +83,7 @@ say "--version"
 
 say "ldd"
 mapfile -t elves < <(find "$prefix" -type f \( -name '*.so' -o -perm -u+x \) | sort)
-[[ ${#elves[@]} -ge 7 ]] || fail "solo ${#elves[@]} ejecutables y .so en $prefix"
+[[ ${#elves[@]} -ge 5 ]] || fail "solo ${#elves[@]} ejecutables y .so en $prefix"
 for elf in "${elves[@]}"; do
     deps=$(ldd "$elf") || fail "ldd falló con $elf"
     if grep "not found" <<< "$deps"; then
@@ -95,7 +95,7 @@ done
 say "Permisos y dueño"
 odd=$(find "$prefix" \( -type d ! -perm 755 \) -o \( -type f ! -perm 644 ! -perm 755 \) -o ! -user root)
 [[ -z $odd ]] || fail "permisos o dueño fuera de 755/644 y root:"$'\n'"$odd"
-for program in moss moss-gui moss-rpc moss-telegram moss-telegram-probe; do
+for program in moss moss-gui moss-rpc; do
     [[ $(stat -c %a "$prefix/$program") == 755 ]] || fail "$program no es 755"
 done
 [[ -f $prefix/AVISOS-TERCEROS.txt && -f $prefix/LICENSE && -d $prefix/data && -d $prefix/lib ]] ||
@@ -124,7 +124,7 @@ say "Sesión de moss-rpc"
 home=$(mktemp -d)
 status=0
 rpc_out=$(printf '%s\n' \
-    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1,"client":{"name":"prueba","version":"0"}}}' \
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":2,"client":{"name":"prueba","version":"0"}}}' \
     '{"jsonrpc":"2.0","id":2,"method":"shutdown","params":{}}' \
     '{"jsonrpc":"2.0","method":"exit"}' |
     env -i HOME="$home" PATH=/usr/bin:/bin timeout 10 "$bin/moss-rpc") || status=$?
