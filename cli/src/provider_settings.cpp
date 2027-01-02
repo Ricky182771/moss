@@ -212,6 +212,13 @@ std::string ProviderSettings::saved_key() const {
     return it != credentials_.keys.end() ? it->second : std::string{};
 }
 
+std::string ProviderSettings::key_problem() const {
+    return !is_new_endpoint() && saved_key().empty() &&
+                   env_.stored.hides(credentials_key(provider_id()))
+               ? env_.stored.message
+               : std::string{};
+}
+
 std::string ProviderSettings::effective_key() const {
     if (env_.api_key.has_value()) {
         return *env_.api_key;
@@ -228,6 +235,9 @@ std::string ProviderSettings::key_status() const {
     }
     if (const std::string saved = saved_key(); !saved.empty()) {
         return "guardada: " + mask_key(saved);
+    }
+    if (!key_problem().empty()) {
+        return "no se pudo abrir la guardada";
     }
     if (is_local_base_url(effective_base_url())) {
         return "opcional en local";
@@ -367,7 +377,9 @@ std::optional<ProviderProblem> ProviderSettings::problem() const {
             "Eso parece el nombre de una variable o una key incompleta; pega la key completa."};
     }
     if (effective_key().empty() && !is_local_base_url(url)) {
-        return ProviderProblem{"api_key", "Falta la API key de " + provider_label() + "."};
+        const std::string closed = key_problem();
+        return ProviderProblem{
+            "api_key", closed.empty() ? "Falta la API key de " + provider_label() + "." : closed};
     }
     if (effective_model().empty()) {
         return ProviderProblem{"model", "Elige un modelo de la lista o escríbelo."};

@@ -5,8 +5,10 @@
 
 #include "chatbot/config.h"
 #include "chatbot/error.h"
+#include "chatbot/key_store.h"
 #include "chatbot/result.h"
 
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -15,8 +17,14 @@ namespace chatbot::cli {
 // Arranque común de la TUI (main.cpp) y de moss-rpc, para que las dos
 // interfaces carguen lo mismo de los mismos lugares.
 
+/// Las keys de este proceso, con el llavero del sistema (o solo el archivo, con
+/// CHAT_KEY_STORE=file). Una sola, para abrir el llavero una vez; nullptr sin carpeta de
+/// configuración.
+[[nodiscard]] const std::shared_ptr<KeyStore>& process_key_store();
+
 /// Modo portable (prepare_portable_data_dir si hay moss.portable) y
-/// load_config con allow_missing_key_and_model. El error es el que la TUI
+/// load_config con allow_missing_key_and_model, después de KeyStore::migrate (su aviso va en
+/// warnings). El error es el que la TUI
 /// imprime al salir (y el RPC devuelve en initialize). Que solo falte la key
 /// o el modelo no es error: lo dice validate_config.
 [[nodiscard]] Result<Config> load_startup_config();

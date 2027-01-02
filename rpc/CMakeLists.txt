@@ -24,7 +24,7 @@ target_link_libraries(chatbot_rpc_lib PUBLIC chatbot_cli_lib nlohmann_json::nloh
 chatbot_set_warnings(chatbot_rpc_lib)
 
 add_executable(moss-rpc src/main.cpp)
-target_link_libraries(moss-rpc PRIVATE chatbot_rpc_lib)
+target_link_libraries(moss-rpc PRIVATE chatbot_rpc_lib chatbot::key_vault)
 # server.version de initialize.
 target_compile_definitions(moss-rpc PRIVATE CHATBOT_VERSION="${PROJECT_VERSION}")
 chatbot_set_warnings(moss-rpc)

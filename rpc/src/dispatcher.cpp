@@ -501,6 +501,12 @@ void Dispatcher::settings(const std::string& method, const Json* params, const J
             fail(id, has_id, RpcError::InvalidParams, *bad);
             return;
         }
+        if (!keys_retried_.has_value() || now_() >= *keys_retried_ + kKeysRetryPause) {
+            if (session_->retry_keys()) {
+                changed("provider");
+            }
+            keys_retried_ = now_();
+        }
         const Result<cli::ProviderSettings> form = session_->provider_form();
         if (form.is_error()) {
             fail(id, has_id, RpcError::StorageError, message_data(form.error().message));
@@ -932,7 +938,7 @@ void Dispatcher::fail_send(cli::SendResult result, const Json& id, bool has_id,
         fail(id, has_id, RpcError::ValidationFailed, message_data(empty));
         break;
     case cli::SendResult::MissingSearchKey:
-        fail(id, has_id, RpcError::ValidationFailed, message_data(cli::kMissingSearchKey));
+        fail(id, has_id, RpcError::ValidationFailed, message_data(session_->search_problem()));
         break;
     }
 }

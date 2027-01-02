@@ -60,6 +60,7 @@ add_library(chatbot_core STATIC
     src/error.cpp
     src/error_body.cpp
     src/history.cpp
+    src/key_store.cpp
     src/model_params.cpp
     src/providers.cpp
     src/published_date.cpp
@@ -97,3 +98,20 @@ target_link_libraries(chatbot_core PRIVATE CURL::libcurl nlohmann_json::nlohmann
 if(WIN32)
     target_link_libraries(chatbot_core PRIVATE shell32 ole32)
 endif()
+
+# El llavero de verdad (chatbot/system_key_vault.h), aparte: solo lo enlazan moss, moss-rpc y
+# moss-tools-probe. Las pruebas enlazan tests/forbidden_key_vault.cpp en su lugar. libsecret se
+# carga con dlopen: ni headers ni enlace. OBJECT: la usa chatbot_cli_lib, y así no importa el orden
+# en que se enlacen.
+if(WIN32)
+    add_library(chatbot_key_vault OBJECT src/system_key_vault_windows.cpp src/dpapi_cipher.cpp)
+    target_link_libraries(chatbot_key_vault PRIVATE crypt32)
+else()
+    find_package(Threads REQUIRED)
+    add_library(chatbot_key_vault OBJECT src/libsecret_keyring.cpp)
+    target_link_libraries(chatbot_key_vault PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
+endif()
+add_library(chatbot::key_vault ALIAS chatbot_key_vault)
+target_compile_features(chatbot_key_vault PUBLIC cxx_std_20)
+target_link_libraries(chatbot_key_vault PUBLIC chatbot::core)
+chatbot_set_warnings(chatbot_key_vault)

@@ -128,7 +128,10 @@ chatbot_set_warnings(chatbot_cli_ui)
 # Ejecutable de la interfaz: el único que usa ftxui::component.
 add_executable(moss src/main.cpp src/key_events.cpp src/prompt_menus.cpp
     src/screen_input.cpp src/settings_binding.cpp src/settings_screen.cpp src/text_area.cpp)
-target_link_libraries(moss PRIVATE chatbot_cli_lib chatbot_cli_ui ftxui::component)
+# chatbot_cli_lib usa system_key_vault(), que pone cada ejecutable: el llavero de verdad aquí y uno
+# prohibido en las pruebas.
+target_link_libraries(moss PRIVATE chatbot_cli_lib chatbot_cli_ui chatbot::key_vault
+    ftxui::component)
 # La pantalla de Moss Code (moss code sin -p); sin CHATBOT_BUILD_CODE, run_code_screen es el
 # aviso de code_command_stub.cpp.
 if(CHATBOT_BUILD_CODE)

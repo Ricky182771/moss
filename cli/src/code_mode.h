@@ -55,6 +55,7 @@ struct CodePaths {
     std::string home; ///< La carpeta personal (HOME o USERPROFILE), para el aviso; vacía si no se sabe.
     /// CHAT_SEARCH_API_KEY: se tapa en lo que va al modelo.
     std::vector<std::string> env_secrets;
+    std::shared_ptr<KeyStore> keys{}; ///< process_key_store(). Por defecto, solo el archivo.
 };
 
 /// Un proyecto abierto para el modo código.

@@ -21,7 +21,8 @@ public:
     SearchSettings() = default;
     /// saved: la de credentials.json (vacía si no hay); env: la de
     /// CHAT_SEARCH_API_KEY si está definida y no vacía.
-    SearchSettings(std::string saved, std::optional<std::string> env);
+    /// closed: hay una guardada, pero no se pudo leer.
+    SearchSettings(std::string saved, std::optional<std::string> env, bool closed = false);
 
     /// La key escrita en el formulario (vacía: se conserva la guardada).
     [[nodiscard]] const std::string& key() const { return key_; }
@@ -29,8 +30,8 @@ public:
     /// false (y no cambia nada) si CHAT_SEARCH_API_KEY está definida.
     bool set_key(std::string key);
     /// Texto junto al campo, siempre enmascarado: "(definido por
-    /// CHAT_SEARCH_API_KEY) …abcd", "guardada: …abcd", "sin configurar" o ""
-    /// (mientras se escribe una).
+    /// CHAT_SEARCH_API_KEY) …abcd", "guardada: …abcd", "no se pudo abrir la
+    /// guardada", "sin configurar" o "" (mientras se escribe una).
     [[nodiscard]] std::string key_status() const;
 
     /// Error para mostrar si la key escrita no parece completa (misma regla
@@ -47,6 +48,7 @@ public:
 private:
     std::string saved_;
     std::optional<std::string> env_;
+    bool closed_ = false;
     std::string key_;
 };
 

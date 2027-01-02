@@ -25,7 +25,7 @@ std::vector<std::string> rpc_command(const chatbot_test::ScopedTempDir& dir,
     std::vector<std::string> argv{"env", "-i", "HOME=" + dir.string(),
                                   "XDG_CONFIG_HOME=" + (dir.path() / "config").string(),
                                   "XDG_DATA_HOME=" + (dir.path() / "data").string(),
-                                  "PATH=/usr/bin:/bin"};
+                                  "PATH=/usr/bin:/bin", "CHAT_KEY_STORE=file"};
     // Los sanitizadores siguen con sus opciones.
     for (const char* name : {"ASAN_OPTIONS", "UBSAN_OPTIONS", "TSAN_OPTIONS", "LSAN_OPTIONS"}) {
         if (const char* value = std::getenv(name)) {

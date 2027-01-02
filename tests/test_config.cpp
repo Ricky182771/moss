@@ -1,3 +1,5 @@
+#include "plain_credentials.hpp"
+
 #include "chatbot/config.h"
 #include "chatbot/credentials.h"
 #include "config_internal.h"
@@ -684,8 +686,8 @@ TEST_CASE("una configuración de antes, con \"addons\" y los secretos del bot, s
     const std::string credentials_path = (temp.path() / "credentials.json").string();
     chatbot::Credentials credentials;
     credentials.keys = {{"telegram", "123456:TOKEN"}, {"telegram:api_key", "nvapi-del-bot"}};
-    REQUIRE_FALSE(chatbot::save_credentials(credentials_path, credentials).has_value());
-    const auto loaded = chatbot::load_credentials(credentials_path);
+    REQUIRE_FALSE(chatbot_test::save_credentials(credentials_path, credentials).has_value());
+    const auto loaded = chatbot_test::load_credentials(credentials_path);
     REQUIRE(loaded.is_ok());
     CHECK(loaded.value().keys == credentials.keys);
 }

@@ -95,6 +95,10 @@ std::optional<std::string> open_settings(SettingsScreen& settings, const Setting
         settings.focus();
         return std::nullopt;
     }
+    // Con un aviso es el arranque, que acaba de intentarlo.
+    if (notice.empty() && session.retry_keys()) {
+        context.on_saved();
+    }
     const Result<ProviderSettings> provider = session.provider_form();
     if (provider.is_error()) {
         return provider.error().message;
@@ -102,6 +106,9 @@ std::optional<std::string> open_settings(SettingsScreen& settings, const Setting
     const Result<SearchSettings> search = session.search_form();
     if (search.is_error()) {
         return search.error().message;
+    }
+    if (notice.empty()) {
+        notice = session.key_problem();
     }
     context.on_open();
     ModelParamsPage model;

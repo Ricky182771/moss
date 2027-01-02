@@ -6,8 +6,8 @@
 
 namespace chatbot::cli {
 
-SearchSettings::SearchSettings(std::string saved, std::optional<std::string> env)
-    : saved_(std::move(saved)), env_(std::move(env)) {}
+SearchSettings::SearchSettings(std::string saved, std::optional<std::string> env, bool closed)
+    : saved_(std::move(saved)), env_(std::move(env)), closed_(closed) {}
 
 bool SearchSettings::set_key(std::string key) {
     if (key_locked()) {
@@ -27,7 +27,7 @@ std::string SearchSettings::key_status() const {
     if (!saved_.empty()) {
         return "guardada: " + mask_key(saved_);
     }
-    return "sin configurar";
+    return closed_ ? "no se pudo abrir la guardada" : "sin configurar";
 }
 
 std::optional<std::string> SearchSettings::validate() const {

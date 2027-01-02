@@ -7,6 +7,7 @@
 #include "chatbot/chat_client.h"
 #include "chatbot/curl_transport.h"
 #include "chatbot/platform.h"
+#include "chatbot/system_key_vault.h"
 #include "chatbot/tavily_search.h"
 
 #include <cstdlib>
@@ -16,8 +17,22 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace chatbot::cli {
+
+const std::shared_ptr<KeyStore>& process_key_store() {
+    static const std::shared_ptr<KeyStore> store = []() -> std::shared_ptr<KeyStore> {
+        const std::optional<std::string> path = default_credentials_path();
+        std::string ignored; // El aviso lo da load_startup_config.
+        return path.has_value()
+                   ? std::make_shared<KeyStore>(
+                         *path, system_key_vault(),
+                         key_store_forces_file(process_env("CHAT_KEY_STORE"), ignored))
+                   : nullptr;
+    }();
+    return store;
+}
 
 Result<Config> load_startup_config() {
     // Modo portable (moss.portable junto al ejecutable): la configuración,
@@ -31,7 +46,24 @@ Result<Config> load_startup_config() {
     }
     ConfigOptions options;
     options.allow_missing_key_and_model = true;
-    return load_config(options);
+    std::string key_store_warning;
+    (void)key_store_forces_file(process_env("CHAT_KEY_STORE"), key_store_warning);
+    std::string migrated;
+    if (KeyStore* keys = process_key_store().get()) {
+        migrated = keys->migrate();
+        options.keys = keys;
+    }
+    const Result<Config> loaded = load_config(options);
+    if (loaded.is_error()) {
+        return loaded;
+    }
+    Config config = loaded.value();
+    for (std::string* warning : {&key_store_warning, &migrated}) {
+        if (!warning->empty()) {
+            config.warnings.push_back(std::move(*warning));
+        }
+    }
+    return config;
 }
 
 std::string_view process_env(std::string_view name) {
@@ -43,6 +75,7 @@ SessionEnvironment app_session_environment() {
     SessionEnvironment environment;
     environment.config_path = default_config_path();
     environment.credentials_path = default_credentials_path();
+    environment.keys = process_key_store();
     environment.data_dir = default_data_dir().value_or("");
     environment.env = process_env;
     environment.make_client = [](const Config& complete) {
