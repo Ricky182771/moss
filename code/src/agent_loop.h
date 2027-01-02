@@ -53,6 +53,7 @@ public:
     [[nodiscard]] const ContextUsage& context() const { return usage_; }
     [[nodiscard]] const std::string& id() const { return stored_.id; }
     [[nodiscard]] const std::vector<Compaction>& compactions() const { return compactions_; }
+    [[nodiscard]] const std::vector<std::string>& secrets() const { return known_secrets_; }
     [[nodiscard]] const std::vector<TodoItem>& todos() const { return todos_; }
 
 private:
@@ -94,8 +95,11 @@ private:
     /// Agrega env_.secrets a known_secrets_.
     void remember_secrets();
     /// Para el hilo de trabajo, antes de correr o escribir algo: espera a que lo anterior quede en
-    /// el disco. Si se corta la luz después, al reanudar se sabe que se pidió.
-    [[nodiscard]] std::function<void()> wait_saved() const;
+    /// el disco. Si se corta la luz después, al reanudar se sabe que se pidió. false: se
+    /// canceló sin alcanzar a guardar, y no hay que correrlo.
+    [[nodiscard]] std::function<bool()> wait_saved() const;
+    /// Al quedar en Idle: espera a que lo último se guarde y, si no alcanza, lo dice una vez.
+    void finish_saving();
 
     /// Un resumen que está pidiendo el hilo de trabajo.
     struct Compacting {
@@ -192,6 +196,7 @@ private:
     std::string running_note_; ///< Lo que se guarda del !comando que está corriendo.
     /// Las keys de toda la sesión: cada guardado reescribe lo que se dijo con una ya cambiada.
     std::vector<std::string> known_secrets_;
+    bool slow_disk_ = false; ///< Ya se avisó que guardar tarda.
     ContextMeter meter_;
     ContextUsage usage_;
     std::size_t sent_bytes_ = 0; ///< El cuerpo de la petición en curso.

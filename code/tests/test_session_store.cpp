@@ -356,6 +356,23 @@ TEST_CASE("SessionStore: lista, abre y borra", "[sesiones]") {
     CHECK_FALSE(found[3].problem.empty());
     CHECK(store.list("/proy", 2).size() == 2);
 
+    SECTION("una de una versión más nueva va en su lugar, y solo en su carpeta") {
+        write(dir / "20270101-000000-000006.json",
+              R"({"version":2,"folder":"/proy","updated_at":500})");
+        write(dir / "20270101-000000-000007.json",
+              R"({"version":2,"folder":"/otra","updated_at":600})");
+        // Sin carpeta no se sabe si es de aquí; una copia no le gana a la original.
+        write(dir / "20270101-000000-000008.json", R"({"version":2,"updated_at":900})");
+        write(dir / "20270101-000000-000002 (copia).json",
+              slurp(dir / "20270101-000000-000002.json"));
+        CHECK(store.list("/proy")[1].id == "20270101-000000-000002");
+        const std::vector<SessionSummary> newest = store.list("/proy", 1);
+        REQUIRE(newest.size() == 1);
+        CHECK(newest[0].id == "20270101-000000-000006");
+        CHECK(newest[0].problem == "es de una versión más nueva de Moss");
+        CHECK(newest[0].updated_at == 500);
+    }
+
     SECTION("abrir quita el .tmp; no se abre dos veces") {
         const auto opened = store.open("20270101-000000-000002", "/proy");
         REQUIRE(opened.is_ok());
@@ -390,8 +407,9 @@ TEST_CASE("SessionStore: lista, abre y borra", "[sesiones]") {
         write(dir / "20270101-000000-000002.json", text.substr(0, text.size() / 2));
         const std::vector<SessionSummary> again = store.list("/proy");
         REQUIRE(again.size() == 4);
-        CHECK(again[0].id == "20270101-000000-000003");
-        CHECK(again[2].problem == "no es JSON válido");
+        CHECK(again[0].id == "20270101-000000-000002"); // En su lugar: es la última.
+        CHECK(again[0].problem == "no es JSON válido");
+        CHECK(again[1].id == "20270101-000000-000003");
     }
     SECTION("borrar") {
         CHECK_FALSE(store.remove("20270101-000000-000003", "/proy").has_value());

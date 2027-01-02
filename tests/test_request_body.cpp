@@ -6,10 +6,12 @@
 #include <nlohmann/json.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -497,9 +499,10 @@ TEST_CASE("include_usage: stream_options al final, y nada si no se pide", "[peti
         CHECK(harness.client->request_bytes({}, options) == 0);
     }
     SECTION("el servidor no la acepta: una vez sin ella, y se recuerda") {
-        harness.transport->responses = {
-            {400, R"({"error":{"message":"Unknown field: stream_options"}})", std::nullopt, false, ""},
-            ok()};
+        const auto [status, rejected] = GENERATE(
+            std::pair{400, R"({"error":{"message":"Unknown field: stream_options"}})"},
+            std::pair{422, R"({"detail":[{"loc":["body","stream_options"],"msg":"Extra inputs"}]})"});
+        harness.transport->responses = {{status, rejected, std::nullopt, false, ""}, ok()};
         REQUIRE(send(true).is_ok());
         REQUIRE(harness.transport->requests.size() == 2);
         CHECK(body(0).find("stream_options") != std::string::npos);
@@ -551,6 +554,7 @@ TEST_CASE("find_context_window: las llaves que dicen la ventana en /models", "[p
     };
     CHECK(find(model(R"("context_length":131072,"max_model_len":9000)")) == 131072U);
     CHECK(find(model(R"("max_model_len":32768)")) == 32768U);
+    CHECK(find(model(R"("max_context_length":32768)")) == 32768U); // Mistral.
     CHECK(find(model(R"("top_provider":{"context_length":65536})")) == 65536U);
     CHECK(find(model(R"("context_length":null,"top_provider":{"context_length":65536})")) == 65536U);
     CHECK(find(R"({"data":[{"id":"models/modelo-de-prueba","context_length":8192}]})") == 8192U);

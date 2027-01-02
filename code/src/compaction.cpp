@@ -202,7 +202,7 @@ std::vector<Message> summary_request(const SessionRecord& record, const ContextS
     if (state.summary) {
         parts.push_back(without_closing(
             "SUMMARY OF WHAT CAME BEFORE:\n" +
-                quoted(cap_tool_output(state.summary->text, max_bytes / 2)),
+                quoted(cap_tool_output(state.summary->text, max_bytes / 3)),
             "transcript"));
     }
     for (std::size_t at = sent_from(record, state); at < from; ++at) {
@@ -216,8 +216,8 @@ std::vector<Message> summary_request(const SessionRecord& record, const ContextS
     std::size_t head = parts.size();
     std::size_t tail = parts.size();
     if (total > max_bytes) {
-        head = 0;
-        std::size_t used = 0;
+        head = state.summary ? 1 : 0; // Sin el resumen anterior se pierde todo lo de antes.
+        std::size_t used = head == 0 ? 0 : parts[0].size();
         while (head < parts.size() && used + parts[head].size() <= max_bytes / 2) {
             used += parts[head++].size();
         }

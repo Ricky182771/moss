@@ -193,6 +193,9 @@ void read_header(const json& document, StoredSession& session) {
     }
     const std::uint64_t version = number_at(document, "version");
     if (version > kSessionFormatVersion) {
+        // Para saber de qué carpeta es y si es la última.
+        session.folder = text_at(document, "folder");
+        session.updated_at = session.folder.empty() ? 0 : time_at(document, "updated_at");
         throw BadField{"es de una versión más nueva de Moss"};
     }
     if (version != kSessionFormatVersion) {
@@ -449,6 +452,7 @@ std::vector<SessionSummary> SessionStore::list(const std::string& folder,
                 continue;
             }
             if (!is_stored_id(summary.id) || header.id != summary.id) {
+                header.updated_at = 0; // Una copia no le quita el lugar a la original.
                 throw BadField{"el id no coincide con el nombre del archivo"};
             }
             summary.messages = number_at(document, "message_count");
@@ -465,10 +469,10 @@ std::vector<SessionSummary> SessionStore::list(const std::string& folder,
         summary.updated_at = header.updated_at;
         (summary.problem.empty() ? readable : broken).push_back(std::move(summary));
     }
-    std::sort(readable.begin(), readable.end(),
-              [](const SessionSummary& a, const SessionSummary& b) {
-                  return std::pair{a.updated_at, a.id} > std::pair{b.updated_at, b.id};
-              });
+    const auto newer = [](const SessionSummary& a, const SessionSummary& b) {
+        return std::pair{a.updated_at, a.id} > std::pair{b.updated_at, b.id};
+    };
+    std::sort(readable.begin(), readable.end(), newer);
     readable.resize(std::min(readable.size(), limit));
     std::uintmax_t left = kMaxListedBytes;
     for (auto summary = readable.begin(); summary != readable.end();) {
@@ -488,7 +492,9 @@ std::vector<SessionSummary> SessionStore::list(const std::string& folder,
         broken.push_back(std::move(*summary));
         summary = readable.erase(summary);
     }
+    // Las ilegibles van en su lugar; las que no dicen ni su fecha, al final.
     std::move(broken.begin(), broken.end(), std::back_inserter(readable));
+    std::sort(readable.begin(), readable.end(), newer);
     readable.resize(std::min(readable.size(), limit));
     return readable;
 }
@@ -552,6 +558,7 @@ struct SessionSaver::State {
     bool writing = false;
     bool stop = false;
     bool failing = false; ///< Solo el hilo que guarda.
+    bool waited = false;  ///< Ya se esperó kSaveWait a lo último: el destructor no espera otra vez.
 
     std::optional<std::string> write(StoredSession session,
                                      const std::vector<std::string>& secrets) {
@@ -609,7 +616,7 @@ SessionSaver::SessionSaver(std::string dir, std::shared_ptr<FileLock> lock, Repo
 }
 
 SessionSaver::~SessionSaver() {
-    const bool written = flush();
+    const bool written = flush(state_->waited ? std::chrono::milliseconds{0} : kSaveWait);
     {
         const std::lock_guard<std::mutex> held(state_->mutex);
         state_->stop = true;
@@ -623,14 +630,17 @@ void SessionSaver::save(StoredSession session, std::vector<std::string> secrets)
     {
         const std::lock_guard<std::mutex> held(state_->mutex);
         state_->waiting.emplace(std::move(session), std::move(secrets));
+        state_->waited = false;
     }
     state_->changed.notify_all();
 }
 
 bool SessionSaver::flush(std::chrono::milliseconds timeout) {
     std::unique_lock<std::mutex> held(state_->mutex);
-    return state_->changed.wait_for(held, timeout,
-                                    [this] { return !state_->waiting && !state_->writing; });
+    const bool written = state_->changed.wait_for(
+        held, timeout, [this] { return !state_->waiting && !state_->writing; });
+    state_->waited = state_->waited || (!written && timeout >= kSaveWait);
+    return written;
 }
 
 } // namespace chatbot::code

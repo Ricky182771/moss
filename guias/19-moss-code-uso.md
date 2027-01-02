@@ -84,7 +84,7 @@ El modelo lee de nuevo toda la sesión en cada petición, y le cabe un máximo: 
 Cuando se llena, Moss hace dos cosas, también a medio turno. **Tu historial en pantalla y en el archivo no cambia**; solo lo que se manda:
 
 1. **Podar (60 %):** los resultados viejos de herramientas se cambian por una línea que dice cuántas líneas eran; el modelo puede volver a pedirlos. Se conservan los de la última respuesta y los más recientes. Sale `Se quitaron 12 resultados viejos del contexto.` No se hace si libera menos del 10 % de la ventana.
-2. **Compactar (80 %, o `/compact`):** el modelo resume lo viejo y se sigue con el resumen. Moss le agrega, tal cual, tus últimos mensajes, los archivos cambiados, los últimos 20 comandos con su código de salida y la lista de tareas. Sale `Contexto compactado: 82 % → 14 %`; Ctrl+O enseña el resumen. Gasta una petición, que no cuenta para `max_steps`.
+2. **Compactar (80 %, o `/compact`):** el modelo resume lo viejo y se sigue con el resumen. Moss le agrega, tal cual, tus últimos mensajes, los archivos cambiados, los últimos 20 comandos con su código de salida y la lista de tareas. Sale `Contexto compactado: 82 % → 14 %`; Ctrl+O, o un clic en esa línea si ya corrió otra herramienta, enseña el resumen. Gasta una petición, que no cuenta para `max_steps`.
 
 Esc durante `Compactando…` lo cancela y todo queda como estaba; a medio turno, también detiene el turno. Si el resumen falla, avisa y no se intenta de nuevo hasta que el contexto crezca otro 5 %. Si ni compactado cabe, el turno se detiene y dice que la ventana es muy chica para la tarea.
 

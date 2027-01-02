@@ -1291,7 +1291,7 @@ TEST_CASE("code session: set_client sin cliente devuelve false", "[code_session]
     check_next_message_works(harness);
 }
 
-TEST_CASE("code session: set_client reemplaza los secretos que se ocultan",
+TEST_CASE("code session: set_client agrega los secretos nuevos a los que se ocultan",
           "[code_session][cliente]") {
     Harness harness;
     Options options;
@@ -1319,7 +1319,7 @@ TEST_CASE("code session: set_client reemplaza los secretos que se ocultan",
     harness.transport = second;
     const std::string after = read_turn();
     CHECK(after.find("clave-nueva") == std::string::npos);
-    CHECK(after.find("clave-vieja") != std::string::npos);
+    CHECK(after.find("clave-vieja") == std::string::npos); // Sigue siendo una key.
 }
 
 // ---- Editar con aprobación (las herramientas de verdad) ---------------------------------------
@@ -1929,6 +1929,13 @@ TEST_CASE("comandos: lo que se niega sin preguntar", "[code_session][comandos]")
 TEST_CASE("comandos: siempre en este proyecto", "[code_session][comandos]") {
     CommandHarness h;
     const std::filesystem::path local = h.project.proy / ".moss" / "settings.local.json";
+    SECTION("con una key en el comando no se ofrece") {
+        h.respond({command_response("touch sk-clave-muy-larga"), answer_response("Listo.")});
+        CHECK(h.ask().rules.empty());
+        CHECK_FALSE(h.session->respond_approval(ApprovalDecision::AllowAlways));
+        REQUIRE(h.session->respond_approval(ApprovalDecision::Reject));
+        h.finish_turn();
+    }
     SECTION("la regla se guarda, vale ya y queda aceptada") {
         h.respond({command_response("touch uno"), command_response("touch uno && touch uno"),
                    answer_response("Listo.")});
@@ -2203,14 +2210,19 @@ TEST_CASE("code session: cambiar la key no destapa la anterior", "[code_session]
     Options options;
     options.saved = true;
     options.secrets = {old_key};
+    options.with_read = true;
     harness.open(options);
     harness.respond({answer_response("uno")});
     CHECK(harness.run_turn("mi key es " + old_key).reason == TurnEnd::Answered);
     GatedTransport* other = nullptr;
     REQUIRE(harness.session->set_client(make_client(other), {"sk-nueva-key-de-prueba"}, {}));
     harness.transport = other;
-    harness.respond({answer_response("dos")});
+    project_root_test::write_file(harness.project.proy / "vieja.txt", "API=" + old_key + "\n");
+    harness.respond({calls_response({{"a", "read", R"({"path": "vieja.txt"})"}}),
+                     answer_response("dos")});
     CHECK(harness.run_turn("sigue").reason == TurnEnd::Answered);
+    CHECK(harness.tool_contents().back().find("API=") != std::string::npos);
+    CHECK(harness.tool_contents().back().find(old_key) == std::string::npos); // Ni al modelo.
     const std::string file = project_root_test::disk(
         harness.sessions() / (harness.session->id() + ".json"));
     CHECK(file.find("sigue") != std::string::npos);
@@ -2499,6 +2511,17 @@ TEST_CASE("compactar: /compact entre turnos, con en qué fijarse", "[code_sessio
         CHECK(h.sent(3, 1).find("RESUMEN") != std::string::npos);
         CHECK(h.sent(3, 1).ends_with("\n\nsegunda"));
     }
+    SECTION("un resumen cortado por Máx. tokens se usa, y lo dice") {
+        h.respond({ok(chunk({{"content", "RESUMEN A MED"}}) +
+                      "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n" +
+                      kDone),
+                   answer_response("dos")});
+        compact();
+        CHECK(h.noticed("quedó cortado por el límite de tokens"));
+        CHECK(h.run_turn("segunda").reason == TurnEnd::Answered);
+        CHECK(h.sent(3, 1).find("RESUMEN A MED\n[This summary was cut short") !=
+              std::string::npos);
+    }
     SECTION("si la petición siguiente falla, regresa mi mensaje y el resumen sigue") {
         h.respond({answer_response("RESUMEN"),
                    HttpResponse{401, R"({"error":{"message":"no"}})", std::nullopt, false, ""},
@@ -2542,7 +2565,9 @@ TEST_CASE("compactar: history_limit_bytes no se lleva el resumen", "[code_sessio
 
 TEST_CASE("compactar: el servidor dice que no cupo", "[code_session][compactar]") {
     const HttpResponse full{
-        400, R"({"error":{"message":"This model's maximum context length is 9000 tokens."}})",
+        400,
+        // Mistral: el mensaje en la raíz.
+        R"({"object":"error","message":"Prompt contains 9500 tokens, too large for model with 9000 maximum context length"})",
         std::nullopt, false, ""};
     ContextHarness h;
     Options options = ContextHarness::small_window();

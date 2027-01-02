@@ -325,7 +325,8 @@ Las instrucciones del chat (`system_prompt` de `config.json`) **no** aplican en 
 - **Podar no estaba en el diseño para el turno en curso.** Con un agente, un solo turno es lo que llena el contexto: se poda y se compacta también ahí, menos lo más reciente.
 - **El recorte a la mitad ya no se usa en el modo código** (`complete_trimmed`): perdía mensajes sin decirlo. `history_limit_bytes` vale 0 por defecto.
 - **Cerrar Moss con algo corriendo** lo deja como interrumpido, no como cancelado: la escritura o el comando pudieron terminar, y decir que no corrió haría que el modelo lo repita. Igual con un `!comando`.
-- **Las keys de toda la sesión** se tapan en cada guardado, también las que ya cambiaste, y antes de cualquier recorte: partida a la mitad, una key ya no se reconoce.
+- **Las keys de toda la sesión** se tapan en cada guardado, también las que ya cambiaste, en lo que ve el modelo y antes de cualquier recorte: partida a la mitad, una key ya no se reconoce.
+- **Un comando que trae una key no ofrece `[t]`**: la regla la escribiría en claro en `.moss/settings.local.json`.
 - **En la transcripción del resumen cada línea citada lleva `| `**: la salida de un comando no puede pasar por un mensaje del usuario.
 - **El resumen se pide en una conversación aparte**, con la transcripción como texto y sin `tools`: varios proveedores responden 400 a un historial con llamadas si la petición no trae herramientas.
 - **Lo que Moss sabe no se le pregunta al modelo:** mensajes del usuario, archivos cambiados, comandos con su código y tareas van después del resumen y dicen que ganan. Un "las pruebas pasan" inventado no tapa un `Exit code: 1`.
@@ -333,6 +334,9 @@ Las instrucciones del chat (`system_prompt` de `config.json`) **no** aplican en 
 - **Nunca en ciclo:** recién compactado y a menos de 10 puntos del umbral, el turno se detiene (`TurnEnd::ContextFull`).
 - **La primera línea del archivo** trae lo que necesita la lista (id, carpeta, título, fechas), para no leer completas sesiones grandes.
 - **El candado** es un archivo aparte (`<id>.lock`, `FileLock`): el de la sesión se reemplaza en cada guardado. Se queda al cerrar.
+- **Cancelar mientras se guarda** no adelanta nada: si se pulsa Esc y la respuesta no alcanza a quedar en el disco, la herramienta no corre.
+- **Si la última sesión es de un Moss más nuevo, `--continuar` lo dice y sale**; no abre la anterior. De un archivo que no dice ni de qué carpeta es solo avisa la lista de `/reanudar`.
+- **Un resumen cortado por "Máx. tokens"** se usa, con una nota para el modelo y un aviso en pantalla.
 - **Un archivo ilegible tampoco se borra con `/reanudar borrar`**: Moss no borra lo que no entiende.
 - `-p` solo guarda con `--continuar`; con él, un mensaje que se había quedado sin respuesta se dice por stderr y no se manda.
 ---

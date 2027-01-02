@@ -256,7 +256,7 @@ std::optional<std::size_t> parse_context_window(const std::string& body, std::st
             bare(id->get_ref<const std::string&>()) != bare(model)) {
             continue;
         }
-        for (const char* key : {"context_length", "max_model_len"}) {
+        for (const char* key : {"context_length", "max_model_len", "max_context_length"}) {
             if (const std::optional<std::size_t> found = window(item, key)) {
                 return found;
             }

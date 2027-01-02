@@ -1314,6 +1314,15 @@ TEST_CASE("Session: un 400 con ajustes trae la pista de Configuración del model
         REQUIRE(h.finished.back().error.has_value());
         CHECK(h.finished.back().error->message == "Parámetro inválido.");
     }
+    SECTION("la ventana no se manda: tampoco hay pista") {
+        chatbot::ModelParams window;
+        window.context_window = 32000;
+        REQUIRE(h.session->save_model_params(window) == std::nullopt);
+        REQUIRE(h.session->submit("hola").type == Type::Started);
+        REQUIRE(h.finish());
+        REQUIRE(h.finished.back().error.has_value());
+        CHECK(h.finished.back().error->message == "Parámetro inválido.");
+    }
     SECTION("con ajustes, la pista") {
         REQUIRE(h.session->save_model_params(sample_params()) == std::nullopt);
         REQUIRE(h.session->submit("hola").type == Type::Started);

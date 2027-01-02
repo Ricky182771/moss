@@ -94,6 +94,10 @@ const std::vector<Compaction>& CodeSession::compactions() const {
     return loop_->compactions();
 }
 
+const std::vector<std::string>& CodeSession::secrets() const {
+    return loop_->secrets();
+}
+
 const std::string& CodeSession::id() const {
     return loop_->id();
 }

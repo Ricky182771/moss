@@ -264,6 +264,8 @@ public:
     [[nodiscard]] const SessionRecord& record() const { return record_; }
     /// Las veces que se compactó, en orden.
     [[nodiscard]] const std::vector<Compaction>& compactions() const;
+    /// Las keys que se tapan: las de ahora y las que ya cambiaron en esta sesión.
+    [[nodiscard]] const std::vector<std::string>& secrets() const;
     /// El id de la sesión guardada; vacío si no se ha guardado.
     [[nodiscard]] const std::string& id() const;
     [[nodiscard]] const std::vector<TodoItem>& todos() const;

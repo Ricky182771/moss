@@ -256,7 +256,7 @@ void AgentLoop::save() {
     if (stored_.id.empty()) {
         stored_.id = format_conversation_id(static_cast<std::time_t>(now), random_id_suffix());
         stored_.folder = utf8_text(env_.root.path());
-        stored_.title = make_title(hide_secrets(record_.notes[1].shown, env_.secrets));
+        stored_.title = make_title(hide_secrets(record_.notes[1].shown, known_secrets_));
         stored_.created_at = now;
     }
     StoredSession session = stored_;
@@ -451,7 +451,7 @@ bool AgentLoop::set_client(std::unique_ptr<ChatClient> client, std::vector<std::
     }
     // En Idle el hilo de trabajo ya mandó su último aviso; el join garantiza que nada suyo siga
     // vivo cuando se destruya el cliente viejo. Cada petición y herramienta toma env_.client y
-    // env_.secrets al empezar: no queda ninguna copia vieja.
+    // known_secrets_ al empezar: no queda ninguna copia vieja.
     if (worker_.joinable()) {
         worker_.join();
     }
@@ -479,13 +479,25 @@ void AgentLoop::remember_secrets() {
     }
 }
 
-std::function<void()> AgentLoop::wait_saved() const {
+void AgentLoop::finish_saving() {
+    if (saver_ != nullptr && !saver_->flush() && !slow_disk_) {
+        slow_disk_ = true;
+        say("El disco tarda en guardar la sesión: si Moss se cierra ahora, puede faltar lo último.");
+    }
+}
+
+std::function<bool()> AgentLoop::wait_saved() const {
     return [saver = saver_.get(), &token = *token_] {
         const auto end = std::chrono::steady_clock::now() + SessionSaver::kSaveWait;
-        while (saver != nullptr && !token.is_cancelled() &&
-               std::chrono::steady_clock::now() < end &&
-               !saver->flush(std::chrono::milliseconds{50})) {
+        while (saver != nullptr && !saver->flush(std::chrono::milliseconds{50})) {
+            if (token.is_cancelled()) {
+                return saver->flush(std::chrono::milliseconds{500});
+            }
+            if (std::chrono::steady_clock::now() >= end) {
+                break;
+            }
         }
+        return true;
     };
 }
 
@@ -670,7 +682,13 @@ void AgentLoop::on_compacted(const Result<CompletionInfo>& result, const std::st
     Compaction compaction;
     compaction.at = record_.messages.size();
     compaction.before = job.before;
-    compaction.summary = {summary_block(cap_tool_output(summary, kMaxSummaryChars), record_,
+    std::string capped = cap_tool_output(summary, kMaxSummaryChars);
+    if (result.value().finish_reason == "length") {
+        capped += "\n[This summary was cut short by the token limit: its last part is missing.]";
+        say("El resumen quedó cortado por el límite de tokens: súbelo en F2 → Configuración del "
+            "modelo → Máx. tokens.");
+    }
+    compaction.summary = {summary_block(capped, record_,
                                         job.from, todos_, known_secrets_),
                           job.from};
     context_.summary = compaction.summary;
@@ -699,9 +717,7 @@ void AgentLoop::on_compacted(const Result<CompletionInfo>& result, const std::st
 
 void AgentLoop::finish_idle() {
     cancel_requested_ = false;
-    if (saver_ != nullptr) {
-        (void)saver_->flush();
-    }
+    finish_saving();
     set_state(LoopState::Idle);
 }
 
@@ -931,6 +947,12 @@ void AgentLoop::next_call() {
             command_ = CommandRequest{arguments.at("command").get<std::string>(),
                                       arguments.at("description").get<std::string>(),
                                       decision.warning, decision.offers};
+            if (std::any_of(decision.offers.begin(), decision.offers.end(),
+                            [this](const std::string& rule) {
+                                return hide_secrets(rule, known_secrets_) != rule;
+                            })) {
+                command_->rules.clear(); // Una key no va a .moss/settings.local.json.
+            }
         }
         if (decision.permission == Permission::Ask) {
             set_state(LoopState::AwaitingApproval);
@@ -969,7 +991,7 @@ PermissionDecision AgentLoop::decide(const std::filesystem::path* prepared) cons
 }
 
 ToolContext AgentLoop::tool_context() const {
-    return ToolContext{env_.root, *token_, tools_, env_.secrets, env_.prompt_options.run_process,
+    return ToolContext{env_.root, *token_, tools_, known_secrets_, env_.prompt_options.run_process,
                        [this](const std::filesystem::path& path) {
                            return env_.permissions.read_denied(env_.root, path);
                        }};
@@ -1011,7 +1033,7 @@ ToolResult AgentLoop::run_shell(const std::string& command, std::chrono::millise
     CommandRun run{.command = command,
                    .timeout = timeout,
                    .directory = env_.root.path(),
-                   .secrets = env_.secrets,
+                   .secrets = known_secrets_,
                    .cancel = token_.get(),
                    .kill = &kill_};
     if (isolated) {
@@ -1038,7 +1060,7 @@ ToolResult AgentLoop::run_shell(const std::string& command, std::chrono::millise
     };
     const auto before = watched_paths(env_.root.path());
     ToolResult result = run_shell_command(run);
-    result.command = hide_secrets(command, env_.secrets);
+    result.command = hide_secrets(command, known_secrets_);
     if (permitted == Permitted::ByUser) {
         return result;
     }
@@ -1096,22 +1118,23 @@ bool AgentLoop::run_command(const std::string& command) {
     token_ = std::make_unique<CancelToken>();
     cancel_requested_ = false;
     set_state(LoopState::Running);
-    const std::string shown = hide_secrets(command, env_.secrets);
+    const std::string shown = hide_secrets(command, known_secrets_);
     running_note_ = command_note(shown, std::string{kInterruptedCall});
     save();
     launch([self = this, alive = alive_, post = post_, command, shown, context = tool_context(),
             saved = wait_saved()] {
-        saved();
-        ToolResult result;
+        ToolResult result = cancelled_result();
         try {
             const std::string arguments =
                 nlohmann::json{{"command", command}, {"description", ""}}.dump();
-            const std::optional<ToolResult> problem =
-                self->env_.registry.check(kBashTool, arguments, context);
-            result = problem ? *problem
-                             : finished(self->run_shell(command, kMaxCommandTimeout,
-                                                        Permitted::ByUser, false),
-                                        context);
+            if (saved()) {
+                const std::optional<ToolResult> problem =
+                    self->env_.registry.check(kBashTool, arguments, context);
+                result = problem ? *problem
+                                 : finished(self->run_shell(command, kMaxCommandTimeout,
+                                                            Permitted::ByUser, false),
+                                            context);
+            }
         } catch (...) { // UTF-8 inválido: dump() lanza.
             result = ToolResult{"The command could not be started.", "No se pudo ejecutar",
                                 ToolStatus::Error};
@@ -1157,8 +1180,8 @@ void AgentLoop::run_call(Permitted permitted) {
     launch([self = this, alive = alive_, post = post_, &registry = env_.registry,
             context = std::move(call_context), name = call.raw_name,
             arguments = call.raw_arguments, saved = wait_saved()]() mutable {
-        saved();
-        ToolResult result = registry.execute(name, arguments, context);
+        ToolResult result =
+            saved() ? registry.execute(name, arguments, context) : cancelled_result();
         post([self, alive, result = std::move(result), todos = context.state.todos]() mutable {
             if (*alive) {
                 self->on_tool_done(std::move(result), std::move(todos));
@@ -1219,8 +1242,8 @@ void AgentLoop::apply() {
     set_state(LoopState::Running);
     launch([self = this, alive = alive_, post = post_, context = tool_context(),
             change = change_, saved = wait_saved()]() mutable {
-        saved();
-        ToolResult result = apply_change(std::move(change), context);
+        ToolResult result =
+            saved() ? apply_change(std::move(change), context) : cancelled_result();
         post([self, alive, result = std::move(result), todos = context.state.todos]() mutable {
             if (*alive) {
                 self->on_tool_done(std::move(result), std::move(todos));
@@ -1265,7 +1288,7 @@ ToolResult AgentLoop::invalid_call_result(const PendingCall& call) {
     ToolContext context = tool_context();
     ToolResult result = env_.registry.execute(call.raw_name, call.raw_arguments, context);
     if (!call.valid_arguments && result.status == ToolStatus::InvalidArguments) {
-        result.text += " Received: " + shorten(hide_secrets(call.raw_arguments, env_.secrets),
+        result.text += " Received: " + shorten(hide_secrets(call.raw_arguments, known_secrets_),
                                                kMaxEchoedArgumentsBytes);
     }
     return result;
@@ -1321,9 +1344,7 @@ void AgentLoop::finish(TurnOutcome outcome) {
     calls_.clear();
     next_ = 0;
     cancel_requested_ = false;
-    if (saver_ != nullptr) {
-        (void)saver_->flush();
-    }
+    finish_saving();
     set_state(LoopState::Idle);
     notify([outcome = std::move(outcome)](const CodeObserver& observer) {
         if (observer.on_turn_end) {

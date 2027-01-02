@@ -182,6 +182,24 @@ TEST_CASE("compactar: la petición del resumen es aparte, sin llamadas y delimit
         CHECK(has(next, "USER:\n| más"));
         CHECK_FALSE(has(next, "arregla"));
     }
+    SECTION("un resumen anterior enorme se recorta, pero nunca se quita") {
+        for (int i = 0; i < 50; ++i) {
+            made.user("mensaje " + std::to_string(i) + " " + big(200));
+            made.answer("respuesta " + std::to_string(i));
+        }
+        std::string before = "LO PEDIDO\n";
+        for (int i = 0; i < 2000; ++i) {
+            before += "línea\n";
+        }
+        ContextState state;
+        state.summary = ContextSummary{before + "LO DECIDIDO", 5};
+        const std::string next = summary_request(made.record, state, made.record.messages.size(),
+                                                 {}, 4000, {})[1].content;
+        CHECK(next.size() < 4400);
+        CHECK(has(next, "SUMMARY OF WHAT CAME BEFORE:\n| LO PEDIDO"));
+        CHECK(has(next, "| LO DECIDIDO"));
+        CHECK(has(next, "respuesta 49"));
+    }
 }
 
 TEST_CASE("compactar: el bloque dice qué es y trae lo que Moss sabe", "[compactar]") {

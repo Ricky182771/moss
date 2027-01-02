@@ -89,8 +89,8 @@ class SessionStore {
 public:
     explicit SessionStore(std::string dir) : dir_(std::move(dir)) {}
 
-    /// Las de folder, la más reciente primero, hasta limit; al final, las que no se pueden leer
-    /// (también las que ya no dicen de qué carpeta son).
+    /// Las de folder, la más reciente primero, hasta limit, también las que no se pueden
+    /// leer; al final, las que ya no dicen de qué carpeta o de cuándo son.
     [[nodiscard]] std::vector<SessionSummary> list(const std::string& folder,
                                                    std::size_t limit = 20) const;
     /// Error Config si no es de folder, está abierta en otra parte o no se puede leer.

@@ -776,7 +776,7 @@ void CodeMode::ask_approval() {
     line.result = "Esperando tu respuesta";
     CodeQuestion question;
     if (pending->change != nullptr) {
-        line.diff = diff_rows(*pending->change, code_secrets(session_.config(), code_paths(env_)));
+        line.diff = diff_rows(*pending->change, code_->secrets());
         line.summary = change_summary(pending->call, *pending->change);
         line.result = change_counts(*pending->change);
         question.subject = line.summary + "  " + line.result;
@@ -802,8 +802,7 @@ void CodeMode::ask_approval() {
         line.command = true;
         line.summary = "Ejecutar";
         line.result = visible(request.description);
-        line.diff = command_rows(request.command,
-                                 code_secrets(session_.config(), code_paths(env_)));
+        line.diff = command_rows(request.command, code_->secrets());
         question.kind = CodeQuestion::Kind::Command;
         question.subject = "Comando de " + std::to_string(line.diff->size()) +
                            (line.diff->size() == 1 ? " línea" : " líneas") +
@@ -1066,8 +1065,7 @@ code::CodeObserver CodeMode::observer() {
             line.summary = change_summary(call, *result.change);
         }
         if (result.change != nullptr && line.diff == nullptr) {
-            line.diff = diff_rows(*result.change,
-                                  code_secrets(session_.config(), code_paths(env_)));
+            line.diff = diff_rows(*result.change, code_->secrets());
         }
     };
     callbacks.on_todos = [this](const std::vector<code::TodoItem>& todos) {
@@ -1496,6 +1494,7 @@ void CodeMode::add_compaction(const code::Compaction& compaction) {
     entry.kind = EntryKind::Tool;
     entry.tool.state = ToolState::Done;
     entry.tool.summary = compaction_title(compaction);
+    entry.tool.result = "Resumen";
     entry.tool.output = compaction.summary.text;
     entries_.push_back(std::move(entry));
 }
