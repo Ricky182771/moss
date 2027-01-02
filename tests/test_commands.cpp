@@ -73,7 +73,7 @@ TEST_CASE("Los argumentos del registro coinciden con los avisos de uso", "[comma
     CHECK(usage("/copiar") == chatbot::cli::kCopyUsage);
     CHECK(usage("/guardar") == chatbot::cli::kSaveUsage);
     CHECK(usage("/model") == chatbot::cli::kModelUsage);
-    for (const char* name : {"/exportar", "/clear", "/ayuda"}) {
+    for (const char* name : {"/exportar", "/clear", "/contexto", "/ayuda"}) {
         const CommandInfo* command = chatbot::cli::find_command(name);
         REQUIRE(command != nullptr);
         CHECK(command->arguments.empty());
@@ -156,7 +156,8 @@ TEST_CASE("Disponibilidad de los comandos", "[commands]") {
         const std::vector<CommandAvailability> all = chatbot::cli::command_availability(context);
         for (std::size_t i = 0; i < kCommands.size(); ++i) {
             INFO(kCommands[i].name);
-            if (kCommands[i].name == "/ayuda" || kCommands[i].name == "/permisos") {
+            if (kCommands[i].name == "/ayuda" || kCommands[i].name == "/permisos" ||
+                kCommands[i].name == "/contexto") {
                 CHECK(all[i].available); // Solo agrega una entrada: sirve durante el turno.
                 continue;
             }
@@ -204,7 +205,8 @@ TEST_CASE("Los comandos de cada modo, en el orden del registro", "[commands]") {
     CHECK(names_in(CommandMode::Chat) ==
           std::vector<std::string_view>{"/buscar", "/copiar", "/guardar", "/exportar", "/model"});
     CHECK(names_in(CommandMode::Code) ==
-          std::vector<std::string_view>{"/model", "/clear", "/permisos", "/deshacer", "/ayuda"});
+          std::vector<std::string_view>{"/model", "/clear", "/permisos", "/deshacer", "/contexto",
+                                        "/ayuda"});
     CHECK(chatbot::cli::command_in_mode(CommandMode::Both, CommandMode::Chat));
     CHECK(chatbot::cli::command_in_mode(CommandMode::Both, CommandMode::Code));
     CHECK_FALSE(chatbot::cli::command_in_mode(CommandMode::Code, CommandMode::Chat));

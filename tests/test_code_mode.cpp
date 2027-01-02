@@ -524,6 +524,41 @@ TEST_CASE("code_status: modo, actividad y modelo", "[code_mode]") {
 
 // --- Comandos con "/" (CodeMode::submit) ---
 
+TEST_CASE("CodeMode: el porcentaje del contexto y /contexto", "[code_mode][contexto]") {
+    using Level = chatbot::cli::CodeStatus::Level;
+    Harness h;
+    chatbot::Config config = chatbot_test::test_config();
+    std::string source;
+    SECTION("con la ventana configurada") {
+        config.model_params.context_window = 20000;
+        source = "Ventana: 20 000 tokens, la que pusiste en la configuración del modelo.";
+    }
+    SECTION("sin saberla") {
+        source = "Ventana: 128 000 tokens, un supuesto: el proveedor no la dice.";
+    }
+    h.fakes.responses = {answer("listo")};
+    h.start(config);
+    CHECK(h.mode->status().context.empty()); // Nada enviado: no hay qué decir.
+    h.run_turn("hola");
+    CHECK(h.mode->status().context.starts_with("~"));
+    CHECK(h.mode->status().context.ends_with(" %"));
+    CHECK(h.mode->status().context_level == Level::Normal);
+
+    REQUIRE(h.mode->submit("/contexto").type == chatbot::cli::SubmitOutcome::Type::Done);
+    const std::string& text = h.entries().back().text;
+    INFO(text);
+    CHECK(text.starts_with("Contexto: ~"));
+    CHECK(text.find(source) != std::string::npos);
+    CHECK(text.find("Resultados viejos quitados: 0. Veces que se compactó: 0.") !=
+          std::string::npos);
+    CHECK(h.mode->submit("/contexto ya").status == chatbot::cli::kContextUsage);
+
+    const chatbot::code::ContextUsage measured{.tokens = 23400, .estimated = false};
+    CHECK(chatbot::cli::context_amount(measured) == "18 % (23 400 tokens)");
+    const chatbot::code::ContextUsage guessed{.tokens = 1234567, .window = 1000000};
+    CHECK(chatbot::cli::context_amount(guessed) == "~123 % (~1 234 567 tokens)");
+}
+
 TEST_CASE("CodeMode::submit: /clear, también con un turno en curso", "[code_mode][comandos]") {
     using Type = chatbot::cli::SubmitOutcome::Type;
     Harness h;
@@ -569,7 +604,7 @@ TEST_CASE("CodeMode::submit: /ayuda deja las teclas y los comandos del modo cód
     CHECK(text == chatbot::cli::code_help_text());
     CHECK(text.find("Ctrl+O · abre o cierra la salida completa de la última herramienta") !=
           std::string::npos);
-    for (const char* shown : {"/model [proveedor] [modelo]", "/clear", "/permisos", "/deshacer", "/ayuda", "Shift+Tab", "Esc", "Ctrl+T",
+    for (const char* shown : {"/model [proveedor] [modelo]", "/clear", "/permisos", "/deshacer", "/contexto", "/ayuda", "Shift+Tab", "Esc", "Ctrl+T",
                               "F2", "PgUp/PgDn", "Ctrl+C", "Alt+Enter"}) {
         INFO(shown);
         CHECK(text.find(shown) != std::string::npos);

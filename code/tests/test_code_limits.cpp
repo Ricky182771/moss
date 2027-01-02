@@ -30,7 +30,7 @@ void check_defaults(const CodeLimits& limits) {
     CHECK(limits.max_steps == 50);
     CHECK(limits.max_repeated_calls == 3);
     CHECK(limits.max_invalid_calls == 3);
-    CHECK(limits.history_limit_bytes == 300000);
+    CHECK(limits.history_limit_bytes == 0);
 }
 
 } // namespace
@@ -51,11 +51,11 @@ TEST_CASE("code limits: valores válidos y llaves ajenas", "[code_limits]") {
     const chatbot_test::ScopedTempDir temp;
     const LoadedCodeLimits loaded = load_with(
         temp, R"({"code": {"max_steps": 7, "max_repeated_calls": 2, "max_invalid_calls": 1,
-                           "history_limit_bytes": 0, "otra": true}})");
+                           "history_limit_bytes": 9000, "otra": true}})");
     CHECK(loaded.limits.max_steps == 7);
     CHECK(loaded.limits.max_repeated_calls == 2);
     CHECK(loaded.limits.max_invalid_calls == 1);
-    CHECK(loaded.limits.history_limit_bytes == 0);
+    CHECK(loaded.limits.history_limit_bytes == 9000);
     CHECK(loaded.warnings.empty());
 }
 

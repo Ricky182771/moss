@@ -1,6 +1,7 @@
 #include "agent_loop.h"
 
-#include "chatbot/trimmed_completion.h"
+#include "chatbot/history.h"
+#include "chatbot/tool_history.h"
 
 #include "command_runner.h"
 #include "output_cap.h"
@@ -26,6 +27,10 @@ constexpr std::size_t kMaxToolNameBytes = 64;
 constexpr std::string_view kInvalidToolName = "invalid_tool_name";
 /// Tope de la copia de los argumentos rotos que se le regresa al modelo.
 constexpr std::size_t kMaxEchoedArgumentsBytes = 200;
+
+/// Después del mensaje del servidor, cuando la petición no cabe.
+constexpr std::string_view kContextFullHelp =
+    " No cabe en la ventana del modelo: usa /clear o un modelo con más contexto.";
 
 constexpr std::string_view kRejected = "The user rejected this action.";
 
@@ -152,17 +157,24 @@ AgentLoop::AgentLoop(CodeSessionEnvironment& env, const std::string& instruction
                      SessionRecord& record, ToolState& tools, CodeSession::Post post,
                      CodeObserver observer)
     : env_(env), instructions_(instructions), record_(record), tools_(tools),
-      post_(std::move(post)), observer_(std::move(observer)), options_{{}, true} {
+      post_(std::move(post)), observer_(std::move(observer)), options_{{}, true, true} {
     apply_mode();
+    watch_window();
     check_isolation();
 }
 
 AgentLoop::~AgentLoop() {
     *alive_ = false;
+    for (const std::unique_ptr<WindowQuery>& query : window_queries_) {
+        query->cancel.cancel();
+    }
     if (worker_.joinable()) {
         token_->cancel();
         kill_.cancel();
         worker_.join();
+    }
+    for (const std::unique_ptr<WindowQuery>& query : window_queries_) {
+        query->thread.join();
     }
     // La invariante también al destruir: lo que no tiene resultado recibe el de cancelación.
     answer_rest(cancelled_result());
@@ -316,7 +328,8 @@ TurnOutcome AgentLoop::unsent(TurnOutcome outcome) {
     return outcome;
 }
 
-bool AgentLoop::set_client(std::unique_ptr<ChatClient> client, std::vector<std::string> secrets) {
+bool AgentLoop::set_client(std::unique_ptr<ChatClient> client, std::vector<std::string> secrets,
+                           ModelInfo model) {
     if (state_ != LoopState::Idle || client == nullptr) {
         return false;
     }
@@ -328,7 +341,70 @@ bool AgentLoop::set_client(std::unique_ptr<ChatClient> client, std::vector<std::
     }
     env_.client = std::move(client);
     env_.secrets = std::move(secrets);
+    const bool same = model.provider == env_.model.provider && model.model == env_.model.model &&
+                      model.context_window == env_.model.context_window;
+    env_.model = std::move(model);
+    if (!same) {
+        watch_window();
+        update_context(usage_.tokens, true);
+    }
     return true;
+}
+
+void AgentLoop::watch_window() {
+    meter_.set_model(env_.model.context_window);
+    if (!window_queries_.empty()) {
+        window_queries_.back()->cancel.cancel();
+    }
+    usage_.window = meter_.window();
+    usage_.source = meter_.source();
+    if (env_.model.context_window || !env_.model.find_window) {
+        return;
+    }
+    auto query = std::make_unique<WindowQuery>();
+    query->thread = std::thread([self = this, alive = alive_, post = post_, query = query.get(),
+                                 find = env_.model.find_window] {
+        const std::optional<std::size_t> window = find(query->cancel);
+        if (!window) {
+            return;
+        }
+        post([self, alive, query, window] {
+            if (*alive && !query->cancel.is_cancelled()) {
+                self->meter_.set_provider_window(*window);
+                self->update_context(self->usage_.tokens, self->usage_.estimated);
+            }
+        });
+    });
+    window_queries_.push_back(std::move(query));
+}
+
+void AgentLoop::update_context(std::size_t tokens, bool estimated) {
+    ContextUsage usage = usage_;
+    usage.tokens = tokens;
+    usage.estimated = estimated;
+    usage.window = meter_.window();
+    usage.source = meter_.source();
+    usage.peak = std::max(usage.peak, tokens);
+    if (usage == usage_) {
+        return;
+    }
+    usage_ = usage;
+    notify([usage](const CodeObserver& observer) {
+        if (observer.on_context) {
+            observer.on_context(usage);
+        }
+    });
+}
+
+std::vector<Message> AgentLoop::outgoing() {
+    TrimResult trimmed =
+        trim_history(build_view(record_.messages, context_), env_.limits.history_limit_bytes);
+    if (trimmed.dropped > dropped_) {
+        say("Se dejaron de mandar los " + std::to_string(trimmed.dropped) +
+            " mensajes más viejos (code.history_limit_bytes).");
+    }
+    dropped_ = trimmed.dropped;
+    return std::move(trimmed.messages);
 }
 
 void AgentLoop::start_request() {
@@ -340,11 +416,14 @@ void AgentLoop::start_request() {
     }
     ++steps_;
     apply_mode();
+    std::vector<Message> messages = outgoing();
+    sent_bytes_ = env_.client->request_bytes(messages, options_);
+    ++usage_.requests;
+    update_context(meter_.estimate(sent_bytes_), true);
     set_state(LoopState::Requesting);
     launch([self = this, alive = alive_, observer = &observer_, post = post_,
-            &client = *env_.client, history = build_view(record_.messages, context_),
-            limit = env_.limits.history_limit_bytes,
-            &options = options_, &token = *token_] {
+            &client = *env_.client, messages = std::move(messages), &options = options_,
+            &token = *token_] {
         std::string text;
         std::string reasoning;
         const auto deliver = [&](const StreamDelta& delta) {
@@ -369,8 +448,8 @@ void AgentLoop::start_request() {
             });
             return true;
         };
-        TrimmedCompletion done = complete_trimmed(client, history, limit, deliver, &token, options);
-        post([self, alive, result = std::move(done.result), text = std::move(text),
+        Result<CompletionInfo> done = client.complete_stream(messages, deliver, &token, options);
+        post([self, alive, result = std::move(done), text = std::move(text),
               reasoning = std::move(reasoning)]() mutable {
             if (*alive) {
                 self->on_request_done(std::move(result), std::move(text), std::move(reasoning));
@@ -387,10 +466,21 @@ void AgentLoop::on_request_done(Result<CompletionInfo> result, std::string text,
         return;
     }
     if (result.is_error()) {
-        finish(unsent(TurnOutcome{TurnEnd::Error, {}, result.error()}));
+        ChatError error = result.error();
+        if (const std::optional<ContextOverflow> overflow = context_overflow(error)) {
+            learn_window(*overflow);
+            error.message += kContextFullHelp;
+        }
+        finish(unsent(TurnOutcome{TurnEnd::Error, {}, std::move(error)}));
         return;
     }
-    const CompletionInfo& info = result.value();
+    CompletionInfo info = result.value();
+    // El cliente solo vio la vista: un id puede repetir el de una llamada que ya no se manda.
+    assign_free_ids(info.tool_calls, record_.messages);
+    if (info.usage) {
+        meter_.measure(sent_bytes_, *info.usage);
+        update_context(info.usage->input + info.usage->output, false);
+    }
     Message assistant{Role::Assistant, std::move(text)};
     assistant.reasoning = std::move(reasoning);
     assistant.reasoning_key = info.reasoning_key;
@@ -431,6 +521,18 @@ void AgentLoop::on_request_done(Result<CompletionInfo> result, std::string text,
     }
     record_.add(std::move(assistant));
     next_call();
+}
+
+void AgentLoop::learn_window(const ContextOverflow& overflow) {
+    if (!overflow.window) {
+        return;
+    }
+    meter_.set_error_window(*overflow.window);
+    if (env_.model.context_window.value_or(0) > *overflow.window) {
+        say("El servidor dice que al modelo le caben " + std::to_string(*overflow.window) +
+            " tokens, menos que el context_window de tu config.json.");
+    }
+    update_context(usage_.tokens, usage_.estimated);
 }
 
 void AgentLoop::next_call() {

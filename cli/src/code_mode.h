@@ -133,7 +133,14 @@ struct CodeStatus {
     std::string activity; ///< code_activity.
     std::string model;    ///< El de la configuración; vacío sin configurar.
     std::string alert{};  ///< "Sin aislamiento", en Sin preguntar sin bwrap; con el modo.
+    std::string context{}; ///< context_percent; vacío antes de la primera petición.
+    enum class Level { Normal, Warning, High };
+    Level context_level = Level::Normal; ///< Warning desde el 60 %, High desde el 80 %.
 };
+/// "18 %", o "~18 %" si es una estimación.
+[[nodiscard]] std::string context_percent(const code::ContextUsage& usage);
+/// "18 % (23 400 tokens)", con "~" en los dos números si es una estimación.
+[[nodiscard]] std::string context_amount(const code::ContextUsage& usage);
 [[nodiscard]] CodeStatus code_status(code::PermissionMode mode, code::LoopState state,
                                      std::string_view tool, std::string_view model);
 
@@ -172,7 +179,17 @@ struct CodeModeEnvironment {
     std::optional<std::string> app_data_dir; ///< default_app_data_dir().
     std::optional<std::string> portable_dir; ///< process_portable_data_dir().
     std::string home;                        ///< personal_home(), para el aviso.
+    /// ask_context_window. Vacía (pruebas): no se pregunta.
+    std::function<std::optional<std::size_t>(const Config&, const CancelToken&)> find_window{};
 };
+
+/// La ventana del modelo de config, preguntada a su proveedor con un cliente propio.
+[[nodiscard]] std::optional<std::size_t> ask_context_window(const Config& config,
+                                                            const CancelToken& cancel);
+/// El ModelInfo de config; find_window puede ir vacía.
+[[nodiscard]] code::ModelInfo model_info(
+    const Config& config,
+    const std::function<std::optional<std::size_t>(const Config&, const CancelToken&)>& find_window);
 
 /// Los CodePaths de environment.
 [[nodiscard]] CodePaths code_paths(const CodeModeEnvironment& environment);
@@ -287,6 +304,8 @@ private:
     [[nodiscard]] std::string permissions_text() const;
     [[nodiscard]] SubmitOutcome permissions_command(std::optional<int> remove);
     [[nodiscard]] SubmitOutcome undo_command();
+    /// Lo que dice /contexto.
+    [[nodiscard]] std::string context_text() const;
     /// "!git status": corre un comando del usuario.
     [[nodiscard]] SubmitOutcome user_command(const std::string& command);
     /// La línea ● del comando en curso, del modelo o del usuario; nullptr si no hay.

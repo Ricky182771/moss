@@ -76,8 +76,12 @@ bool CodeSession::respond_approval(ApprovalDecision decision, const std::string&
 }
 
 bool CodeSession::set_client(std::unique_ptr<ChatClient> client,
-                             std::vector<std::string> secrets) {
-    return loop_->set_client(std::move(client), std::move(secrets));
+                             std::vector<std::string> secrets, ModelInfo model) {
+    return loop_->set_client(std::move(client), std::move(secrets), std::move(model));
+}
+
+const ContextUsage& CodeSession::context() const {
+    return loop_->context();
 }
 
 const std::vector<TodoItem>& CodeSession::todos() const {

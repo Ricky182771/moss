@@ -5,7 +5,9 @@
 #include "conversation_store.h"
 #include "downloads.h"
 
+#include "chatbot/chat_client.h"
 #include "chatbot/credentials.h"
+#include "chatbot/curl_transport.h"
 #include "chatbot/hide_secret.h"
 #include "chatbot/markdown/markdown.h"
 #include "chatbot/platform.h"
@@ -17,6 +19,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <iterator>
+#include <memory>
 #include <utility>
 
 namespace chatbot::cli {
@@ -356,6 +359,48 @@ std::string code_activity(code::LoopState state, std::string_view tool) {
     return "Ejecutando…";
 }
 
+namespace {
+
+/// 23400 → "23 400".
+std::string grouped(std::size_t number) {
+    std::string text = std::to_string(number);
+    for (std::size_t at = text.size(); at > 3;) {
+        at -= 3;
+        text.insert(at, " ");
+    }
+    return text;
+}
+
+} // namespace
+
+std::string context_percent(const code::ContextUsage& usage) {
+    return (usage.estimated ? "~" : "") + std::to_string(usage.percent()) + " %";
+}
+
+std::string context_amount(const code::ContextUsage& usage) {
+    return context_percent(usage) + " (" + (usage.estimated ? "~" : "") + grouped(usage.tokens) +
+           " tokens)";
+}
+
+std::optional<std::size_t> ask_context_window(const Config& config, const CancelToken& cancel) {
+    return ChatClient{config, std::make_unique<CurlTransport>()}.find_context_window(&cancel);
+}
+
+code::ModelInfo model_info(
+    const Config& config,
+    const std::function<std::optional<std::size_t>(const Config&, const CancelToken&)>& find_window) {
+    code::ModelInfo info{.provider = config.provider, .model = config.model};
+    if (config.model_params.context_window) {
+        info.context_window = static_cast<std::size_t>(*config.model_params.context_window);
+    }
+    if (find_window) {
+        info.find_window = [find_window, config](const CancelToken& cancel) {
+            return find_window(config, cancel);
+        };
+    }
+    return info;
+}
+
 CodeStatus code_status(code::PermissionMode mode, code::LoopState state, std::string_view tool,
                        std::string_view model) {
     return CodeStatus{.mode = std::string{mode_name(mode)},
@@ -537,6 +582,7 @@ CodeModeEnvironment app_code_mode_environment() {
         .app_data_dir = default_app_data_dir(),
         .portable_dir = process_portable_data_dir(),
         .home = personal_home(),
+        .find_window = ask_context_window,
     };
 }
 
@@ -575,6 +621,7 @@ std::unique_ptr<code::CodeSession> CodeMode::make_code_session(code::PermissionM
             .no_questions = project_.mode == code::PermissionMode::NoQuestions,
             .sandbox = project_.sandbox,
             .home = env_.home,
+            .model = model_info(config, env_.find_window),
             .trust_file = code_trust_file(code_paths(env_)).value_or(std::string{}),
         },
         post_, observer());
@@ -1099,7 +1146,8 @@ bool CodeMode::config_changed() {
         return false;
     }
     return code_->set_client(env_.session.make_client(config),
-                             code_secrets(config, code_paths(env_)));
+                             code_secrets(config, code_paths(env_)),
+                             model_info(config, env_.find_window));
 }
 
 SubmitOutcome CodeMode::submit(const std::string& text) {
@@ -1150,6 +1198,14 @@ SubmitOutcome CodeMode::submit(const std::string& text) {
         break;
     case Type::UndoUsage:
         result = status(kUndoUsage);
+        break;
+    case Type::Context:
+        close_answer();
+        add_entry(EntryKind::Notice, context_text());
+        result = outcome(SubmitOutcome::Type::Done, {}, true);
+        break;
+    case Type::ContextUsage:
+        result = status(kContextUsage);
         break;
     case Type::Help:
         close_answer();
@@ -1237,7 +1293,36 @@ CodeStatus CodeMode::status() const {
         isolation.state != code::Isolation::State::Checking) {
         status.alert = "Sin aislamiento";
     }
+    if (const code::ContextUsage& usage = code_->context(); usage.tokens > 0) {
+        status.context = context_percent(usage);
+        status.context_level = usage.percent() >= 80   ? CodeStatus::Level::High
+                               : usage.percent() >= 60 ? CodeStatus::Level::Warning
+                                                       : CodeStatus::Level::Normal;
+    }
     return status;
+}
+
+std::string CodeMode::context_text() const {
+    const code::ContextUsage& usage = code_->context();
+    std::string text = "Contexto: " + context_amount(usage) + ".\nVentana: " +
+                       grouped(usage.window) + " tokens, ";
+    switch (usage.source) {
+    case code::WindowSource::Config:
+        text += "la que pusiste en la configuración del modelo.";
+        break;
+    case code::WindowSource::Error:
+        text += "la que dijo el servidor al rechazar una petición.";
+        break;
+    case code::WindowSource::Provider:
+        text += "la que anuncia el proveedor.";
+        break;
+    case code::WindowSource::Default:
+        text += "un supuesto: el proveedor no la dice. Puedes ponerla en F2 → Configuración del "
+                "modelo.";
+        break;
+    }
+    return text + "\nResultados viejos quitados: " + std::to_string(usage.pruned) +
+           ". Veces que se compactó: " + std::to_string(usage.compactions) + ".";
 }
 
 std::string CodeMode::title() const {

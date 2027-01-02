@@ -18,6 +18,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
@@ -85,6 +86,13 @@ HttpResponse ok(std::string body) {
 
 HttpResponse answer_response(const std::string& text) {
     return ok(chunk({{"content", text}}) + kDone);
+}
+
+/// Una respuesta con su "usage".
+HttpResponse measured(const std::string& text, std::size_t input, std::size_t output) {
+    const json usage{{"prompt_tokens", input}, {"completion_tokens", output}};
+    return ok(chunk({{"content", text}}) +
+              "data: " + json{{"choices", json::array()}, {"usage", usage}}.dump() + "\n\n" + kDone);
 }
 
 struct Call {
@@ -239,6 +247,7 @@ struct Options {
     PermissionMode mode = PermissionMode::Ask;
     bool commands = false; ///< Con standard: también bash.
     chatbot::code::SandboxSettings sandbox{};
+    chatbot::code::ModelInfo model{};
 };
 
 /// Un cliente sobre un GatedTransport nuevo; transport apunta a él mientras viva el cliente.
@@ -265,6 +274,7 @@ struct Harness {
     std::vector<std::pair<ToolCallInfo, ToolResult>> results;
     std::vector<std::vector<TodoItem>> todo_lists;
     std::vector<LoopState> states;
+    std::vector<chatbot::code::ContextUsage> contexts; ///< on_context.
     std::vector<std::string> notices;
     std::vector<TurnOutcome> turns;
     std::vector<std::vector<std::string>> live; ///< on_command_output.
@@ -296,6 +306,7 @@ struct Harness {
                 .interactive = options.interactive,
                 .sandbox = options.sandbox,
                 .home = project_root_test::utf8(project.temp.path() / "home"),
+                .model = options.model,
                 .trust_file = project_root_test::utf8(project.moss / "code" / "trust.json"),
             },
             [this](CodeSession::Task task) { queue.post(std::move(task)); }, observer());
@@ -312,6 +323,10 @@ struct Harness {
             } else {
                 reasoning += text;
             }
+        };
+        callbacks.on_context = [this](const chatbot::code::ContextUsage& usage) {
+            mark();
+            contexts.push_back(usage);
         };
         callbacks.on_tool_call_started = [this](std::size_t index, const std::string& name) {
             mark();
@@ -953,7 +968,7 @@ TEST_CASE("code session: el recorte usa el límite del modo código, no el del c
     Harness harness;
     Options options;
     std::size_t expected_messages = 0;
-    SECTION("300 000 por defecto: cabe lo que el chat (32 000) quitaría") {
+    SECTION("sin límite por defecto: cabe lo que el chat (32 000) quitaría") {
         expected_messages = 4;
     }
     SECTION("un límite pequeño sí recorta") {
@@ -966,6 +981,100 @@ TEST_CASE("code session: el recorte usa el límite del modo código, no el del c
     CHECK(harness.run_turn(std::string(20000, 'a')).reason == TurnEnd::Answered);
     CHECK(harness.run_turn(std::string(20000, 'b')).reason == TurnEnd::Answered);
     CHECK(harness.body(1)["messages"].size() == expected_messages);
+}
+
+TEST_CASE("code session: cuánto contexto va, estimado y según el servidor",
+          "[code_session][contexto]") {
+    Harness harness;
+    harness.open();
+    CHECK(harness.session->context().tokens == 0);
+    harness.respond({measured("uno", 10000, 50), answer_response("dos")});
+
+    CHECK(harness.run_turn("hola").reason == TurnEnd::Answered);
+    CHECK(harness.body(0)["stream_options"] == json{{"include_usage", true}});
+    const std::size_t first_bytes = harness.transport->inner.requests[0].body.size();
+    REQUIRE(harness.contexts.size() == 2);
+    CHECK(harness.contexts[0].estimated); // Antes de mandar: bytes entre 3.5.
+    CHECK(harness.contexts[0].tokens == (first_bytes * 2 + 6) / 7);
+    CHECK_FALSE(harness.contexts[1].estimated);
+    CHECK(harness.contexts[1].tokens == 10050);
+    CHECK(harness.contexts[1].window == 128000);
+    CHECK(harness.contexts[1].percent() == 7);
+
+    // Sin "usage": parte de lo que se midió y estima solo lo nuevo.
+    CHECK(harness.run_turn("otra").reason == TurnEnd::Answered);
+    const std::size_t grown = harness.transport->inner.requests[1].body.size() - first_bytes;
+    const chatbot::code::ContextUsage& now = harness.session->context();
+    CHECK(now.estimated);
+    CHECK(now.tokens == 10000 + (grown * 2 + 6) / 7);
+    CHECK(now.requests == 2);
+    CHECK(now.peak == 10050);
+    CHECK_FALSE(harness.off_thread);
+}
+
+TEST_CASE("code session: la ventana, de config.json, del proveedor o del error del servidor",
+          "[code_session][contexto]") {
+    using chatbot::code::WindowSource;
+    Harness harness;
+    Options options;
+    std::atomic<int> asked{0};
+    options.model = {"nvidia", "m", std::nullopt,
+                     [&asked](const chatbot::CancelToken&) -> std::optional<std::size_t> {
+                         ++asked;
+                         return 64000;
+                     }};
+    SECTION("configurada: no se pregunta") {
+        options.model.context_window = 32000;
+        harness.open(options);
+        CHECK(harness.session->context().window == 32000);
+        CHECK(harness.session->context().source == WindowSource::Config);
+        harness.session.reset();
+        CHECK(asked == 0);
+    }
+    SECTION("la del proveedor llega sola; otro modelo vuelve a preguntar") {
+        harness.open(options);
+        CHECK(harness.session->context().source == WindowSource::Default);
+        const auto wait = [&harness](WindowSource source) {
+            REQUIRE(harness.drain_until(
+                [&] { return harness.session->context().source == source; }));
+        };
+        wait(WindowSource::Provider);
+        CHECK(harness.session->context().window == 64000);
+        GatedTransport* other = nullptr;
+        // Mismo modelo (solo cambió la key): no se vuelve a preguntar.
+        REQUIRE(harness.session->set_client(make_client(other), {}, options.model));
+        CHECK(harness.session->context().window == 64000);
+        options.model.model = "otro";
+        REQUIRE(harness.session->set_client(make_client(other), {}, options.model));
+        CHECK(harness.session->context().source == WindowSource::Default);
+        wait(WindowSource::Provider);
+        CHECK(asked == 2);
+    }
+    SECTION("una consulta lenta no traba ni abrir ni cerrar") {
+        options.model.find_window =
+            [](const chatbot::CancelToken& cancel) -> std::optional<std::size_t> {
+            (void)cancel.wait_for(2 * kThreadTimeout);
+            return std::nullopt;
+        };
+        harness.open(options);
+        const auto start = Clock::now();
+        harness.session.reset();
+        CHECK(Clock::now() - start < std::chrono::seconds{2});
+    }
+    SECTION("la que dice el servidor al rechazar gana a la del proveedor") {
+        options.model.find_window = nullptr;
+        harness.open(options);
+        harness.respond({HttpResponse{
+            400,
+            R"({"error":{"message":"This model's maximum context length is 8192 tokens."}})",
+            std::nullopt, false, ""}});
+        const TurnOutcome outcome = harness.run_turn("hola");
+        CHECK(outcome.reason == TurnEnd::Error);
+        CHECK(outcome.unsent_input == "hola");
+        CHECK(harness.session->context().window == 8192);
+        CHECK(harness.session->context().source == WindowSource::Error);
+        CHECK(harness.transport->inner.requests.size() == 1); // Sin recortar a la mitad.
+    }
 }
 
 TEST_CASE("code session: lista de tareas", "[code_session]") {

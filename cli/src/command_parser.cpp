@@ -136,6 +136,11 @@ std::optional<ParsedCommand> parse_block_command(std::string_view input,
         command.type = args.empty() ? ParsedCommand::Type::Undo : ParsedCommand::Type::UndoUsage;
         return command;
     }
+    if (name == kContextCommand) {
+        command.type =
+            args.empty() ? ParsedCommand::Type::Context : ParsedCommand::Type::ContextUsage;
+        return command;
+    }
     if (name == kPermissionsCommand) {
         command.type = ParsedCommand::Type::Permissions;
         if (args.size() == 2 && args[0] == "quitar") {

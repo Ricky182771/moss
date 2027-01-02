@@ -213,6 +213,11 @@ ftxui::Element CodeScreen::render() {
                                 ftxui::bold, true});
     }
     zones.right = {md::sanitize(status.model), palette_.ink(&Theme::notice)};
+    zones.meter = {status.context,
+                   palette_.ink(status.context_level == CodeStatus::Level::High ? &Theme::error
+                                : status.context_level == CodeStatus::Level::Warning
+                                    ? &Theme::alert_warning
+                                    : &Theme::notice)};
 
     // El selector de /model o el menú de "/", como en el chat (main.cpp): mientras el selector
     // está abierto, lo escrito es su filtro y el menú de "/" no se abre.

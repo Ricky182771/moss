@@ -78,6 +78,9 @@ std::string_view command_name(ParsedCommand::Type type) {
     case Type::Undo:
     case Type::UndoUsage:
         return kUndoCommand;
+    case Type::Context:
+    case Type::ContextUsage:
+        return kContextCommand;
     case Type::Help:
     case Type::HelpUsage:
         return kHelpCommand;

@@ -33,10 +33,12 @@ struct StatusZones {
     std::string hint;    ///< Va pegado a activity (" (Esc para cancelar)") solo si cabe todo.
     std::vector<StatusItem> center; ///< Después de activity: avisos e indicadores (status_line).
     StatusItem right;    ///< El modelo, a la derecha (reserved no cuenta).
+    StatusItem meter{};  ///< El contexto usado, en el borde derecho, después de right (igual).
 };
 
-/// left, el centro y right separados por tres espacios, right pegado al borde derecho. Si no
-/// cabe todo a su ancho natural, se quita primero hint, luego right y luego left; con lo que
+/// left, el centro, right y meter separados por tres espacios, los dos últimos pegados al borde
+/// derecho. Si no cabe todo a su ancho natural, se quita primero hint, luego right, luego meter y
+/// luego left; con lo que
 /// queda, el centro es status_line (recorta los avisos y, al final, quita indicadores). Mientras
 /// left se ve, activity (con hint si cabe) va centrada en el ancho, o lo más cerca del centro
 /// que deje libres a left, los avisos de center (pegados a left) y right.

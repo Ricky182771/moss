@@ -185,6 +185,7 @@ int run_code(const CommandLine& line, CodeEnvironment& environment) {
         .interactive = false,
         .sandbox = project.value().sandbox,
         .home = paths.home,
+        .model = model_info(config, environment.find_window),
     };
     code::CodeSession session{std::move(session_environment),
                               [&queue](code::CodeSession::Task task) { queue.post(std::move(task)); },
@@ -248,6 +249,7 @@ int run_code_command(const CommandLine& line) {
             },
         .interrupted = InterruptGuard::requested,
         .now = [] { return std::time(nullptr); },
+        .find_window = ask_context_window,
     };
     return run_code(line, environment);
 }

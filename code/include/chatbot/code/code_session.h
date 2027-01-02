@@ -3,6 +3,7 @@
 
 #include "chatbot/chat_client.h"
 #include "chatbot/code/code_limits.h"
+#include "chatbot/code/context_usage.h"
 #include "chatbot/code/permissions.h"
 #include "chatbot/code/project_root.h"
 #include "chatbot/code/sandbox.h"
@@ -121,6 +122,8 @@ struct CodeObserver {
     /// Cambió la lista de tareas (todo_write).
     std::function<void(const std::vector<TodoItem>& todos)> on_todos;
     std::function<void(LoopState state)> on_state;
+    /// Cambió cuánto contexto va, o la ventana.
+    std::function<void(const ContextUsage& usage)> on_context;
     /// Aviso en español para el usuario (por qué se detuvo el turno).
     std::function<void(const std::string& notice)> on_notice;
     /// Fin del turno, después de su último on_state(Idle).
@@ -148,6 +151,7 @@ struct CodeSessionEnvironment {
     /// El aislamiento de los comandos (registry con bash) y la carpeta personal, que tapa en parte.
     SandboxSettings sandbox{};
     std::string home{};
+    ModelInfo model{};        ///< El de client.
     std::string trust_file{}; ///< Para las reglas que agrega AllowAlways; vacía: no se recuerdan.
 };
 
@@ -224,13 +228,16 @@ public:
     /// ninguna pendiente.
     bool respond_approval(ApprovalDecision decision, const std::string& reason = {});
 
-    /// Cambia el cliente del modelo y la lista de secretos (reemplaza la anterior: pasa todos
+    /// Cuánto contexto va; on_context avisa cuando cambia.
+    [[nodiscard]] const ContextUsage& context() const;
+
+    /// Cambia el cliente del modelo, lo que se sabe de él y la lista de secretos (reemplaza la anterior: pasa todos
     /// los que deban ocultarse) desde el siguiente turno, al guardar en F2 o con /model. No toca
     /// el historial, las tareas, las instrucciones ni los límites. false, sin cambiar nada, si
     /// hay un turno en curso (busy(), también en AwaitingApproval) o client es nulo; en ese caso
     /// client se destruye.
     [[nodiscard]] bool set_client(std::unique_ptr<ChatClient> client,
-                                  std::vector<std::string> secrets);
+                                  std::vector<std::string> secrets, ModelInfo model = {});
 
     /// El registro completo (session_record.h); lo que se manda al modelo es su vista.
     [[nodiscard]] const std::vector<Message>& history() const { return record_.messages; }

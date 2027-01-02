@@ -9,6 +9,8 @@
 #include "chatbot/result.h"
 #include "chatbot/types.h"
 
+#include "context_window.h"
+
 #include <chrono>
 #include <cstddef>
 #include <functional>
@@ -45,7 +47,9 @@ public:
     bool run_command(const std::string& command);
     [[nodiscard]] const Isolation& isolation() const { return isolation_; }
     bool respond_approval(ApprovalDecision decision, const std::string& reason);
-    bool set_client(std::unique_ptr<ChatClient> client, std::vector<std::string> secrets);
+    bool set_client(std::unique_ptr<ChatClient> client, std::vector<std::string> secrets,
+                    ModelInfo model);
+    [[nodiscard]] const ContextUsage& context() const { return usage_; }
     [[nodiscard]] const std::vector<TodoItem>& todos() const { return todos_; }
 
 private:
@@ -73,7 +77,21 @@ private:
     void remember(const std::vector<std::string>& rules);
     void say(std::string notice);
 
+    /// La pregunta al proveedor por la ventana del modelo, en su propio hilo.
+    struct WindowQuery {
+        CancelToken cancel;
+        std::thread thread;
+    };
+
     void start_request();
+    /// Los mensajes de la siguiente petición: la vista, con el recorte de history_limit_bytes.
+    [[nodiscard]] std::vector<Message> outgoing();
+    /// Empieza a contar la ventana de env_.model desde cero y le pregunta al proveedor si hace falta.
+    void watch_window();
+    /// La petición no cupo: se aprende la ventana, si el servidor la dijo.
+    void learn_window(const ContextOverflow& overflow);
+    /// Actualiza usage_ y, si cambió, avisa.
+    void update_context(std::size_t tokens, bool estimated);
     void on_request_done(Result<CompletionInfo> result, std::string text, std::string reasoning);
     /// Atiende las llamadas desde next_ hasta que una tenga que esperar (hilo de trabajo o
     /// aprobación); con todas respondidas, la siguiente petición.
@@ -137,6 +155,12 @@ private:
     /// Lo que se deshizo y los comandos del usuario, para el siguiente mensaje.
     std::string next_note_;
     std::string sent_note_; ///< La que lleva el User de este turno.
+    ContextMeter meter_;
+    ContextUsage usage_;
+    std::size_t sent_bytes_ = 0; ///< El cuerpo de la petición en curso.
+    std::size_t dropped_ = 0;    ///< Mensajes que quitó history_limit_bytes la última vez.
+    /// La última es la del modelo en uso. Una cancelada se une hasta el destructor: no traba.
+    std::vector<std::unique_ptr<WindowQuery>> window_queries_;
     std::vector<TodoItem> todos_; ///< Copia para la interfaz.
 
     /// Un token por turno. Vive hasta el siguiente send() o el destructor, que antes hacen join.
