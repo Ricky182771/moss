@@ -22,6 +22,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  repo:
+    name: textos del repositorio
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Que no vuelva lo que se quitó
+        run: tools/check-repo.sh
+
   build:
     name: ${{ matrix.compiler }} / ${{ matrix.preset }}
     runs-on: ubuntu-24.04
