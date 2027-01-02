@@ -23,7 +23,10 @@
 #include <cstddef>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -248,6 +251,8 @@ struct Options {
     bool commands = false; ///< Con standard: también bash.
     chatbot::code::SandboxSettings sandbox{};
     chatbot::code::ModelInfo model{};
+    bool saved = false; ///< Con sessions_dir.
+    std::optional<chatbot::code::OpenedSession> resumed{};
 };
 
 /// Un cliente sobre un GatedTransport nuevo; transport apunta a él mientras viva el cliente.
@@ -308,8 +313,32 @@ struct Harness {
                 .home = project_root_test::utf8(project.temp.path() / "home"),
                 .model = options.model,
                 .trust_file = project_root_test::utf8(project.moss / "code" / "trust.json"),
+                .sessions_dir = options.saved ? project_root_test::utf8(sessions()) : std::string{},
+                .resumed = options.resumed,
             },
             [this](CodeSession::Task task) { queue.post(std::move(task)); }, observer());
+    }
+
+    [[nodiscard]] std::filesystem::path sessions() const {
+        return project.moss / "code" / "sessions";
+    }
+    [[nodiscard]] chatbot::code::SessionStore store() const {
+        return chatbot::code::SessionStore{project_root_test::utf8(sessions())};
+    }
+    [[nodiscard]] std::string folder() const {
+        return project_root_test::utf8(
+            project_root_test::open_root(project.proy, {project.moss}).path());
+    }
+    /// La única sesión guardada, abierta otra vez (la de antes tiene que estar cerrada).
+    [[nodiscard]] chatbot::code::OpenedSession reopen() const {
+        const std::vector<chatbot::code::SessionSummary> found = store().list(folder());
+        REQUIRE(found.size() == 1);
+        const auto opened = store().open(found[0].id, folder());
+        if (opened.is_error()) {
+            UNSCOPED_INFO(opened.error().message);
+        }
+        REQUIRE(opened.is_ok());
+        return opened.value();
     }
 
     void mark() { off_thread |= std::this_thread::get_id() != ui_thread; }
@@ -372,8 +401,11 @@ struct Harness {
         return callbacks;
     }
 
-    void respond(std::vector<HttpResponse> responses) {
-        transport->inner.responses = std::move(responses);
+    /// Lo que se contesta desde la siguiente petición (FakeTransport sigue un índice).
+    void respond(const std::vector<HttpResponse>& responses) {
+        transport->inner.responses.assign(transport->inner.requests.size(), HttpResponse{});
+        transport->inner.responses.insert(transport->inner.responses.end(), responses.begin(),
+                                          responses.end());
     }
 
     /// Vacía la cola hasta que done() (con límite de tiempo).
@@ -2011,4 +2043,172 @@ TEST_CASE("comandos: en Sin preguntar van aislados; los aprobados, no",
     REQUIRE(h.session->respond_approval(ApprovalDecision::Allow));
     h.finish_turn();
     CHECK(std::filesystem::exists(h.project.outside / "nuevo.txt"));
+}
+
+// --- Guardar y reanudar ---
+
+TEST_CASE("code session: se guarda desde la primera respuesta, con cada mensaje",
+          "[code_session][sesiones]") {
+    Harness harness;
+    Options options;
+    options.saved = true;
+    options.model = {"nvidia", "m1", std::nullopt, {}};
+    harness.open(options);
+    CHECK(harness.session->id().empty());
+    CHECK_FALSE(std::filesystem::exists(harness.sessions())); // Abrir no deja basura.
+
+    // Una petición que falla sin ninguna respuesta, tampoco.
+    harness.respond({HttpResponse{401, "{}", std::nullopt, false, ""}});
+    CHECK(harness.run_turn("nada").unsent_input == "nada");
+    CHECK_FALSE(std::filesystem::exists(harness.sessions()));
+
+    harness.respond({calls_response({{"a", "count", "{}"}}, "voy", "reasoning", "pienso"),
+                     answer_response("listo")});
+    std::size_t saved_before_result = 0;
+    harness.after_result = [&](const ToolCallInfo&) {
+        saved_before_result = std::filesystem::exists(harness.sessions()) ? 1 : 0;
+    };
+    CHECK(harness.run_turn("  Hola\nmundo ").reason == TurnEnd::Answered);
+    CHECK(saved_before_result == 1);
+    CHECK_FALSE(harness.session->id().empty());
+
+    const std::string folder = harness.folder();
+    std::vector<chatbot::code::SessionSummary> found = harness.store().list(folder);
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].problem.empty());
+    CHECK(found[0].id == harness.session->id());
+    CHECK(found[0].title == "Hola mundo");
+    CHECK(found[0].model == "m1");
+    CHECK(found[0].messages == 3);
+    CHECK(found[0].updated_at == 1700000000);
+    CHECK(harness.store().list("/otra").empty());
+
+    // Abierta: nadie más la puede abrir ni borrar.
+    const auto busy = harness.store().open(found[0].id, folder);
+    REQUIRE(busy.is_error());
+    CHECK(busy.error().message == "Esa sesión está abierta en otra terminal.");
+    CHECK(harness.store().remove(found[0].id, folder).has_value());
+
+    const std::vector<Message> before = harness.session->history();
+    harness.session.reset();
+    options.resumed = harness.reopen();
+    CHECK(options.resumed->resumed.unsent.empty());
+    CHECK(options.resumed->resumed.interrupted == 0);
+    harness.open(options);
+    options.resumed.reset();
+    const std::vector<Message>& after = harness.session->history();
+    REQUIRE(after.size() == before.size());
+    CHECK(after[0].content == before[0].content); // Las instrucciones se arman otra vez.
+    CHECK(after[2].reasoning == "pienso");
+    CHECK(after[2].reasoning_key == chatbot::ReasoningKey::Reasoning);
+    CHECK(after[2].tool_calls.at(0).name == "count");
+    CHECK(harness.session->record().notes[3].shown == "contado");
+    CHECK(harness.session->context().tokens > 0);
+
+    harness.respond({answer_response("sigo")});
+    CHECK(harness.run_turn("otra").reason == TurnEnd::Answered);
+    const json sent = harness.body(0)["messages"];
+    CHECK(sent.size() == 6);
+    CHECK(sent.back()["content"] ==
+          "[This session was resumed after 1 minute. Files may have changed since: read them again "
+          "before editing.]\n\notra");
+    CHECK(sent[2]["reasoning"] == "pienso");
+    // Sigue siendo la misma sesión.
+    found = harness.store().list(folder);
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].messages == 5);
+}
+
+TEST_CASE("code session: cerrar durante una respuesta deja el mensaje para la caja",
+          "[code_session][sesiones]") {
+    Harness harness;
+    Options options;
+    options.saved = true;
+    harness.open(options);
+    harness.respond({answer_response("uno")});
+    CHECK(harness.run_turn("hola").reason == TurnEnd::Answered);
+    harness.transport->block_at = 1;
+    REQUIRE(harness.session->send("segundo"));
+    REQUIRE(harness.transport->blocked.wait_for(kThreadTimeout));
+    harness.session.reset();
+
+    const chatbot::code::OpenedSession opened = harness.reopen();
+    CHECK(opened.resumed.unsent == "segundo");
+    CHECK(opened.resumed.session.record.messages.size() == 3); // System, hola y uno.
+}
+
+TEST_CASE("code session: una key no llega al archivo", "[code_session][sesiones]") {
+    const std::string key = "sk-" + std::string(24, 'k');
+    Harness harness;
+    Options options;
+    options.saved = true;
+    options.secrets = {key};
+    options.with_read = true;
+    project_root_test::write_file(harness.project.proy / "con-key.txt", "API=" + key + "\n");
+    harness.open(options);
+    harness.respond({calls_response({{"a", "read", R"({"path": "con-key.txt"})"},
+                                     {"b", "count", json{{"x", key}}.dump()}},
+                                    "uso " + key, "reasoning", "pienso en " + key),
+                     answer_response("la key es " + key)});
+    CHECK(harness.run_turn("mi key es " + key).reason == TurnEnd::Answered);
+    harness.session.reset();
+    std::size_t files = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(harness.project.moss)) {
+        if (entry.is_regular_file()) {
+            ++files;
+            std::ifstream in{entry.path(), std::ios::binary};
+            const std::string text{std::istreambuf_iterator<char>{in}, {}};
+            CHECK(text.find(key) == std::string::npos);
+        }
+    }
+    CHECK(files == 3); // La sesión, su candado y credentials.json.
+    (void)harness.reopen(); // Y se puede abrir.
+}
+
+TEST_CASE("code session: las herramientas no ven las sesiones", "[code_session][sesiones]") {
+    Harness harness;
+    Options options;
+    options.saved = true;
+    options.standard = PermissionEngine{};
+    options.mode = PermissionMode::AcceptEdits;
+    harness.open(options);
+    harness.respond({answer_response("uno")});
+    CHECK(harness.run_turn("hola").reason == TurnEnd::Answered);
+    const std::string file =
+        project_root_test::utf8(harness.sessions() / (harness.session->id() + ".json"));
+    REQUIRE(std::filesystem::exists(project_root_test::from_utf8(file)));
+    harness.respond({
+        calls_response({{"a", "read", json{{"path", file}}.dump()},
+                        {"b", "write", json{{"path", file}, {"content", "x"}}.dump()},
+                        {"c", "glob", json{{"pattern", "*"}, {"path", file}}.dump()}}),
+        answer_response("no pude")});
+    CHECK(harness.run_turn("léela").reason == TurnEnd::Answered);
+    REQUIRE(harness.results.size() == 3);
+    for (const auto& [call, result] : harness.results) {
+        INFO(call.name << ": " << result.text);
+        CHECK(result.is_error());
+    }
+}
+
+TEST_CASE("code session: si no se puede guardar, un solo aviso y otro cuando vuelve",
+          "[code_session][sesiones]") {
+    Harness harness;
+    Options options;
+    options.saved = true;
+    // Donde iría la carpeta hay un archivo.
+    std::filesystem::create_directories(harness.sessions().parent_path());
+    project_root_test::write_file(harness.sessions(), "estorbo");
+    harness.open(options);
+    harness.respond({answer_response("uno"), answer_response("dos"), answer_response("tres")});
+    CHECK(harness.run_turn("a").reason == TurnEnd::Answered);
+    CHECK(harness.run_turn("b").reason == TurnEnd::Answered);
+    REQUIRE(harness.drain_until([&] { return !harness.notices.empty(); }));
+    REQUIRE(harness.notices.size() == 1);
+    CHECK(harness.notices[0].starts_with("No se puede guardar la sesión: "));
+
+    std::filesystem::remove(harness.sessions());
+    CHECK(harness.run_turn("c").reason == TurnEnd::Answered);
+    REQUIRE(harness.drain_until([&] { return harness.notices.size() > 1; }));
+    CHECK(harness.notices[1] == "La sesión ya se está guardando otra vez.");
+    CHECK(harness.store().list(harness.folder()).size() == 1);
 }

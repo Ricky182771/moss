@@ -80,6 +80,14 @@ bool CodeSession::set_client(std::unique_ptr<ChatClient> client,
     return loop_->set_client(std::move(client), std::move(secrets), std::move(model));
 }
 
+const std::vector<Compaction>& CodeSession::compactions() const {
+    return loop_->compactions();
+}
+
+const std::string& CodeSession::id() const {
+    return loop_->id();
+}
+
 const ContextUsage& CodeSession::context() const {
     return loop_->context();
 }

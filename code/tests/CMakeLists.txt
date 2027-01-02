@@ -17,6 +17,7 @@ add_executable(chatbot_code_tests
     test_read_tool.cpp
     test_sandbox.cpp
     test_session_record.cpp
+    test_session_store.cpp
     test_shell_command.cpp
     test_system_prompt.cpp
     test_tool_registry.cpp

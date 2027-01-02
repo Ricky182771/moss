@@ -55,6 +55,7 @@ add_library(chatbot_code STATIC
     src/grep_tool.cpp
     src/read_tool.cpp
     src/session_record.cpp
+    src/session_store.cpp
     src/tool_registry.cpp
     src/todo_write_tool.cpp
     src/tool_schema.cpp)

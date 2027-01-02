@@ -50,6 +50,8 @@ public:
     bool set_client(std::unique_ptr<ChatClient> client, std::vector<std::string> secrets,
                     ModelInfo model);
     [[nodiscard]] const ContextUsage& context() const { return usage_; }
+    [[nodiscard]] const std::string& id() const { return stored_.id; }
+    [[nodiscard]] const std::vector<Compaction>& compactions() const { return compactions_; }
     [[nodiscard]] const std::vector<TodoItem>& todos() const { return todos_; }
 
 private:
@@ -82,6 +84,11 @@ private:
         CancelToken cancel;
         std::thread thread;
     };
+
+    /// Sigue donde iba la sesión guardada.
+    void resume(OpenedSession opened);
+    /// Manda a guardar la sesión como está ahora, si ya hay una respuesta del modelo.
+    void save();
 
     void start_request();
     /// Los mensajes de la siguiente petición: la vista, con el recorte de history_limit_bytes.
@@ -162,6 +169,11 @@ private:
     /// La última es la del modelo en uso. Una cancelada se une hasta el destructor: no traba.
     std::vector<std::unique_ptr<WindowQuery>> window_queries_;
     std::vector<TodoItem> todos_; ///< Copia para la interfaz.
+    std::vector<Compaction> compactions_;
+    /// Lo que no cambia de la sesión guardada (id, carpeta, título, creación); sin id todavía si no
+    /// se ha guardado. Lo demás se llena en cada save().
+    StoredSession stored_;
+    std::unique_ptr<SessionSaver> saver_; ///< nullptr sin sessions_dir.
 
     /// Un token por turno. Vive hasta el siguiente send() o el destructor, que antes hacen join.
     std::unique_ptr<CancelToken> token_ = std::make_unique<CancelToken>();

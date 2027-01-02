@@ -8,6 +8,7 @@
 #include "chatbot/code/project_root.h"
 #include "chatbot/code/sandbox.h"
 #include "chatbot/code/session_record.h"
+#include "chatbot/code/session_store.h"
 #include "chatbot/code/system_prompt.h"
 #include "chatbot/code/tool.h"
 #include "chatbot/code/undo.h"
@@ -153,6 +154,11 @@ struct CodeSessionEnvironment {
     std::string home{};
     ModelInfo model{};        ///< El de client.
     std::string trust_file{}; ///< Para las reglas que agrega AllowAlways; vacía: no se recuerdan.
+    /// Dónde se guarda la sesión (SessionStore), después de cada mensaje y desde la primera
+    /// respuesta del modelo; vacía: no se guarda.
+    std::string sessions_dir{};
+    /// La sesión que se reanuda. No trae modo, reglas ni archivos leídos: eso empieza de nuevo.
+    std::optional<OpenedSession> resumed{};
 };
 
 class AgentLoop;
@@ -163,8 +169,8 @@ class AgentLoop;
 /// agente: la petición al modelo y cada herramienta corren en un hilo de trabajo, uno a la vez,
 /// y regresan por post. Invariante: cada llamada del modelo recibe exactamente un mensaje tool,
 /// justo después de su asistente, pase lo que pase (también al cancelar o destruir la sesión);
-/// el historial pasa la validación del núcleo cada vez que puede mandarse. No guarda nada en
-/// disco (C5).
+/// el historial pasa la validación del núcleo cada vez que puede mandarse. Con sessions_dir se guarda
+/// en disco, en su propio hilo; al destruirla espera hasta 2 s a que quede escrita.
 class CodeSession {
 public:
     using Task = std::function<void()>;
@@ -241,6 +247,11 @@ public:
 
     /// El registro completo (session_record.h); lo que se manda al modelo es su vista.
     [[nodiscard]] const std::vector<Message>& history() const { return record_.messages; }
+    [[nodiscard]] const SessionRecord& record() const { return record_; }
+    /// Las veces que se compactó, en orden.
+    [[nodiscard]] const std::vector<Compaction>& compactions() const;
+    /// El id de la sesión guardada; vacío si no se ha guardado.
+    [[nodiscard]] const std::string& id() const;
     [[nodiscard]] const std::vector<TodoItem>& todos() const;
     /// Las instrucciones de sistema y qué archivos se cargaron. El mensaje System del historial es
     /// este texto más el bloque del modo de permisos.

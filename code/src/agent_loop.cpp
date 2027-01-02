@@ -1,6 +1,7 @@
 #include "agent_loop.h"
 
 #include "chatbot/history.h"
+#include "chatbot/stored_id.h"
 #include "chatbot/tool_history.h"
 
 #include "command_runner.h"
@@ -12,7 +13,10 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstdint>
+#include <ctime>
 #include <filesystem>
+#include <functional>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -143,6 +147,21 @@ std::string command_note(const std::string& command, const std::string& output) 
            cap_tool_output(body) + "\n</user_command>\n\n";
 }
 
+std::int64_t unix_time(const std::function<std::time_t()>& now) {
+    return static_cast<std::int64_t>(now ? now() : std::time(nullptr));
+}
+
+/// "3 hours"; para el modelo.
+std::string elapsed_text(std::int64_t seconds) {
+    const auto text = [](std::int64_t count, const char* unit) {
+        return std::to_string(count) + " " + unit + (count == 1 ? "" : "s");
+    };
+    const std::int64_t minutes = std::max<std::int64_t>(seconds / 60, 1);
+    return minutes < 120       ? text(minutes, "minute")
+           : minutes < 48 * 60 ? text(minutes / 60, "hour")
+                               : text(minutes / (24 * 60), "day");
+}
+
 bool same_todos(const std::vector<TodoItem>& a, const std::vector<TodoItem>& b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(),
                       [](const TodoItem& x, const TodoItem& y) {
@@ -158,9 +177,31 @@ AgentLoop::AgentLoop(CodeSessionEnvironment& env, const std::string& instruction
                      CodeObserver observer)
     : env_(env), instructions_(instructions), record_(record), tools_(tools),
       post_(std::move(post)), observer_(std::move(observer)), options_{{}, true, true} {
+    std::shared_ptr<FileLock> lock;
+    if (env_.resumed) {
+        lock = env_.resumed->lock;
+        resume(*std::exchange(env_.resumed, std::nullopt));
+    }
+    if (!env_.sessions_dir.empty()) {
+        saver_ = std::make_unique<SessionSaver>(
+            env_.sessions_dir, std::move(lock),
+            [self = this, alive = alive_, post = post_](std::optional<std::string> problem) {
+                post([self, alive, problem = std::move(problem)] {
+                    if (*alive) {
+                        self->say(problem ? "No se puede guardar la sesión: " + *problem +
+                                                ". Moss sigue, y lo intenta otra vez con cada "
+                                                "mensaje."
+                                          : "La sesión ya se está guardando otra vez.");
+                    }
+                });
+            });
+    }
     apply_mode();
     watch_window();
     check_isolation();
+    if (record_.messages.size() > 1 && env_.client != nullptr) {
+        usage_.tokens = meter_.estimate(env_.client->request_bytes(outgoing(), options_));
+    }
 }
 
 AgentLoop::~AgentLoop() {
@@ -178,6 +219,50 @@ AgentLoop::~AgentLoop() {
     }
     // La invariante también al destruir: lo que no tiene resultado recibe el de cancelación.
     answer_rest(cancelled_result());
+}
+
+void AgentLoop::resume(OpenedSession opened) {
+    stored_ = std::move(opened.resumed.session);
+    record_ = std::exchange(stored_.record, {});
+    todos_ = std::exchange(stored_.todos, {});
+    tools_.todos = todos_;
+    compactions_ = std::exchange(stored_.compactions, {});
+    context_.pruned = std::exchange(stored_.pruned, {});
+    if (!compactions_.empty()) {
+        context_.summary = compactions_.back().summary;
+    }
+    usage_.pruned = stored_.pruned_total;
+    usage_.compactions = compactions_.size();
+    next_note_ = "[This session was resumed after " +
+                 elapsed_text(unix_time(env_.prompt_options.now) - stored_.updated_at) +
+                 ". Files may have changed since: read them again before editing.]\n\n" +
+                 std::exchange(stored_.note, {});
+}
+
+void AgentLoop::save() {
+    // El primer mensaje después del System es del usuario; el segundo, la primera respuesta.
+    if (saver_ == nullptr || (stored_.id.empty() && record_.messages.size() < 3)) {
+        return;
+    }
+    const std::int64_t now = unix_time(env_.prompt_options.now);
+    if (stored_.id.empty()) {
+        stored_.id = format_conversation_id(static_cast<std::time_t>(now), random_id_suffix());
+        stored_.folder = utf8_text(env_.root.path());
+        stored_.title = make_title(hide_secrets(record_.notes[1].shown, env_.secrets));
+        stored_.created_at = now;
+    }
+    StoredSession session = stored_;
+    session.updated_at = now;
+    session.provider = env_.model.provider;
+    session.model = env_.model.model;
+    session.record = record_;
+    session.todos = todos_;
+    session.compactions = compactions_;
+    session.pruned = context_.pruned;
+    session.pruned_total = usage_.pruned;
+    // Un mensaje sin respuesta se quita al reanudar: su nota tiene que seguir pendiente.
+    session.note = record_.messages.back().role == Role::User ? sent_note_ : next_note_;
+    saver_->save(std::move(session), env_.secrets);
 }
 
 bool AgentLoop::send(std::string text) {
@@ -198,6 +283,7 @@ bool AgentLoop::send(std::string text) {
     sent_note_ = std::exchange(next_note_, {});
     Message message{Role::User, sent_note_ + text};
     record_.add(std::move(message), MessageNote{std::move(text)});
+    save();
     start_request();
     return true;
 }
@@ -301,6 +387,7 @@ std::optional<UndoReport> AgentLoop::undo() {
     }
     if (!paths.empty()) {
         next_note_ += "[The user undid the file changes of the previous turn: " + paths + "]\n\n";
+        save();
     }
     return report;
 }
@@ -324,6 +411,7 @@ TurnOutcome AgentLoop::unsent(TurnOutcome outcome) {
         outcome.unsent_input = std::move(record_.notes.back().shown);
         next_note_ = std::exchange(sent_note_, {}) + next_note_;
         record_.drop_last();
+        save();
     }
     return outcome;
 }
@@ -497,6 +585,7 @@ void AgentLoop::on_request_done(Result<CompletionInfo> result, std::string text,
         }
         std::string answer_text = assistant.content;
         record_.add(std::move(assistant));
+        save();
         finish(TurnOutcome{TurnEnd::Answered, std::move(answer_text), std::nullopt});
         return;
     }
@@ -520,6 +609,7 @@ void AgentLoop::on_request_done(Result<CompletionInfo> result, std::string text,
         calls_.push_back(std::move(pending));
     }
     record_.add(std::move(assistant));
+    save(); // Antes de correr la primera.
     next_call();
 }
 
@@ -797,6 +887,7 @@ bool AgentLoop::run_command(const std::string& command) {
             }
             self->next_note_ +=
                 command_note(hide_secrets(command, self->env_.secrets), result.text);
+            self->save();
             self->cancel_requested_ = false;
             self->set_state(LoopState::Idle);
             self->notify([result](const CodeObserver& observer) {
@@ -964,6 +1055,7 @@ void AgentLoop::answer(const ToolResult& result) {
     Message message{Role::Tool, result.text};
     message.tool_call_id = info.id;
     record_.add(std::move(message), MessageNote{result.display, result.is_error()});
+    save();
     notify([info, result](const CodeObserver& observer) {
         if (observer.on_tool_result) {
             observer.on_tool_result(info, result);
@@ -992,6 +1084,9 @@ void AgentLoop::finish(TurnOutcome outcome) {
     calls_.clear();
     next_ = 0;
     cancel_requested_ = false;
+    if (saver_ != nullptr) {
+        (void)saver_->flush();
+    }
     set_state(LoopState::Idle);
     notify([outcome = std::move(outcome)](const CodeObserver& observer) {
         if (observer.on_turn_end) {
