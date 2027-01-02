@@ -28,7 +28,7 @@ Flags de warnings en todos los presets: `-Wall -Wextra -Wpedantic -Wconversion -
 Presets (con su preset de build y de test del mismo nombre):
 
 - `dev`: Debug con warnings.
-- `asan`: Debug con AddressSanitizer + UndefinedBehaviorSanitizer.
+- `asan`: Debug con AddressSanitizer + UndefinedBehaviorSanitizer. Un error de UBSan detiene el programa (`-fno-sanitize-recover=undefined`): la prueba falla, no solo lo imprime.
 - `tsan`: Debug con ThreadSanitizer (desde el hito 3: la interfaz usa un hilo de trabajo).
 - `release`: Release (`-O3 -DNDEBUG`, el valor de CMake) con los mismos warnings y `-Werror`. Es la build para usar Moss a diario (`./build/release/cli/moss`): con conversaciones largas o al cambiar el tamaño de la terminal responde varias veces más rápido que la de desarrollo. Sus pruebas también deben pasar. Con `NDEBUG` no hay `assert`: ninguna prueba debe depender de ellos.
 - Cada preset compila en `build/<preset>/` y se usa igual que `dev`, cambiando el nombre.
