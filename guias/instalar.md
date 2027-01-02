@@ -11,7 +11,7 @@ No hace falta instalar nada más: las DLL que necesita van en la carpeta. El `LE
 
 - **SmartScreen** ("Windows protegió su PC"): sale porque los binarios no están firmados. "Más información" → "Ejecutar de todas formas"; o, antes de descomprimir, clic derecho en el ZIP → Propiedades → Desbloquear.
 - **Control Inteligente de Aplicaciones** (Windows 11): bloquea los programas sin firma que no conoce y no tiene excepción para un solo programa: con él encendido, Moss no abre en Windows 11.
-- **Modo portable** (memoria USB): renombra `moss.portable.ejemplo` a `moss.portable` y todo (configuración, key y chats) queda en `datos\`, dentro de la carpeta; ver [Modo portable](configurar.md#modo-portable). La key queda ahí sin cifrar: al terminar en una computadora ajena, borra la carpeta.
+- **Modo portable** (memoria USB): renombra `moss.portable.ejemplo` a `moss.portable` y todo (configuración, key y chats) queda en `datos\`, dentro de la carpeta; ver [Modo portable](configurar.md#modo-portable). La key queda cifrada con tu cuenta de Windows, y en otra computadora la pide otra vez. Los chats, no: al terminar en una computadora ajena, borra la carpeta.
 - **Desinstalar:** borra la carpeta y, si no usaste el modo portable, `%APPDATA%\moss` y `%LOCALAPPDATA%\moss`.
 
 Cómo se usa en Windows (terminal, pegar, conhost): [uso.md](uso.md#en-windows).

@@ -29,7 +29,17 @@ Con el filtro de modelos, ↑/↓ mueven el resaltado y Enter elige. Si la lista
 
 "No confirmada" no quiere decir que falle: Moss la pide igual.
 
-**Dónde se guarda la key:** en `credentials.json`, una por proveedor, nunca en `config.json`, en los chats ni en los archivos de diagnóstico. En Linux solo tu usuario puede leerlo; si alguien le abre los permisos, Moss no lo lee y te pide correr `chmod 600`. Una key que empieza con `$`, trae espacios o mide menos de 20 caracteres no se guarda: suele ser el nombre de una variable o una key cortada al copiarla. No copies ese archivo a un repositorio.
+**Dónde se guarda la key:** cifrada con tu sesión, una por proveedor, nunca en `config.json`, en los chats ni en los archivos de diagnóstico.
+
+- **Linux:** en el llavero del sistema (GNOME Keyring, KWallet u otro que ofrezca Secret Service), como `Moss: API keys`. Puede pedirte su contraseña. Si cancelas, Moss abre igual y lo dice; abre F2 para intentarlo otra vez. Necesita `libsecret`, que casi todos los escritorios traen.
+- **Windows:** en `credentials.json`, cifrada con tu cuenta (DPAPI). Solo tu usuario, en esa computadora, puede abrirla.
+- **Sin llavero** (un servidor, un escritorio sin él): en `credentials.json` **sin cifrar**, y Moss te lo dice al guardarla. Solo tu usuario puede leerlo; si alguien le abre los permisos, Moss no lo lee y te pide correr `chmod 600`. Si después hay un llavero, se pasan solas.
+
+Las keys que ya tenías se cifran solas la primera vez que abres esta versión. En el llavero no viajan: si copias tu configuración a otra computadora, escribe ahí la key otra vez.
+
+Por SSH, con el llavero bloqueado, nadie vería el diálogo: desbloquéalo en tu sesión o usa `CHAT_API_KEY`. Para no usar el llavero, `CHAT_KEY_STORE=file`; quedan sin cifrar.
+
+Una key que empieza con `$`, trae espacios o mide menos de 20 caracteres no se guarda: suele ser el nombre de una variable o una key cortada al copiarla.
 
 **Servidor local:** elige `Ollama (local)` o agrega un endpoint como `http://localhost:8080/v1`. Solo se acepta `http://` para `localhost`, `127.0.0.1` o `[::1]`, y ahí la key es opcional. Cualquier otro necesita `https://`, para que la key y la conversación no viajen sin cifrar.
 
@@ -140,7 +150,7 @@ Con un archivo `moss.portable` junto al ejecutable (el ZIP de Windows trae `moss
 - F2 → Proveedor de IA dice al pie `Modo portable: datos en <ruta>`.
 - Si no se puede escribir en `datos/`, Moss no abre y dice por qué. Nunca usa en silencio la carpeta de tu usuario.
 
-**La key queda en texto plano junto al ejecutable:** quien pueda abrir la carpeta puede leerla y usarla. Usa **una key por computadora, con tope de gasto diario** (en OpenRouter, `limit` con `limit_reset: daily`): una key copiada gasta a lo más un día, y se revoca sin tocar las demás. En Linux, una USB con FAT32 o exFAT no guarda permisos y Moss no lee ahí `credentials.json`: usa `CHAT_API_KEY` o una partición ext4.
+**La key no viaja en la memoria:** queda cifrada con tu usuario de esa computadora, así que en otra Moss te la pide otra vez. En Linux sin llavero, o con `CHAT_KEY_STORE=file`, sí queda en texto plano junto al ejecutable, y quien pueda abrir la carpeta puede usarla. Usa **una key por computadora, con tope de gasto diario** (en OpenRouter, `limit` con `limit_reset: daily`): una key copiada gasta a lo más un día, y se revoca sin tocar las demás. En Linux, una USB con FAT32 o exFAT no guarda permisos y Moss no lee ahí `credentials.json`: usa `CHAT_API_KEY` o una partición ext4.
 
 ## Depuración
 

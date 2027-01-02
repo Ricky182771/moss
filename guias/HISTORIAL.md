@@ -38,5 +38,6 @@ Qué se hizo y en qué orden. El detalle de cada paso está en su PR y en `git l
 | C4 | Moss Code: comandos en Linux, con aislamiento |
 | C5 | Moss Code: sesiones y contexto |
 | L1 | Limpieza del repositorio y documentación nueva |
+| S1 | API keys en el llavero del sistema (Secret Service y DPAPI) |
 
-Pendiente, sin fecha: W3 (Windows Terminal en el ZIP, DPAPI, compilación cruzada desde Fedora) y C6–C7 ([18-moss-code.md](18-moss-code.md#13-lo-que-sigue)).
+Pendiente, sin fecha: W3 (Windows Terminal en el ZIP, compilación cruzada desde Fedora) y C6–C7 ([18-moss-code.md](18-moss-code.md#13-lo-que-sigue)).

@@ -11,7 +11,7 @@ Precedencia: **variables de entorno > archivo de configuración > valores por de
 |------|----------|---------|-------------|
 | Proveedor (id de la tabla o `custom:<id>`) | — | `provider` | ninguno |
 | Endpoints personalizados | — | `endpoints` | ninguno |
-| API key | `CHAT_API_KEY` | **nunca en `config.json`**; en `credentials.json`, por proveedor | ninguno (error `Config`, salvo en host local) |
+| API key | `CHAT_API_KEY` | **nunca en `config.json`**; en el llavero o en `credentials.json`, por proveedor | ninguno (error `Config`, salvo en host local) |
 | URL base | `CHAT_BASE_URL` | `base_url` (con un endpoint, la suya) | `https://integrate.api.nvidia.com/v1` |
 | Modelo | `CHAT_MODEL` | `model` | **ninguno** (error `Config`) |
 | Timeout (s): total en `complete`, por inactividad en `complete_stream` | `CHAT_TIMEOUT` | `timeout_seconds` | 120 |
@@ -21,7 +21,8 @@ Precedencia: **variables de entorno > archivo de configuración > valores por de
 | Apariencia de la TUI | — | `appearance` | ver abajo |
 | Ajustes de la GUI (Moss no los interpreta) | — | `gui` | ninguno |
 | Moss Code | — | `code` | ver abajo |
-| Key de búsqueda (Tavily) | `CHAT_SEARCH_API_KEY` | `credentials.json`, llave `search:tavily` | ninguno |
+| Key de búsqueda (Tavily) | `CHAT_SEARCH_API_KEY` | con las demás keys, llave `search:tavily` | ninguno |
+| Keys solo en el archivo, sin llavero | `CHAT_KEY_STORE=file` | **nunca** | el llavero, si lo hay |
 | Volcado de respuestas | `CHAT_DEBUG_SSE` | **nunca** | sin volcado |
 | Registro de teclas | `CHAT_DEBUG_KEYS` | **nunca** | sin registro |
 | Carpeta de conversaciones | `CHAT_DATA_DIR` | **nunca** | `$XDG_DATA_HOME/moss/conversations` (solo ruta absoluta) o `~/.local/share/moss/conversations`. Windows: `%LOCALAPPDATA%\moss\conversations` |
@@ -45,17 +46,50 @@ El marcador se revisa una vez por proceso. Al arrancar, `prepare_portable_data_d
 
 Si `main` sale con error y la consola se va a cerrar (`console_closes_on_exit`), escribe `Presiona Enter para cerrar esta ventana.` y espera con `std::cin.get()`, no `getline`: sin `ENABLE_PROCESSED_INPUT`, Enter no llega como `"\r\n"`.
 
-### `credentials.json`
+### `credentials.json` y el llavero
 
-```json
-{ "version": 1, "keys": { "nvidia": "...", "custom:omniroute": "...", "search:tavily": "..." } }
+Todo pasa por `KeyStore` (`chatbot/key_store.h`), uno por proceso (`process_key_store()`), que decide dónde viven las keys. Dos metas, en este orden: no perder ni una, y no fingir que algo quedó cifrado.
+
+```jsonc
+{ "version": 1, "keys": { "nvidia": "...", "search:tavily": "..." } }                     // en claro
+{ "version": 2, "store": "keyring", "id": "<al azar>", "names": ["nvidia", "search:tavily"] }  // Linux
+{ "version": 2, "store": "dpapi", "keys": { "nvidia": "<base64>" } }                      // Windows
 ```
 
 - Un archivo aparte, nunca `config.json`: la key queda fuera de lo que se comparte o versiona.
-- Carpeta 0700 y archivo 0600, con escritura atómica. Si el grupo u otros tienen algún permiso, no se lee y da error `Config` ("corre chmod 600 <ruta>").
-- En Windows no se revisan permisos: `stat` de MinGW reporta bits de grupo y otros, y el archivo siempre saldría abierto. Lo protege la ACL del perfil.
+- Carpeta 0700 y archivo 0600, con escritura atómica. Si el grupo u otros tienen algún permiso, no se lee y da error `Config` ("corre chmod 600 <ruta>"). En Windows no se revisa: `stat` de MinGW reporta bits de grupo y otros, y el archivo siempre saldría abierto; lo protege la ACL del perfil.
+- Permisos abiertos, JSON roto y versión desconocida son un error: no se migra ni se toca el archivo.
 - Al guardar se revisa la forma (`plausible_key`), para no guardar un nombre de variable ni una key cortada.
-- Las llaves de `keys` que Moss no conoce se conservan, y Moss Code tapa todas las del archivo.
+- Las llaves de `keys` que Moss no conoce se conservan, y Moss Code tapa todas las que se pudieron leer.
+- Un Moss anterior a la versión 2 dice que el archivo "no es un archivo de credenciales de la versión 1" y no lo toca.
+
+**Linux.** Un solo elemento de Secret Service, en la colección predeterminada, con todo el mapa: un desbloqueo y una lectura. Se busca por el `id` del archivo; sin él, un Moss de prueba con otro `HOME` leería y pisaría las keys de verdad, porque el llavero es uno por usuario. `libsecret-1.so.0` se carga con `dlopen` la primera vez que se usa (`core/src/libsecret_keyring.cpp`): sin headers ni enlace, y si falta ella o un símbolo, es "no hay llavero". Nunca `dlclose`: GLib no lo aguanta.
+
+- Cada operación corre en su propio hilo, con 45 s de tope (el sistema puede pedir la contraseña) o 5 s si no hay pantalla, y cancelación de verdad. Sin `DISPLAY` ni `WAYLAND_DISPLAY` no se pide desbloquear: nadie vería el diálogo.
+- Una búsqueda de libsecret regresa vacío y sin error tanto si no hay nada como si se canceló el diálogo. Por eso primero se desbloquea la colección y se comprueba; solo entonces "vacío" es "no está".
+- Solo lo que dice la especificación, sin nada propio de GNOME Keyring ni de KWallet. Si nadie ofrece `org.freedesktop.secrets`, no hay llavero, y se vuelve a revisar en cada arranque.
+
+**Windows.** DPAPI por key, ligado al usuario y sin ventanas. Una que no se puede abrir (otra computadora, contraseña restablecida) no tumba a las demás: se pide esa, y al guardar otra su texto cifrado queda igual.
+
+| `KeyProblem` | Qué hace Moss |
+|---|---|
+| `None` | Sigue |
+| `Missing`: el elemento no está | Pide la key otra vez y dice por qué. Guardar sí se puede, con el mismo `id` |
+| `NoKeyring` | Con versión 1 o sin archivo, como siempre. Con versión 2, lo dice y sugiere `CHAT_API_KEY` |
+| `Locked`, `Cancelled`, `TimedOut` | Lo dice. Nunca "Falta la API key" |
+| `Failed` | Lo dice, sin el contenido |
+
+Con un problema Moss abre igual. El fallo se recuerda, para no mostrar el mismo diálogo varias veces; abrir F2 (o `settings.provider.get` en el RPC) lo intenta otra vez.
+
+**Guardar** lee lo último, cambia solo lo suyo, lo escribe completo, lo lee de vuelta y lo compara, con el candado `credentials.json.lock`. Nunca baja la protección a escondidas: con versión 2 y el llavero cerrado no se guarda nada. Sin archivo o sin keys, intenta cifrar y, si no puede, queda en versión 1 y lo dice. Un archivo en claro con keys sigue en claro hasta el siguiente arranque, que es cuando se migra.
+
+**Migrar**, al arrancar `moss`, `moss code` o `moss-rpc` con una versión 1 con keys: (1) lee el archivo, (2) guarda en el llavero con un `id` nuevo, (3) lo lee de vuelta y compara todo, (4) relee el archivo y, si cambió, lo deja para el siguiente arranque, (5) lo reemplaza con `write_file_atomic` y (6) avisa una vez. Si algo falla antes del paso 5, la versión 1 sigue intacta y en uso, con un aviso. Puede quedar un elemento huérfano en el llavero; una key perdida, no.
+
+**`CHAT_KEY_STORE=file`** no usa el llavero: para pruebas, servidores y quien no lo quiera. Pasa la versión 2 a la 1 al arrancar, si se puede leer todo; si no, al guardar conserva el archivo anterior como `credentials.json.v2-N`. Otro valor da un aviso y se ignora.
+
+`CHAT_API_KEY` gana, y con ella el llavero no se abre para mandar un mensaje.
+
+**Pruebas.** Un `HOME` temporal no basta: D-Bus sigue siendo el de la sesión. Las unitarias usan `tests/fake_key_vault.hpp` y enlazan `forbidden_key_vault.cpp` en lugar del llavero de verdad: la que lo pida termina ahí. Lo que corre un ejecutable pone `CHAT_KEY_STORE=file`. El de verdad solo lo toca `tools/check-keyring.sh`, con un bus y un `HOME` propios.
 
 ### `config.json`
 
