@@ -48,16 +48,15 @@ Result<Config> load_startup_config() {
     options.allow_missing_key_and_model = true;
     std::string key_store_warning;
     (void)key_store_forces_file(process_env("CHAT_KEY_STORE"), key_store_warning);
-    std::string migrated;
-    if (KeyStore* keys = process_key_store().get()) {
-        migrated = keys->migrate();
-        options.keys = keys;
-    }
+    KeyStore* keys = process_key_store().get();
+    options.keys = keys;
     const Result<Config> loaded = load_config(options);
     if (loaded.is_error()) {
         return loaded;
     }
     Config config = loaded.value();
+    // Ya con la configuración cargada: si falla, no habría dónde dar el aviso.
+    std::string migrated = keys != nullptr ? keys->migrate() : std::string{};
     for (std::string* warning : {&key_store_warning, &migrated}) {
         if (!warning->empty()) {
             config.warnings.push_back(std::move(*warning));

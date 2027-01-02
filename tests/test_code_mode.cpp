@@ -7,6 +7,7 @@
 
 #include "blocking_transport.hpp"
 #include "code_mode_fakes.hpp"
+#include "fake_key_vault.hpp"
 #include "fake_transport.hpp"
 #include "session_fakes.hpp"
 #include "temp_dir.hpp"
@@ -395,6 +396,32 @@ TEST_CASE("CodeMode: config_changed usa el cliente nuevo y conserva el historial
     CHECK(body.dump().find("uno") != std::string::npos);
     CHECK(h.mode->status().model == "m2");
     CHECK(h.mode->title().ends_with(" — m2"));
+}
+
+TEST_CASE("CodeMode: que una key quedó sin cifrar se ve aunque no cambie el proveedor",
+          "[code_mode][keys]") {
+    Harness h;
+    h.save_nvidia();
+    const auto keyring = std::make_shared<chatbot_test::FakeKeyring>();
+    keyring->problem = chatbot::KeyProblem::NoKeyring;
+    h.fakes.keys = std::make_shared<chatbot::KeyStore>(h.fakes.credentials_path(),
+                                                       chatbot::KeyVault{keyring, nullptr});
+    h.start(h.fakes.load());
+    SECTION("la del proveedor") {
+        chatbot::cli::ProviderSettings form = h.mode->session().provider_form().value();
+        REQUIRE(form.set_key("nvapi-una-clave-nueva-y-larga"));
+        REQUIRE_FALSE(h.mode->session().save_provider(form).has_value());
+    }
+    SECTION("la de búsqueda") {
+        REQUIRE_FALSE(
+            h.mode->session().save_search_key("tvly-clave-ficticia-y-larga").has_value());
+    }
+    (void)h.mode->config_changed();
+    REQUIRE_FALSE(h.mode->entries().empty());
+    CHECK(h.mode->entries().back().text.find("sin cifrar") != std::string::npos);
+    const std::size_t count = h.mode->entries().size();
+    (void)h.mode->config_changed(); // Una sola vez.
+    CHECK(h.mode->entries().size() == count);
 }
 
 TEST_CASE("CodeMode no ensucia la carpeta de conversaciones", "[code_mode]") {

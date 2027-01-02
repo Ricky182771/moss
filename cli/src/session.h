@@ -291,12 +291,15 @@ public:
                                                     std::string_view title);
 
     // --- Configuración (F2) ---
-    /// Formularios con lo guardado y las CHAT_*; un error si no se puede leer.
     /// F2: si el llavero no se pudo abrir, lo intenta otra vez. true si con eso la sesión quedó
     /// configurada (o cambió su búsqueda).
     bool retry_keys();
     /// Por qué no se pudieron leer las keys guardadas, o vacío. No abre el llavero.
     [[nodiscard]] std::string key_problem() const;
+    /// Lo que dijo el último guardado de una key (quedó sin cifrar…), una vez. También va en el
+    /// aviso de la conversación; es para quien no la muestra (CodeMode).
+    [[nodiscard]] std::string take_key_notice();
+    /// Formularios con lo guardado y las CHAT_*; un error si no se puede leer.
     [[nodiscard]] Result<ProviderSettings> provider_form() const;
     [[nodiscard]] Result<SearchSettings> search_form() const;
     /// Guardan y aplican sin reiniciar; el aviso va al historial. Devuelven
@@ -382,6 +385,7 @@ private:
     /// key aunque haya un hilo terminado sin unir.
     std::shared_ptr<SearchProvider> search_provider_;
     bool search_closed_ = false; ///< Su key está en un llavero que no se ha abierto.
+    std::string key_notice_;
     std::string search_problem_; ///< Lo último que dejó load_search en warning.
     bool searching_ = false;
     ConversationStore store_;

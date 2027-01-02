@@ -142,6 +142,8 @@ std::string Session::search_problem() const {
     return search_problem_.empty() ? std::string{kMissingSearchKey} : search_problem_;
 }
 
+std::string Session::take_key_notice() { return std::exchange(key_notice_, {}); }
+
 std::string Session::key_problem() const {
     if (env_.keys == nullptr || !env_.keys->closed_names().empty()) {
         return {};
@@ -610,7 +612,7 @@ std::optional<std::string> Session::save_provider(const ProviderSettings& form) 
         key_notice = std::move(saved.notice);
     }
     if (const auto error = save_config_file(*env_.config_path, form.file_values())) {
-        return error->message;
+        return error->message + (key_notice.empty() ? "" : " " + key_notice);
     }
     // Lo que quedó guardado más el entorno, validado como al arrancar.
     const Result<Config> fresh = load_config(config_options());
@@ -621,6 +623,7 @@ std::optional<std::string> Session::save_provider(const ProviderSettings& form) 
     connect();
     conversation_.add_notice(provider_switched_notice(model_, form.provider_label()) +
                              (key_notice.empty() ? "" : " " + key_notice));
+    key_notice_ = std::move(key_notice);
     return std::nullopt;
 }
 
@@ -672,7 +675,8 @@ EndpointDeletion Session::delete_endpoint(std::string_view id) {
     if (const auto error = remove_provider_params(*env_.config_path, provider)) {
         return {Status::Failed, error->message};
     }
-    return {Status::Deleted, "Se borró el endpoint " + name + "."};
+    return {Status::Deleted, "Se borró el endpoint " + name + "." +
+                                 (saved.notice.empty() ? "" : " " + saved.notice)};
 }
 
 bool Session::model_locked() const { return non_empty(env_.env, "CHAT_MODEL").has_value(); }
@@ -897,6 +901,7 @@ std::optional<std::string> Session::save_search_key(const std::string& key) {
     }
     conversation_.add_notice("Key de búsqueda guardada: usa /buscar <consulta>." +
                              (saved.notice.empty() ? "" : " " + saved.notice));
+    key_notice_ = saved.notice;
     return std::nullopt;
 }
 

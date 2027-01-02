@@ -128,6 +128,13 @@ std::string problem_message(KeyProblem problem) {
     return {};
 }
 
+/// CHAT_KEY_STORE=file pasó las keys a la versión 1.
+std::string lowered_notice(bool from_keyring) {
+    return std::string{"Tus API keys ahora están sin cifrar en credentials.json, por "
+                       "CHAT_KEY_STORE=file."} +
+           (from_keyring ? " En el llavero queda la copia anterior, \"Moss: API keys\"." : "");
+}
+
 /// La razón corta, para "… sin cifrar en credentials.json: <razón>".
 std::string_view plain_reason(KeyProblem problem) {
     switch (problem) {
@@ -538,18 +545,18 @@ KeyStore::Saved KeyStore::update_plain(const File& file,
                      std::string{plain_reason(none ? KeyProblem::NoKeyring : not_protected_)};
         }
     }
+    if (force_file_ && file.kind != File::Kind::Plain) {
+        notice = lowered_notice(file.kind == File::Kind::Keyring);
+    }
     if (before.problem != KeyProblem::None) {
         // CHAT_KEY_STORE=file y no todo se pudo abrir: sin este archivo, esas keys se perderían.
-        CreateResult copy;
         std::string kept;
-        for (int i = 1; i < 100; ++i) {
-            kept = path_ + ".v2-" + std::to_string(i);
-            copy = create_new_file(kept, file.raw);
-            if (copy.status != CreateResult::Status::AlreadyExists) {
-                break;
-            }
-        }
-        if (copy.status != CreateResult::Status::Created) {
+        int i = 0;
+        do {
+            kept = path_ + ".v2-" + std::to_string(++i);
+        } while (check_secret_file(kept) != SecretFileState::Missing && i < 100);
+        if (i == 100 || write_file_atomic(kept, file.raw, FilePrivacy::Private,
+                                          FolderPrivacy::Private)) {
             return {config_error("No se guardó nada: no se pudo conservar el credentials.json "
                                  "anterior.")};
         }
@@ -594,6 +601,10 @@ std::string KeyStore::migrate() {
             return "Tus API keys siguen sin cifrar en credentials.json: " +
                    std::string{plain_reason(not_protected_)};
         }
+        if (after.kind == File::Kind::Keyring) {
+            // Un corte de luz no puede encontrar el archivo ya sin keys y el llavero sin escribir.
+            vault_.keyring->settle();
+        }
     }
     // Un Moss anterior no usa el candado.
     const Result<File> now = read_file(path_);
@@ -606,7 +617,7 @@ std::string KeyStore::migrate() {
         return error->message;
     }
     if (force_file_) {
-        return "Tus API keys ahora están sin cifrar en credentials.json, por CHAT_KEY_STORE=file.";
+        return lowered_notice(before.value().kind == File::Kind::Keyring);
     }
     return after.kind == File::Kind::Keyring
                ? "Tus API keys ahora están en el llavero del sistema."

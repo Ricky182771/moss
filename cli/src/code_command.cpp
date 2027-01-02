@@ -99,12 +99,12 @@ int run_code(const CommandLine& line, CodeEnvironment& environment) {
         return kExitCodeError;
     }
     const Config& config = loaded.value();
+    for (const std::string& warning : config.warnings) {
+        err << one_line(warning) << '\n';
+    }
     if (const std::optional<ChatError> incomplete = validate_config(config)) {
         print_error(err, *incomplete);
         return kExitCodeError;
-    }
-    for (const std::string& warning : config.warnings) {
-        err << one_line(warning) << '\n';
     }
 
     // La carpeta, los límites y las instrucciones personales, como la pantalla (code_mode.h).

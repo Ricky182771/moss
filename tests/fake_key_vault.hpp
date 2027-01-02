@@ -20,6 +20,7 @@ public:
     std::function<void()> before_store;
     std::function<void()> after_store; ///< Ya guardado. Si lanza, es un corte de luz.
     std::function<void(std::string&)> on_lookup; ///< Ya leído: puede cambiarlo o lanzar.
+    std::function<void()> on_settle; ///< Antes de escribir en el disco.
     int lookups = 0;
     int stores = 0;
 
@@ -54,6 +55,11 @@ public:
             after_store();
         }
         return chatbot::KeyProblem::None;
+    }
+    void settle() override {
+        if (on_settle) {
+            on_settle();
+        }
     }
     void erase(const std::string& id) override { items.erase(id); }
 };

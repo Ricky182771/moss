@@ -119,6 +119,7 @@ TEST_CASE("migrar: la versión 1 pasa al llavero o a DPAPI, con un solo aviso", 
     const KeyVault vault = keyring ? disk.with_keyring() : disk.with_cipher();
 
     KeyStore store{disk.path(), vault};
+    CHECK(keys_of(store) == kKeys); // Al arrancar se leen antes de migrar.
     CHECK(store.migrate() == (keyring ? "Tus API keys ahora están en el llavero del sistema."
                                       : "Tus API keys ahora están cifradas con tu cuenta de "
                                         "Windows."));
@@ -175,6 +176,13 @@ TEST_CASE("migrar al llavero: un corte o un fallo en cada paso no pierde nada", 
         disk.keyring->on_lookup = [](std::string&) { throw PowerCut{}; };
         cut = true;
     }
+    SECTION("corte antes de que el llavero escriba en el disco") {
+        disk.keyring->on_settle = [&] {
+            disk.keyring->items.clear();
+            throw PowerCut{};
+        };
+        cut = true;
+    }
     SECTION("no se pudo guardar") { disk.keyring->store_problem = KeyProblem::Failed; }
     SECTION("se canceló el diálogo") { disk.keyring->problem = KeyProblem::Cancelled; }
     SECTION("se acabó el tiempo") { disk.keyring->problem = KeyProblem::TimedOut; }
@@ -213,6 +221,7 @@ TEST_CASE("migrar al llavero: un corte o un fallo en cada paso no pierde nada", 
     disk.keyring->problem = disk.keyring->store_problem = KeyProblem::None;
     disk.keyring->before_store = disk.keyring->after_store = nullptr;
     disk.keyring->on_lookup = nullptr;
+    disk.keyring->on_settle = nullptr;
     KeyStore next{disk.path(), disk.with_keyring()};
     CHECK_FALSE(next.migrate().empty());
     CHECK(keys_of(next) == kKeys);
@@ -542,6 +551,17 @@ TEST_CASE("CHAT_KEY_STORE=file: nunca abre el llavero, salvo para salir de él",
         std::ostringstream text;
         text << kept.rdbuf();
         CHECK(text.str() == before);
+    }
+    SECTION("si se abren hasta guardar, pasan todas y se dice") {
+        disk.write_plain();
+        REQUIRE_FALSE(KeyStore(disk.path(), disk.with_keyring()).migrate().empty());
+        disk.keyring->problem = KeyProblem::Cancelled;
+        KeyStore store{disk.path(), disk.with_keyring(), true};
+        CHECK(store.migrate().empty());
+        disk.keyring->problem = KeyProblem::None;
+        CHECK_THAT(put(store, "openai", "sk-clave-ficticia-tres").notice,
+                   ContainsSubstring("sin cifrar") && ContainsSubstring("llavero"));
+        CHECK(keys_of(store).size() == kKeys.size() + 1);
     }
     std::string warning;
     CHECK(chatbot::key_store_forces_file("file", warning));

@@ -1251,6 +1251,7 @@ bool CodeMode::config_changed() {
         return false;
     }
     const Config& config = session_.config();
+    std::string key_notice = session_.take_key_notice();
     // session_.model() es el del cliente: vacío sin configurar, así que también cuenta la key
     // que faltaba.
     if (config.provider != shown_provider_ || session_.model() != shown_model_) {
@@ -1262,7 +1263,12 @@ bool CodeMode::config_changed() {
         if (!notices.empty() && notices.back().kind == EntryKind::Notice) {
             close_answer();
             add_entry(EntryKind::Notice, notices.back().text);
+            key_notice.clear(); // Ya lo trae.
         }
+    }
+    if (!key_notice.empty()) {
+        close_answer();
+        add_entry(EntryKind::Notice, std::move(key_notice));
     }
     if (!session_.configured()) {
         return false;

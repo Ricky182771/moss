@@ -32,6 +32,9 @@ constexpr std::chrono::seconds kPromptLimit{45};
 constexpr std::chrono::seconds kQuietLimit{5};
 /// Lo que se espera a que una cancelación termine antes de abandonar el hilo.
 constexpr std::chrono::seconds kCancelGrace{2};
+/// La especificación no dice cuándo se escribe en el disco, y ksecretd (KWallet) espera 5 s desde
+/// el último cambio.
+constexpr std::chrono::seconds kSettle{7};
 
 constexpr const char* kLabel = "Moss: API keys";
 
@@ -375,6 +378,7 @@ public:
                })
             .problem;
     }
+    void settle() override { std::this_thread::sleep_for(kSettle); }
     void erase(const std::string& id) override {
         (void)converse([id](Conversation& conversation) {
             conversation.erase(id);

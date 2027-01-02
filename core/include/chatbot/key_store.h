@@ -45,6 +45,8 @@ public:
     [[nodiscard]] virtual KeyringReply lookup(const std::string& id) = 0;
     /// Crea el elemento o lo reemplaza completo.
     [[nodiscard]] virtual KeyProblem store(const std::string& id, const std::string& secret) = 0;
+    /// Espera lo que un llavero puede tardar en escribir en el disco lo que ya contestó.
+    virtual void settle() = 0;
     /// Lo borra si puede, sin abrir ningún diálogo.
     virtual void erase(const std::string& id) = 0;
 };
