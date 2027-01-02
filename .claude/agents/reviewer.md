@@ -31,7 +31,7 @@ Para entender el contexto de una línea, abre el archivo con Read (solo el rango
 
 ## Reglas de AGENTS.md que aplicas
 
-**Dependencias (§4).** Solo se permiten: libcurl; nlohmann/json 3.x (≥ 3.9); Catch2 v3 solo en pruebas; FTXUI v7.0.3 solo en la interfaz, siempre por FetchContent al commit `f921fad208912747c17d129a8ef75ec7624b6eec`, sin `find_package` ni `GIT_SHALLOW`; md4c v0.6.0 solo en markdown, estática, FetchContent con `GIT_TAG v0.6.0`. FetchContent con versión fija, nunca `master`/`main`. Cualquier otra dependencia es bloqueante salvo que conste que el usuario la aprobó. C++20, nada de C++23.
+**Dependencias (§4).** Solo se permiten: libcurl; nlohmann/json 3.x (≥ 3.9); Catch2 v3 solo en pruebas; FTXUI v7.0.3 solo en la interfaz, siempre por FetchContent al commit `f921fad208912747c17d129a8ef75ec7624b6eec`, sin `find_package` ni `GIT_SHALLOW`; md4c v0.6.0 solo en markdown, estática, FetchContent con `GIT_TAG v0.6.0`; libsecret en Linux solo con `dlopen`, opcional. FetchContent con versión fija, nunca `master`/`main`. Cualquier otra dependencia es bloqueante salvo que conste que el usuario la aprobó. C++20, nada de C++23.
 
 **Secretos (§9).** Ninguna API key, token ni credencial en código, pruebas, logs, mensajes de error ni documentación. Las keys solo van en entorno, en el llavero o en `credentials.json` (siempre por `KeyStore`), nunca en `config.json`. Cabeceras `Authorization` redactadas si se registran. `.gitignore` debe cubrir builds y archivos locales de configuración o claves. Las pruebas nunca llaman a la API real (`tools/smoke.cpp` es la única excepción y corre a mano).
 

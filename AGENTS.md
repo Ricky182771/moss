@@ -52,7 +52,7 @@ El alcance de cada PR lo fija su prompt. Lo demás está fuera: no lo adelantes.
 
 - C++20, sin C++23. CMake ≥ 3.21, Ninja y presets; GCC y Clang sin warnings.
 - Windows: MSYS2 UCRT64 con GCC y `-Werror`, sin MSVC; Windows 10 IoT LTSC 21H2 (19044)/conhost y Windows 11/Windows Terminal. Definiciones Win32 solo en nuestros targets y con `WIN32`; sanitizadores solo Linux.
-- Permitidas: libcurl; nlohmann/json ≥ 3.9 (3.x); Catch2 v3 solo pruebas; FTXUI v7.0.3 solo interfaz; md4c v0.6.0 solo markdown, estática, headers `SYSTEM`, siempre FetchContent con `GIT_TAG v0.6.0`. Bibliotecas del sistema Windows no cuentan.
+- Permitidas: libcurl; nlohmann/json ≥ 3.9 (3.x); Catch2 v3 solo pruebas; FTXUI v7.0.3 solo interfaz; md4c v0.6.0 solo markdown, estática, headers `SYSTEM`, siempre FetchContent con `GIT_TAG v0.6.0`. Bibliotecas del sistema Windows no cuentan. `libsecret-1.so.0` (Linux): solo con `dlopen`, opcional, sin headers ni enlace.
 - `find_package` y, si falta, FetchContent con versión fija, nunca `master`/`main`.
 - **Excepción FTXUI:** siempre FetchContent al commit `f921fad208912747c17d129a8ef75ec7624b6eec` (v7.0.3), sin `find_package` ni `GIT_SHALLOW`.
   El parche `cmake/patches/ftxui-7.0.3-drain-input.patch` (#1351) evita retrasos de entrada POSIX; ninguna versión publicada lo trae.
