@@ -17,8 +17,7 @@ CodeSystemPrompt initial_prompt(const CodeSessionEnvironment& env) {
 
 CodeSession::CodeSession(CodeSessionEnvironment environment, Post post, CodeObserver observer)
     : env_(std::move(environment)), instructions_(initial_prompt(env_)),
-      history_{Message{Role::System, {}}},
-      loop_(std::make_unique<AgentLoop>(env_, instructions_.text, history_, tools_,
+      loop_(std::make_unique<AgentLoop>(env_, instructions_.text, record_, tools_,
                                         std::move(post), std::move(observer))) {}
 
 CodeSession::~CodeSession() = default;

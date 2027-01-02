@@ -6,6 +6,7 @@
 #include "chatbot/code/permissions.h"
 #include "chatbot/code/project_root.h"
 #include "chatbot/code/sandbox.h"
+#include "chatbot/code/session_record.h"
 #include "chatbot/code/system_prompt.h"
 #include "chatbot/code/tool.h"
 #include "chatbot/code/undo.h"
@@ -231,7 +232,8 @@ public:
     [[nodiscard]] bool set_client(std::unique_ptr<ChatClient> client,
                                   std::vector<std::string> secrets);
 
-    [[nodiscard]] const std::vector<Message>& history() const { return history_; }
+    /// El registro completo (session_record.h); lo que se manda al modelo es su vista.
+    [[nodiscard]] const std::vector<Message>& history() const { return record_.messages; }
     [[nodiscard]] const std::vector<TodoItem>& todos() const;
     /// Las instrucciones de sistema y qué archivos se cargaron. El mensaje System del historial es
     /// este texto más el bloque del modo de permisos.
@@ -240,7 +242,7 @@ public:
 private:
     CodeSessionEnvironment env_;
     CodeSystemPrompt instructions_;
-    std::vector<Message> history_;
+    SessionRecord record_;
     ToolState tools_;
     /// Al final: se destruye primero, mientras lo demás sigue vivo.
     std::unique_ptr<AgentLoop> loop_;

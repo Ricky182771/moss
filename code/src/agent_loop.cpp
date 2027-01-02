@@ -149,9 +149,9 @@ bool same_todos(const std::vector<TodoItem>& a, const std::vector<TodoItem>& b) 
 } // namespace
 
 AgentLoop::AgentLoop(CodeSessionEnvironment& env, const std::string& instructions,
-                     std::vector<Message>& history, ToolState& tools, CodeSession::Post post,
+                     SessionRecord& record, ToolState& tools, CodeSession::Post post,
                      CodeObserver observer)
-    : env_(env), instructions_(instructions), history_(history), tools_(tools),
+    : env_(env), instructions_(instructions), record_(record), tools_(tools),
       post_(std::move(post)), observer_(std::move(observer)), options_{{}, true} {
     apply_mode();
     check_isolation();
@@ -184,7 +184,8 @@ bool AgentLoop::send(std::string text) {
     rejected_ = false;
     undo_.start_turn();
     sent_note_ = std::exchange(next_note_, {});
-    history_.push_back(Message{Role::User, sent_note_ + text});
+    Message message{Role::User, sent_note_ + text};
+    record_.add(std::move(message), MessageNote{std::move(text)});
     start_request();
     return true;
 }
@@ -293,7 +294,7 @@ std::optional<UndoReport> AgentLoop::undo() {
 }
 
 void AgentLoop::apply_mode() {
-    history_.front().content =
+    record_.messages.front().content =
         instructions_ +
         mode_block(env_.mode, env_.interactive, env_.registry.label(kBashTool).has_value());
     options_.tools = env_.registry.specs();
@@ -307,10 +308,10 @@ void AgentLoop::apply_mode() {
 
 TurnOutcome AgentLoop::unsent(TurnOutcome outcome) {
     // Si el último mensaje es el User, no hubo ningún asistente en el turno.
-    if (!history_.empty() && history_.back().role == Role::User) {
-        outcome.unsent_input = history_.back().content.substr(sent_note_.size());
+    if (record_.messages.back().role == Role::User) {
+        outcome.unsent_input = std::move(record_.notes.back().shown);
         next_note_ = std::exchange(sent_note_, {}) + next_note_;
-        history_.pop_back();
+        record_.drop_last();
     }
     return outcome;
 }
@@ -341,7 +342,8 @@ void AgentLoop::start_request() {
     apply_mode();
     set_state(LoopState::Requesting);
     launch([self = this, alive = alive_, observer = &observer_, post = post_,
-            &client = *env_.client, history = history_, limit = env_.limits.history_limit_bytes,
+            &client = *env_.client, history = build_view(record_.messages, context_),
+            limit = env_.limits.history_limit_bytes,
             &options = options_, &token = *token_] {
         std::string text;
         std::string reasoning;
@@ -404,7 +406,7 @@ void AgentLoop::on_request_done(Result<CompletionInfo> result, std::string text,
             return;
         }
         std::string answer_text = assistant.content;
-        history_.push_back(std::move(assistant));
+        record_.add(std::move(assistant));
         finish(TurnOutcome{TurnEnd::Answered, std::move(answer_text), std::nullopt});
         return;
     }
@@ -427,7 +429,7 @@ void AgentLoop::on_request_done(Result<CompletionInfo> result, std::string text,
             ToolCall{call.id, pending.info.name, std::move(stored_arguments)});
         calls_.push_back(std::move(pending));
     }
-    history_.push_back(std::move(assistant));
+    record_.add(std::move(assistant));
     next_call();
 }
 
@@ -859,7 +861,7 @@ void AgentLoop::answer(const ToolResult& result) {
     const ToolCallInfo& info = calls_[next_].info;
     Message message{Role::Tool, result.text};
     message.tool_call_id = info.id;
-    history_.push_back(std::move(message));
+    record_.add(std::move(message), MessageNote{result.display, result.is_error()});
     notify([info, result](const CodeObserver& observer) {
         if (observer.on_tool_result) {
             observer.on_tool_result(info, result);

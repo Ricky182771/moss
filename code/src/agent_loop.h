@@ -4,6 +4,7 @@
 #include "chatbot/cancel_token.h"
 #include "chatbot/chat_client.h"
 #include "chatbot/code/code_session.h"
+#include "chatbot/code/session_record.h"
 #include "chatbot/code/tool.h"
 #include "chatbot/result.h"
 #include "chatbot/types.h"
@@ -25,9 +26,9 @@ namespace chatbot::code {
 /// herramientas), que vive más que ella. La API es la de CodeSession.
 class AgentLoop {
 public:
-    /// instructions: las de sistema, sin el bloque del modo. Pone el System de history.
+    /// instructions: las de sistema, sin el bloque del modo. Pone el System de record.
     AgentLoop(CodeSessionEnvironment& env, const std::string& instructions,
-              std::vector<Message>& history, ToolState& tools, CodeSession::Post post,
+              SessionRecord& record, ToolState& tools, CodeSession::Post post,
               CodeObserver observer);
     ~AgentLoop();
 
@@ -88,7 +89,7 @@ private:
     [[nodiscard]] ToolContext tool_context() const;
     /// Las instrucciones y las herramientas según el modo de este momento.
     void apply_mode();
-    /// Fin de turno sin respuesta: si fue en la primera petición, el User sale del historial y
+    /// Fin de turno sin respuesta: si fue en la primera petición, el User sale del registro y
     /// regresa en unsent_input.
     [[nodiscard]] TurnOutcome unsent(TurnOutcome outcome);
     void on_tool_done(ToolResult result, std::vector<TodoItem> todos);
@@ -109,7 +110,8 @@ private:
 
     CodeSessionEnvironment& env_;
     const std::string& instructions_;
-    std::vector<Message>& history_;
+    SessionRecord& record_;
+    ContextState context_; ///< Lo que cambia entre el registro y lo que se manda.
     ToolState& tools_; ///< Solo lo toca el hilo de trabajo mientras corre una herramienta.
     CodeSession::Post post_;
     CodeObserver observer_;
