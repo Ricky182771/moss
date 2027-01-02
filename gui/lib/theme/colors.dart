@@ -63,7 +63,7 @@ class MossColors extends ThemeExtension<MossColors> {
     code: Color(0xFFB5D395),
     error: Color(0xFFE8836B),
     shadow: Color(0x73000000), // rgba(0,0,0,.45) de las maquetas
-    scrim: Color(0x9E050806), // rgba(5,8,6,.62) de Config-registro
+    scrim: Color(0x9E050806), // rgba(5,8,6,.62)
   );
 
   static const light = MossColors(

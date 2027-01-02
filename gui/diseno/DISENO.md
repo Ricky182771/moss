@@ -154,7 +154,6 @@ La GUI no decide nada que ya decida el núcleo: conteos, validaciones, lectura d
 | 6 | Volver a Predeterminadas | Resuelta en R6 (PR #56), sin cambios: guardar exactamente `default_text` ya borra la llave; se probó y se documentó |
 | 7 | Que `/model` valide contra `models.list` | **Descartada:** se queda como decidió M5. No todos los proveedores tienen `/models`, y validar costaría una petición de red en cada `/model` |
 | 8 | Volver a parsear la respuesta entera en cada trozo | **Descartada** (G5b): los ZIP de prueba de G6 (release y profile) en un Mac mini de 2009 con Core 2 Duo y Windows 10 21H2 LTSC IoT, en un procesador viejo, respondieron sin lentitud, igual que en Windows 11 Pro, Home y LTSC y en Fedora |
-| 9 | Preguntas de `-32008` con ` (s/n)` | Resuelta en R6 (PR #56): el núcleo las da sin él y lo agrega la TUI |
 
 ## Plan de PRs de la GUI
 

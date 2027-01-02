@@ -1,6 +1,6 @@
 # Protocolo de `moss-rpc`
 
-Versión del protocolo: **1**.
+Versión del protocolo: **2**.
 
 `moss-rpc` es Moss sin interfaz: habla JSON-RPC 2.0 por stdin/stdout, una línea por mensaje, y usa la misma lógica que la TUI (`chatbot::cli::Session`). Sirve para la interfaz gráfica de Flutter y para que alguien adapte otra interfaz sin reescribir nada en otro lenguaje. Lo que cambie el protocolo se documenta aquí en el mismo PR.
 
