@@ -238,6 +238,7 @@ TEST_CASE("lo que siempre pregunta", "[shell]") {
         // Masivo o de sistema.
         "dd if=a of=b", "mkfs.ext4 x", "mkfs x", "chmod -R 777 x", "chown -R a x",
         "chmod --recursive 7 x", "systemctl stop x", "systemctl --user stop x", "systemd-run x",
+        "secret-tool lookup id x", "kwallet-query x",
         "crontab -r", "at now", "kill 1", "killall x", "pkill x", "shutdown now", "reboot",
         // Contenedores.
         "docker run x", "podman run x", "flatpak run x", "toolbox run x", "distrobox enter x",

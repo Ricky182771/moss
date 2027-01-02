@@ -145,6 +145,8 @@ ProcessResult run_process(const std::vector<std::string>& argv, const ProcessOpt
                                                      O_WRONLY, 0) == 0;
         }
     }
+    // Ningún otro descriptor: una biblioteca (D-Bus) pudo dejar uno sin O_CLOEXEC.
+    ready = ready && posix_spawn_file_actions_addclosefrom_np(&setup.actions, STDERR_FILENO + 1) == 0;
     // El hijo empieza sin señales bloqueadas y con SIGPIPE en su acción por
     // defecto, sin importar lo que tenga este hilo.
     if (ready) {
