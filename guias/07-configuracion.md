@@ -55,7 +55,7 @@ Si `main` sale con error y la consola se va a cerrar (`console_closes_on_exit`),
 - Carpeta 0700 y archivo 0600, con escritura atómica. Si el grupo u otros tienen algún permiso, no se lee y da error `Config` ("corre chmod 600 <ruta>").
 - En Windows no se revisan permisos: `stat` de MinGW reporta bits de grupo y otros, y el archivo siempre saldría abierto. Lo protege la ACL del perfil.
 - Al guardar se revisa la forma (`plausible_key`), para no guardar un nombre de variable ni una key cortada.
-- Las llaves que Moss no conoce se conservan, y Moss Code tapa todas las del archivo.
+- Las llaves de `keys` que Moss no conoce se conservan, y Moss Code tapa todas las del archivo.
 
 ### `config.json`
 

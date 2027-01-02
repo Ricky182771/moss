@@ -8,7 +8,7 @@
 namespace chatbot::code {
 
 /// Tope por defecto del resultado de una herramienta, en caracteres (guias/18-moss-code.md,
-/// "Tope de resultado").
+/// sección 4).
 inline constexpr std::size_t kDefaultToolOutputCap = 30000;
 
 /// text tal cual si tiene hasta max_chars caracteres (puntos de código UTF-8, no

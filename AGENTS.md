@@ -104,7 +104,7 @@ Detalle: guias/06-nucleo.md
 - Conversaciones versión 1: al menos un par user/assistant alternado completo, nunca `system` persistido. Guardar tras cada par, atómicamente, carpeta nueva 0700 y archivo 0600. Archivo ilegible o de versión desconocida se lista, nunca se sobrescribe ni borra. Cargar usa sistema vigente, búsqueda con nonce nuevo y fecha guardada.
 - Sin key de búsqueda, no enviar `/buscar` ni vaciar la caja. `CHAT_SEARCH_API_KEY` gana sobre credenciales, con la misma privacidad y validación.
 - `moss-rpc` escribe `config.json` y `credentials.json` **solo por `Session`**, con los mismos guardados que F2.
-- Las llaves de `config.json` y `credentials.json` que Moss no conoce se conservan tal cual; Moss Code tapa todas las keys del archivo, las conozca o no.
+- Las llaves de `config.json` que Moss no conoce se conservan tal cual, y en `credentials.json` las de `keys`; Moss Code tapa todas las keys del archivo, las conozca o no.
 - Diagnósticos solo por entorno: `CHAT_DEBUG_SSE` nunca vuelca cabeceras, key ni petición; `CHAT_DEBUG_KEYS` nunca el texto de caracteres.
 
 Detalle: guias/07-configuracion.md
