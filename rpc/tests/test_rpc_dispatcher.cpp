@@ -1622,9 +1622,9 @@ TEST_CASE("RPC: abrir la configuración intenta otra vez el llavero, sin repetir
     REQUIRE_FALSE(chatbot::save_config_file(
         rpc.config_path(), {"nvidia", "https://integrate.api.nvidia.com/v1", "m1"}));
     const auto keyring = std::make_shared<chatbot_test::FakeKeyring>();
-    rpc.keys = std::make_shared<chatbot::KeyStore>(rpc.credentials_path(),
+    REQUIRE_FALSE(chatbot::KeyStore(rpc.credentials_path(), {keyring, nullptr}).migrate().empty());
+    rpc.keys = std::make_shared<chatbot::KeyStore>(rpc.credentials_path(), // Otro arranque.
                                                    chatbot::KeyVault{keyring, nullptr});
-    REQUIRE_FALSE(rpc.keys->migrate().empty());
     keyring->problem = chatbot::KeyProblem::Cancelled;
     rpc.config = rpc.load();
     rpc.start();
