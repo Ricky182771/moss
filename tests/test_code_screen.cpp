@@ -338,11 +338,11 @@ TEST_CASE("pantalla de Moss Code: el menú de / muestra solo los comandos del mo
     h.screen->input().set_text("/");
     const std::vector<std::string> rows = h.draw();
     REQUIRE(h.screen->command_menu().is_open());
-    CHECK(h.screen->command_menu().matches().size() == 7);
+    CHECK(h.screen->command_menu().matches().size() == 9);
     const int model = row_with(rows, "/model [proveedor] [modelo]");
     REQUIRE(model >= 0);
     CHECK(rows[static_cast<std::size_t>(model) + 1].starts_with("  /clear"));
-    CHECK(rows[static_cast<std::size_t>(model) + 6].starts_with("  /ayuda"));
+    CHECK(rows[static_cast<std::size_t>(model) + 8].starts_with("  /ayuda"));
     for (const char* chat : {"/buscar", "/copiar", "/guardar", "/exportar"}) {
         INFO(chat);
         CHECK_FALSE(shows(rows, chat));

@@ -77,6 +77,33 @@ TEST_CASE("code limits: tipo equivocado o fuera de rango usa el de defecto con a
     CHECK(partial.warnings.size() == 1);
 }
 
+TEST_CASE("code limits: a qué porcentaje se poda y se compacta", "[code_limits]") {
+    const chatbot_test::ScopedTempDir temp;
+    struct Row {
+        std::string code;
+        std::size_t prune;
+        std::size_t compact;
+        std::size_t warnings;
+    };
+    const Row rows[] = {
+        {R"({})", 60, 80, 0},
+        {R"({"prune_percent": 20, "compact_percent": 95})", 20, 95, 0},
+        {R"({"prune_percent": 0, "compact_percent": 30})", 0, 30, 0},
+        {R"({"prune_percent": 90, "compact_percent": 0})", 90, 0, 0},
+        {R"({"prune_percent": 19, "compact_percent": 96})", 60, 80, 2},
+        {R"({"prune_percent": "50"})", 60, 80, 1},
+        {R"({"prune_percent": 85})", 60, 80, 1}, // No es menor que el de compactar.
+        {R"({"prune_percent": 50, "compact_percent": 50})", 60, 80, 1},
+    };
+    for (const Row& row : rows) {
+        INFO(row.code);
+        const LoadedCodeLimits loaded = load_with(temp, R"({"code": )" + row.code + "}");
+        CHECK(loaded.limits.prune_percent == row.prune);
+        CHECK(loaded.limits.compact_percent == row.compact);
+        CHECK(loaded.warnings.size() == row.warnings);
+    }
+}
+
 TEST_CASE("code limits: \"code\" que no es objeto o config.json roto", "[code_limits]") {
     const chatbot_test::ScopedTempDir temp;
     const LoadedCodeLimits not_object = load_with(temp, R"({"code": [1, 2]})");

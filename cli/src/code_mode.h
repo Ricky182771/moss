@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -140,8 +141,11 @@ command_rows(const std::string& command, const std::vector<std::string>& secrets
 /// El centro de la línea de estado: "Pensando…" (Requesting, Checking), "Leyendo…" (read),
 /// "Buscando…" (glob, grep), "Anotando tareas…" (todo_write), "Editando…" (edit), "Escribiendo…"
 /// (write), "Ejecutando…" (otra herramienta),
-/// "Esperando aprobación…" y vacío en Idle. tool: la herramienta en curso.
+/// "Esperando aprobación…", "Compactando…" y vacío en Idle. tool: la herramienta en curso.
 [[nodiscard]] std::string code_activity(code::LoopState state, std::string_view tool);
+
+/// "Contexto compactado: 82 % → 14 %".
+[[nodiscard]] std::string compaction_title(const code::Compaction& compaction);
 
 /// Lo que dice la línea de estado del modo código.
 struct CodeStatus {
@@ -267,7 +271,8 @@ public:
     [[nodiscard]] CommandContext command_context() const;
     /// Empieza un turno. false (sin entrada nueva) sin configuración, con un turno en curso o
     /// con el texto vacío.
-    [[nodiscard]] bool send(const std::string& text);
+    /// shown: lo que se ve en lugar de text (/init); vacío, text.
+    [[nodiscard]] bool send(const std::string& text, const std::string& shown = {});
     /// La pregunta abierta, o nullopt.
     [[nodiscard]] const std::optional<CodeQuestion>& question() const { return question_; }
     /// La contesta. reason: con No, lo que se le dice al modelo. Ignore, o Always en la de
@@ -321,6 +326,11 @@ private:
     void add_session_entries(bool resumed);
     void add_record_entries();
     void add_compaction(const code::Compaction& compaction);
+    [[nodiscard]] SubmitOutcome init_command();
+    [[nodiscard]] SubmitOutcome compact_command(const std::string& focus);
+    /// Fecha y tamaño de un archivo; sin él, los de error.
+    using FileStamp = std::pair<std::filesystem::file_time_type, std::uintmax_t>;
+    [[nodiscard]] FileStamp instructions_stamp() const;
     /// "Hay una sesión de hace 2 h": la última de esta carpeta, si es de las últimas 24 horas.
     void add_recent_session();
     [[nodiscard]] code::SessionStore sessions() const;
@@ -363,6 +373,8 @@ private:
     std::vector<TaskItem> tasks_;
     CodeRules rules_;
     std::vector<code::SessionSummary> listed_; ///< La última lista que se enseñó.
+    /// AGENTS.md antes del /init en curso (fecha y tamaño), para saber si cambió.
+    std::optional<FileStamp> init_before_;
     std::string deleting_;                     ///< La sesión de la pregunta Delete.
     std::optional<std::string> unsent_;
     /// Para el aviso de la sesión que se reanuda, que sale después de sus entradas.

@@ -38,10 +38,6 @@ constexpr std::size_t kMaxHeaderBytes = 64 * 1024;
 /// abrirla; haría falta listar en otro hilo.
 constexpr std::uintmax_t kMaxListedBytes = 32 * 1024 * 1024;
 
-constexpr std::string_view kInterrupted =
-    "Moss was closed before this finished. It may have run partly or completely: check the "
-    "current state before repeating it.";
-
 ChatError problem(std::string message) {
     return ChatError{ErrorKind::Config, 0, std::move(message), std::nullopt};
 }
@@ -234,7 +230,7 @@ std::size_t answer_interrupted(SessionRecord& record) {
     const std::vector<ToolCall> calls = record.messages[at - 1].tool_calls;
     std::size_t missing = 0;
     for (std::size_t next = record.messages.size() - at; next < calls.size(); ++next, ++missing) {
-        Message message{Role::Tool, std::string{kInterrupted}};
+        Message message{Role::Tool, std::string{kInterruptedCall}};
         message.tool_call_id = calls[next].id;
         record.add(std::move(message), MessageNote{"Interrumpida", true});
     }

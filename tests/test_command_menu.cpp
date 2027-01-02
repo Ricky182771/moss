@@ -289,7 +289,8 @@ TEST_CASE("El menú solo lista los comandos del modo que recibe", "[command_menu
     CHECK(menu.is_open());
     CHECK(menu.mode() == chatbot::cli::CommandMode::Code);
     CHECK(shown(menu) == std::vector<std::string>{"/model", "/clear", "/reanudar", "/permisos",
-                                                  "/deshacer", "/contexto", "/ayuda"});
+                                                  "/deshacer", "/contexto", "/compact", "/init",
+                                                  "/ayuda"});
     menu.update("/b", true, chatbot::cli::CommandMode::Code);
     CHECK(menu.matches().empty());
     CHECK(menu.handle(chatbot::cli::ListKey::Enter).type == chatbot::cli::CommandMenuAction::Type::Pass);

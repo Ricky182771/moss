@@ -14,6 +14,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -26,6 +27,11 @@ inline constexpr std::size_t kMaxSessionBytes = 64 * 1024 * 1024;
 /// Un archivo mayor no se abre: los mensajes del usuario y las respuestas nunca se recortan, así que
 /// una sesión puede pasarse un poco de kMaxSessionBytes.
 inline constexpr std::size_t kMaxSessionFileBytes = 2 * kMaxSessionBytes;
+
+/// El resultado de una llamada que estaba corriendo cuando Moss se cerró.
+inline constexpr std::string_view kInterruptedCall =
+    "Moss was closed before this finished. It may have run partly or completely: check the "
+    "current state before repeating it.";
 
 /// Lo que se guarda de una sesión. Nunca las instrucciones de sistema, el modo, las reglas, las
 /// keys, los diffs ni lo de /deshacer.
@@ -108,7 +114,7 @@ public:
 
     /// lock: el de una sesión que ya se abrió; nullptr: se toma al guardar por primera vez.
     SessionSaver(std::string dir, std::shared_ptr<FileLock> lock, Report report);
-    /// flush(kSaveWait). Si el disco no responde, el hilo sigue solo hasta que termine.
+    /// flush(). Si el disco no responde, el hilo sigue solo hasta que termine.
     ~SessionSaver();
     SessionSaver(const SessionSaver&) = delete;
     SessionSaver& operator=(const SessionSaver&) = delete;
@@ -119,7 +125,7 @@ public:
     /// Espera a que lo último quede escrito. false si se acabó el tiempo.
     bool flush(std::chrono::milliseconds timeout = kSaveWait);
 
-    static constexpr std::chrono::milliseconds kSaveWait{2000};
+    static constexpr std::chrono::milliseconds kSaveWait{1500}; // Cerrar tarda menos de 2 s.
 
 private:
     struct State;

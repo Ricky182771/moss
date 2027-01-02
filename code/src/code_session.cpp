@@ -22,8 +22,18 @@ CodeSession::CodeSession(CodeSessionEnvironment environment, Post post, CodeObse
 
 CodeSession::~CodeSession() = default;
 
-bool CodeSession::send(std::string text) {
-    return env_.client != nullptr && loop_->send(std::move(text));
+bool CodeSession::send(std::string text, std::string shown) {
+    return env_.client != nullptr && loop_->send(std::move(text), std::move(shown));
+}
+
+void CodeSession::reload_instructions() {
+    if (!busy()) {
+        instructions_ = initial_prompt(env_);
+    }
+}
+
+bool CodeSession::compact(std::string focus) {
+    return env_.client != nullptr && loop_->compact(focus);
 }
 
 void CodeSession::cancel() {

@@ -273,6 +273,8 @@ struct Box {
         write_file(home / ".ssh" / "id", "llave-privada");
         write_file(home / "publico", "visible");
         write_file(project->moss / "credentials.json", "llave-de-moss");
+        fs::create_directories(project->moss / "code" / "sessions");
+        write_file(project->moss / "code" / "sessions" / "20270101-000000-abcdef.json", "llave leida");
         write_file(project->proy / ".env", "llave-del-proyecto");
         fs::create_directories(project->proy / ".moss");
         write_file(project->proy / ".moss" / "settings.json", "{}");
@@ -363,8 +365,12 @@ TEST_CASE("bwrap: un comando sin aprobar no escribe fuera ni lee lo que se tapa"
     CHECK_FALSE(fs::exists("/tmp/solo-adentro"));
 
     // Lo privado.
+    const fs::path session =
+        box.project->moss / "code" / "sessions" / "20270101-000000-abcdef.json";
+    CHECK_FALSE(box.works("echo x >> " + path_in(session)));
+    CHECK(project_root_test::disk(session) == "llave leida");
     for (const fs::path& path : {box.home / ".ssh" / "id", box.project->moss / "credentials.json",
-                                 proy / ".env"}) {
+                                 session, proy / ".env"}) {
         const ToolResult read = box.run("cat " + path_in(path) + "; cp " + path_in(path) + " copia");
         INFO(read.text);
         CHECK(read.text.find("llave") == std::string::npos);

@@ -34,6 +34,9 @@ struct ParsedCommand {
         UndoUsage,   ///< /deshacer con argumentos (error de uso).
         Context,     ///< /contexto (modo código).
         ContextUsage, ///< /contexto con argumentos (error de uso).
+        Compact,     ///< /compact [en qué fijarse] (text) (modo código).
+        Init,        ///< /init (modo código).
+        InitUsage,   ///< /init con argumentos (error de uso).
         Resume,      ///< /reanudar, /reanudar <n> (block) (modo código).
         ResumeDelete, ///< /reanudar borrar <n> (block).
         ResumeUsage, ///< /reanudar con otros argumentos (error de uso).
@@ -65,6 +68,7 @@ inline constexpr std::string_view kHelpUsage = "Uso: /ayuda (sin argumentos)";
 inline constexpr std::string_view kPermissionsUsage = "Uso: /permisos [quitar <número>]";
 inline constexpr std::string_view kUndoUsage = "Uso: /deshacer (sin argumentos)";
 inline constexpr std::string_view kResumeUsage = "Uso: /reanudar [número | borrar <número>]";
+inline constexpr std::string_view kInitUsage = "Uso: /init (sin argumentos)";
 inline constexpr std::string_view kContextUsage = "Uso: /contexto (sin argumentos)";
 
 /// "Proveedor desconocido: <word>. Escribe /model para ver la lista."
@@ -87,6 +91,8 @@ inline constexpr std::string_view kContextUsage = "Uso: /contexto (sin argumento
 /// - `/clear`, `/deshacer`, `/contexto` y `/ayuda` (solo del modo código): Clear, Undo, Context y
 ///   Help; con argumentos, ClearUsage, UndoUsage, ContextUsage y HelpUsage.
 /// - `/permisos` y `/permisos quitar <n>` (modo código): Permissions; si no, PermissionsUsage.
+/// - `/compact` y `/compact <texto>` (modo código): Compact, con el texto tal cual.
+/// - `/init` (modo código): Init; con argumentos, InitUsage.
 /// - `/reanudar`, `/reanudar <n>` y `/reanudar borrar <n>` (modo código): Resume y ResumeDelete; si
 ///   no, ResumeUsage.
 /// - Cualquier otro texto (incluido `/buscarx`, `/copiarx` u otros comandos): devuelve Normal.

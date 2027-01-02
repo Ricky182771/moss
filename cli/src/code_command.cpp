@@ -170,6 +170,9 @@ int run_code(const CommandLine& line, CodeEnvironment& environment) {
         }
     };
     observer.on_notice = [&err](const std::string& notice) { err << one_line(notice) << '\n'; };
+    observer.on_compaction = [&err](const code::Compaction& compaction) {
+        err << compaction_title(compaction) << '\n';
+    };
     observer.on_turn_end = [&outcome](const code::TurnOutcome& end) { outcome = end; };
 
     std::optional<code::OpenedSession> resumed;
@@ -238,6 +241,12 @@ int run_code(const CommandLine& line, CodeEnvironment& environment) {
         }
     }
 
+    const code::ContextUsage& usage = session.context();
+    err << "Contexto máximo: " << usage.peak * 100 / usage.window << " %.\n"
+        << "Contexto: " << context_amount(usage) << " · " << usage.requests
+        << (usage.requests == 1 ? " petición" : " peticiones") << " · podado " << usage.pruned
+        << " · compactado " << usage.compactions << ".\n";
+
     switch (outcome->reason) {
     case code::TurnEnd::Answered:
         environment.out << keep_tabs(outcome->answer) << '\n' << std::flush;
@@ -253,6 +262,7 @@ int run_code(const CommandLine& line, CodeEnvironment& environment) {
     case code::TurnEnd::StepLimit:
     case code::TurnEnd::RepeatedCalls:
     case code::TurnEnd::InvalidCalls:
+    case code::TurnEnd::ContextFull:
         break; // El aviso ya salió por on_notice.
     }
     return kExitCodeError;

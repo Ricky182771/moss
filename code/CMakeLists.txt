@@ -36,6 +36,7 @@ add_library(chatbot_code STATIC
     src/agent_loop.cpp
     src/code_limits.cpp
     src/code_session.cpp
+    src/compaction.cpp
     src/context_window.cpp
     src/change_tools.cpp
     src/diff.cpp

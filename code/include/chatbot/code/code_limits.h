@@ -17,6 +17,10 @@ struct CodeLimits {
     /// Recorte del historial (trim_history), en bytes. 0: sin límite, porque de eso se encargan
     /// podar y compactar (0–100 000 000).
     std::size_t history_limit_bytes = 0;
+    /// Porcentaje de la ventana al que se podan los resultados viejos y al que se compacta
+    /// (20–95; 0 lo apaga).
+    std::size_t prune_percent = 60;
+    std::size_t compact_percent = 80;
 };
 
 /// Lo que dio load_code_limits.

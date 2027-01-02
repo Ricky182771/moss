@@ -145,6 +145,27 @@ std::string visible(std::string_view text) {
     return out;
 }
 
+/// Lo que manda /init. En pantalla solo se ve el comando.
+constexpr std::string_view kInitPrompt =
+    "Write an AGENTS.md at the root of this project: the instructions that a coding assistant "
+    "reads at the start of every session here.\n\n"
+    "First explore: the README, the build and package files, the CI configuration, the main source "
+    "folders and some representative files and tests. Then write, in the language the project's "
+    "documentation uses and in fewer than 150 lines:\n"
+    "- What the project is, in two or three sentences.\n"
+    "- Its structure: the main folders and what each one is for.\n"
+    "- How to build it and how to run the tests, including a single test if that is possible.\n"
+    "- The conventions that are visible in the code.\n\n"
+    "Rules:\n"
+    "- Only state what you saw in the files. Do not invent commands, conventions or goals, and leave "
+    "out generic advice that applies to any project.\n"
+    "- If you have the `bash` tool, run the build and test commands before writing them. In the "
+    "file, say which commands you did not check.\n"
+    "- If AGENTS.md already exists, read it and improve it with `edit`; do not replace it and do not "
+    "drop what the user wrote.\n"
+    "- If there is no AGENTS.md but there is a CLAUDE.md, use it as the starting point.\n"
+    "- Change no other file.";
+
 /// El comando de una llamada a bash guardada.
 std::string command_of(const std::string& arguments) {
     const nlohmann::json parsed = nlohmann::json::parse(arguments, nullptr, false);
@@ -340,6 +361,11 @@ std::string instructions_notice(code::ProjectInstructions project) {
     return "Sin AGENTS.md en esta carpeta";
 }
 
+std::string compaction_title(const code::Compaction& compaction) {
+    return "Contexto compactado: " + std::to_string(compaction.before) + " % → " +
+           std::to_string(compaction.after) + " %";
+}
+
 std::string code_activity(code::LoopState state, std::string_view tool) {
     switch (state) {
     case code::LoopState::Idle:
@@ -349,6 +375,8 @@ std::string code_activity(code::LoopState state, std::string_view tool) {
         return "Pensando…";
     case code::LoopState::AwaitingApproval:
         return "Esperando aprobación…";
+    case code::LoopState::Compacting:
+        return "Compactando…";
     case code::LoopState::Running:
         break;
     }
@@ -483,8 +511,15 @@ Result<std::optional<code::OpenedSession>> open_last_session(const code::Project
     const code::SessionStore store{code_sessions_dir(paths).value_or(std::string{})};
     const std::string folder = utf8_of(root.path());
     const std::vector<code::SessionSummary> found = store.list(folder, 1);
-    if (found.empty() || !found.front().problem.empty()) {
+    if (found.empty() || (!found.front().problem.empty() && found.front().updated_at == 0)) {
         return Opened{};
+    }
+    if (const code::SessionSummary& last = found.front(); !last.problem.empty()) {
+        return ChatError{ErrorKind::Config, 0,
+                         "La última sesión de esta carpeta no se puede leer (" + last.title + ": " +
+                             last.problem + "). Abre moss code sin --continuar: /reanudar enseña las "
+                             "demás.",
+                         std::nullopt};
     }
     const Result<code::OpenedSession> opened = store.open(found.front().id, folder);
     return opened.is_error() ? Result<Opened>{opened.error()} : Result<Opened>{opened.value()};
@@ -1055,6 +1090,10 @@ code::CodeObserver CodeMode::observer() {
         user_command_.reset();
     };
     callbacks.on_state = [this](code::LoopState state) { on_state(state); };
+    callbacks.on_compaction = [this](const code::Compaction& compaction) {
+        close_answer();
+        add_compaction(compaction);
+    };
     callbacks.on_notice = [this](const std::string& notice) {
         close_answer();
         add_entry(EntryKind::Notice, notice);
@@ -1194,6 +1233,11 @@ void CodeMode::on_turn_end(const code::TurnOutcome& outcome) {
         restored = outcome.unsent_input;
     }
     user_entry_.reset();
+    if (const std::optional<FileStamp> before = std::exchange(init_before_, std::nullopt);
+        before && *before != instructions_stamp()) {
+        code_->reload_instructions();
+        add_entry(EntryKind::Notice, "AGENTS.md cambió: la sesión ya usa el nuevo.");
+    }
     if (on_finished_) {
         on_finished_(std::move(restored));
     }
@@ -1274,6 +1318,15 @@ SubmitOutcome CodeMode::submit(const std::string& text) {
     case Type::UndoUsage:
         result = status(kUndoUsage);
         break;
+    case Type::Compact:
+        result = compact_command(command.text);
+        break;
+    case Type::Init:
+        result = init_command();
+        break;
+    case Type::InitUsage:
+        result = status(kInitUsage);
+        break;
     case Type::Resume:
     case Type::ResumeDelete:
         if (busy()) {
@@ -1328,14 +1381,53 @@ CommandContext CodeMode::command_context() const {
     return context;
 }
 
-bool CodeMode::send(const std::string& text) {
-    if (!configured() || busy() || question_ || !code_->send(text)) {
+SubmitOutcome CodeMode::compact_command(const std::string& focus) {
+    if (busy()) {
+        return outcome(SubmitOutcome::Type::Status, std::string{kWaitOrCancel});
+    }
+    if (!configured()) {
+        return outcome(SubmitOutcome::Type::Status, setup_problem());
+    }
+    return code_->compact(focus)
+               ? outcome(SubmitOutcome::Type::Done, {}, true)
+               : outcome(SubmitOutcome::Type::Status, "No hay nada nuevo que compactar.", true);
+}
+
+CodeMode::FileStamp CodeMode::instructions_stamp() const {
+    const std::filesystem::path path = project_.root.path() / "AGENTS.md";
+    std::error_code error; // Sin el archivo, los valores de error: también sirven para comparar.
+    const auto time = std::filesystem::last_write_time(path, error);
+    return {time, std::filesystem::file_size(path, error)};
+}
+
+SubmitOutcome CodeMode::init_command() {
+    if (busy()) {
+        return outcome(SubmitOutcome::Type::Status, std::string{kWaitOrCancel});
+    }
+    if (!configured()) {
+        return outcome(SubmitOutcome::Type::Status, setup_problem());
+    }
+    if (code_->mode() == code::PermissionMode::Plan) {
+        return outcome(SubmitOutcome::Type::Status,
+                       "/init escribe AGENTS.md y en modo Plan no se cambia nada: cambia el modo con "
+                       "Shift+Tab.");
+    }
+    const FileStamp before = instructions_stamp();
+    if (!send(std::string{kInitPrompt}, std::string{kInitCommand})) {
+        return outcome(SubmitOutcome::Type::Ignored);
+    }
+    init_before_ = before;
+    return outcome(SubmitOutcome::Type::Started, {}, true);
+}
+
+bool CodeMode::send(const std::string& text, const std::string& shown) {
+    if (!configured() || busy() || question_ || !code_->send(text, shown)) {
         return false;
     }
     turn_open_ = true;
     tasks_ = tasks_for_new_turn(std::move(tasks_));
     turn_start_ = entries_.size();
-    add_entry(EntryKind::User, text);
+    add_entry(EntryKind::User, shown.empty() ? text : shown);
     user_entry_ = entries_.size() - 1;
     return true;
 }
@@ -1374,11 +1466,13 @@ void CodeMode::restart(code::PermissionMode mode, std::optional<code::OpenedSess
     user_command_.reset();
     turn_start_ = 0;
     unsent_.reset();
+    init_before_.reset();
     resumed_notice_.clear();
     if (resumed) {
         const code::ResumedSession& loaded = resumed->resumed;
         if (!loaded.unsent.empty()) {
-            unsent_ = loaded.unsent;
+            // Un !comando nunca queda sin respuesta: si lo dice el archivo, que no corra con Enter.
+            unsent_ = (loaded.unsent.starts_with('!') ? " " : "") + md::sanitize(loaded.unsent);
         }
         resumed_notice_ = resumed_notice(loaded.session, now() - loaded.session.updated_at,
                                          session_.config());
@@ -1401,8 +1495,7 @@ void CodeMode::add_compaction(const code::Compaction& compaction) {
     Entry entry;
     entry.kind = EntryKind::Tool;
     entry.tool.state = ToolState::Done;
-    entry.tool.summary = "Contexto compactado: " + std::to_string(compaction.before) + " % → " +
-                         std::to_string(compaction.after) + " %";
+    entry.tool.summary = compaction_title(compaction);
     entry.tool.output = compaction.summary.text;
     entries_.push_back(std::move(entry));
 }

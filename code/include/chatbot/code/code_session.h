@@ -31,6 +31,7 @@ enum class LoopState {
     Checking,         ///< Decidiendo el permiso de una llamada, o preparando su cambio.
     Running,          ///< Herramienta en el hilo de trabajo.
     AwaitingApproval, ///< Esperando respond_approval; pending_approval() dice qué llamada.
+    Compacting,       ///< El modelo resume lo viejo, en el hilo de trabajo.
 };
 
 /// Por qué terminó un turno.
@@ -41,6 +42,7 @@ enum class TurnEnd {
     StepLimit,     ///< CodeLimits::max_steps peticiones en el turno.
     RepeatedCalls, ///< La misma llamada CodeLimits::max_repeated_calls veces seguidas.
     InvalidCalls,  ///< CodeLimits::max_invalid_calls llamadas inválidas seguidas.
+    ContextFull,   ///< Ni compactando cabe: la ventana es muy chica para la tarea.
 };
 
 /// La respuesta a una llamada que espera aprobación.
@@ -125,6 +127,8 @@ struct CodeObserver {
     std::function<void(LoopState state)> on_state;
     /// Cambió cuánto contexto va, o la ventana.
     std::function<void(const ContextUsage& usage)> on_context;
+    /// Se compactó: lo viejo ya no se manda, y compaction trae el resumen que va en su lugar.
+    std::function<void(const Compaction& compaction)> on_compaction;
     /// Aviso en español para el usuario (por qué se detuvo el turno).
     std::function<void(const std::string& notice)> on_notice;
     /// Fin del turno, después de su último on_state(Idle).
@@ -191,14 +195,24 @@ public:
     CodeSession& operator=(CodeSession&&) = delete;
 
     /// Agrega el mensaje del usuario y empieza un turno. false si hay uno en curso, el texto está
-    /// vacío o no hay cliente.
-    [[nodiscard]] bool send(std::string text);
+    /// vacío o no hay cliente. shown: lo que se ve en su lugar en la pantalla, en el título y si
+    /// regresa a la caja (un comando como /init); vacío, text.
+    [[nodiscard]] bool send(std::string text, std::string shown = {});
 
     /// Cancela el turno: en Requesting se descarta la respuesta a medias; en Running la
     /// herramienta recibe la cancelación, salvo un cambio que ya se está escribiendo, que se
     /// termina y se reporta; en ambos, el turno termina cuando regresa el hilo de trabajo. En AwaitingApproval termina ya: la llamada queda rechazada. Las llamadas sin
     /// resultado reciben "Cancelled by the user.".
     void cancel();
+
+    /// Arma otra vez las instrucciones de sistema (AGENTS.md cambió); valen desde la siguiente
+    /// petición. Nada con un turno en curso.
+    void reload_instructions();
+
+    /// Resume lo que va de la conversación (/compact); focus: en qué fijarse, o vacío. cancel() lo
+    /// detiene y todo queda como estaba. Termina con on_state(Idle), después de on_compaction o de
+    /// un aviso si no salió. false con un turno en curso, sin cliente o sin nada nuevo que resumir.
+    [[nodiscard]] bool compact(std::string focus = {});
 
     /// true desde send() hasta el fin del turno.
     [[nodiscard]] bool busy() const;

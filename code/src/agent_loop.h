@@ -39,7 +39,8 @@ public:
     AgentLoop(AgentLoop&&) = delete;
     AgentLoop& operator=(AgentLoop&&) = delete;
 
-    bool send(std::string text);
+    bool send(std::string text, std::string shown);
+    bool compact(const std::string& focus);
     void cancel();
     [[nodiscard]] LoopState state() const { return state_; }
     [[nodiscard]] std::optional<PendingApproval> pending_approval() const;
@@ -90,7 +91,33 @@ private:
     /// Manda a guardar la sesión como está ahora, si ya hay una respuesta del modelo.
     void save();
 
+    /// Agrega env_.secrets a known_secrets_.
+    void remember_secrets();
+    /// Para el hilo de trabajo, antes de correr o escribir algo: espera a que lo anterior quede en
+    /// el disco. Si se corta la luz después, al reanudar se sabe que se pidió.
+    [[nodiscard]] std::function<void()> wait_saved() const;
+
+    /// Un resumen que está pidiendo el hilo de trabajo.
+    struct Compacting {
+        std::size_t from = 1;
+        std::size_t before = 0; ///< Porcentaje del contexto.
+        bool turn = true;       ///< A medio turno, que después sigue; si no, /compact.
+        std::optional<ChatError> overflow{}; ///< Si fue porque el servidor dijo que no cabe.
+    };
+
     void start_request();
+    /// Poda y compacta si la siguiente petición pasa de los umbrales. false si no hay que mandarla
+    /// ahora: se está compactando o el turno terminó.
+    [[nodiscard]] bool fit_context();
+    /// Los tokens de la siguiente petición.
+    [[nodiscard]] std::size_t next_tokens();
+    /// Pide el resumen de lo que va antes de job.from; capacity: los tokens que de verdad caben.
+    void start_compaction(Compacting job, const std::string& focus, std::size_t capacity);
+    void on_compacted(const Result<CompletionInfo>& result, const std::string& text);
+    /// Termina lo que no es un turno (/compact).
+    void finish_idle();
+    /// Avisa, una vez por ventana, si las instrucciones y las herramientas ya ocupan la mitad.
+    void check_fixed_context();
     /// Los mensajes de la siguiente petición: la vista, con el recorte de history_limit_bytes.
     [[nodiscard]] std::vector<Message> outgoing();
     /// Empieza a contar la ventana de env_.model desde cero y le pregunta al proveedor si hace falta.
@@ -162,9 +189,18 @@ private:
     /// Lo que se deshizo y los comandos del usuario, para el siguiente mensaje.
     std::string next_note_;
     std::string sent_note_; ///< La que lleva el User de este turno.
+    std::string running_note_; ///< Lo que se guarda del !comando que está corriendo.
+    /// Las keys de toda la sesión: cada guardado reescribe lo que se dijo con una ya cambiada.
+    std::vector<std::string> known_secrets_;
     ContextMeter meter_;
     ContextUsage usage_;
     std::size_t sent_bytes_ = 0; ///< El cuerpo de la petición en curso.
+    std::optional<Compacting> compacting_;
+    bool can_prune_ = true;          ///< false tras podar, hasta volver a bajar del umbral.
+    bool compacted_ = false;         ///< Ya se compactó en este turno.
+    bool overflow_retried_ = false;  ///< La petición que no cupo ya se compactó y repitió.
+    std::size_t compact_again_ = 0;  ///< Tras un resumen que falló, el porcentaje para otro intento.
+    std::size_t warned_window_ = 0;  ///< La ventana de la que ya avisó check_fixed_context.
     std::size_t dropped_ = 0;    ///< Mensajes que quitó history_limit_bytes la última vez.
     /// La última es la del modelo en uso. Una cancelada se une hasta el destructor: no traba.
     std::vector<std::unique_ptr<WindowQuery>> window_queries_;

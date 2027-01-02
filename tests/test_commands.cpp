@@ -207,8 +207,7 @@ TEST_CASE("Los comandos de cada modo, en el orden del registro", "[commands]") {
           std::vector<std::string_view>{"/buscar", "/copiar", "/guardar", "/exportar", "/model"});
     CHECK(names_in(CommandMode::Code) ==
           std::vector<std::string_view>{"/model", "/clear", "/reanudar", "/permisos", "/deshacer",
-                                        "/contexto",
-                                        "/ayuda"});
+                                        "/contexto", "/compact", "/init", "/ayuda"});
     CHECK(chatbot::cli::command_in_mode(CommandMode::Both, CommandMode::Chat));
     CHECK(chatbot::cli::command_in_mode(CommandMode::Both, CommandMode::Code));
     CHECK_FALSE(chatbot::cli::command_in_mode(CommandMode::Code, CommandMode::Chat));
