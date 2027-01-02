@@ -1,7 +1,7 @@
 #include "chatbot/chat_client.h"
 #include "chatbot/trimmed_completion.h"
 #include "fake_transport.hpp"
-#include "tool_history.h"
+#include "chatbot/tool_history.h"
 
 #include <nlohmann/json.hpp>
 

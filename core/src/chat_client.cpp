@@ -10,7 +10,7 @@
 #include "redirect.h"
 #include "sse.h"
 #include "tool_call_accumulator.h"
-#include "tool_history.h"
+#include "chatbot/tool_history.h"
 
 #include <nlohmann/json.hpp>
 

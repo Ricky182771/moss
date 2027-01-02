@@ -1,6 +1,7 @@
 #ifndef CHATBOT_TOOL_CALL_ACCUMULATOR_H
 #define CHATBOT_TOOL_CALL_ACCUMULATOR_H
 
+#include "chatbot/tool_history.h"
 #include "chatbot/types.h"
 #include "sse.h"
 
@@ -49,13 +50,6 @@ private:
     std::vector<Entry> calls_;
     std::size_t announced_ = 0;
 };
-
-/// validate_tool_history no admite ids repetidos: un id de calls vacío, que
-/// ya usa una llamada de history o que repite el de una llamada anterior de
-/// calls pasa a ser el primer call_moss_<n> (n desde 1) que nadie usa. El id
-/// solo empareja la llamada con su resultado, así que renombrarlo es seguro.
-/// Lo demás no cambia. Pura.
-void assign_free_ids(std::vector<ToolCall>& calls, const std::vector<Message>& history);
 
 } // namespace chatbot
 
