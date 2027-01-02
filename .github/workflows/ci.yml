@@ -13,6 +13,10 @@ on:
 permissions:
   contents: read
 
+# Ninguna prueba toca un llavero, salvo tools/check-keyring.sh, que usa el suyo.
+env:
+  CHAT_KEY_STORE: file
+
 # Un PR se agrupa por su número, no por github.ref: una corrida de PR que
 # GitHub crea después del merge trae github.ref = refs/heads/main y cancelaba
 # la CI de main. Solo un PR cancela su corrida anterior; cada push a main va
@@ -147,6 +151,15 @@ jobs:
             exit 1
           fi
           grep -q '"ready":false' salida-rpc.txt
+
+      # El llavero de verdad: gnome-keyring-daemon en un bus de D-Bus y un HOME propios.
+      # libsecret se instala hasta aquí: todo lo de antes compiló y pasó sin ella.
+      - name: Keys en el llavero
+        if: matrix.compiler == 'gcc' && matrix.preset == 'dev'
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            dbus gnome-keyring libglib2.0-bin libsecret-1-0 libsecret-tools
+          tools/check-keyring.sh build/dev/cli/moss-rpc
 
   # Sin code/ (CHATBOT_BUILD_CODE=OFF): lo demás compila y pasa sus pruebas.
   no-code:

@@ -59,6 +59,8 @@ export XDG_CACHE_HOME=$prueba/cache
 export CHAT_BASE_URL=http://127.0.0.1:$puerto/v1
 export CHAT_API_KEY=prueba
 export CHAT_MODEL=fake
+# Otro HOME no cambia el llavero: D-Bus sigue siendo el de tu sesión.
+export CHAT_KEY_STORE=file
 export CHAT_DATA_DIR=$prueba/chats
 export CHAT_DOWNLOAD_DIR=$prueba/descargas
 export XDG_CONFIG_HOME=$prueba/config

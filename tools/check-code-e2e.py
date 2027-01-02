@@ -278,7 +278,7 @@ def isolated_env(work, port):
     if not WINDOWS:
         env["LC_ALL"] = "C.UTF-8"
     env.update(CHAT_BASE_URL="http://127.0.0.1:%d/v1" % port, CHAT_API_KEY=KEY,
-               CHAT_MODEL="fake", CHAT_DATA_DIR=str(work / "chats"))
+               CHAT_MODEL="fake", CHAT_DATA_DIR=str(work / "chats"), CHAT_KEY_STORE="file")
     return env
 
 
