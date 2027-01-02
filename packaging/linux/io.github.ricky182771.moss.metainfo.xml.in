@@ -9,13 +9,13 @@
   <description>
     <p>
       Moss es un asistente de chat para modelos de lenguaje compatibles con la API de
-      OpenAI (por ejemplo, NVIDIA NIM), hecho por estudiantes de CECyTE como servicio social.
+      OpenAI (por ejemplo, NVIDIA NIM).
     </p>
     <p>Incluye:</p>
     <ul>
       <li>una interfaz gráfica y otra de terminal, con las mismas conversaciones;</li>
       <li>búsqueda web con fuentes;</li>
-      <li>un bot de Telegram que corre como servicio del usuario.</li>
+      <li>Moss Code, un modo de programación con permisos.</li>
     </ul>
   </description>
   <launchable type="desktop-id">io.github.ricky182771.moss.desktop</launchable>

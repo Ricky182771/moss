@@ -190,7 +190,6 @@ std::string unknown_provider_message(std::string_view word) {
 
 ParsedCommand parse_command(std::string_view input, const EndpointLookup& is_endpoint,
                             CommandMode mode) {
-    // Recortar espacios al inicio y al final.
     while (!input.empty() && std::isspace(static_cast<unsigned char>(input.front()))) {
         input.remove_prefix(1);
     }
@@ -211,7 +210,6 @@ ParsedCommand parse_command(std::string_view input, const EndpointLookup& is_end
         return *std::move(command);
     }
 
-    // Verificar si empieza con "/buscar".
     if (input.size() < kSearchCommand.size() ||
         input.substr(0, kSearchCommand.size()) != kSearchCommand) {
         return {ParsedCommand::Type::Normal, std::string{input}, std::nullopt, "", std::nullopt, std::nullopt};
@@ -224,14 +222,11 @@ ParsedCommand parse_command(std::string_view input, const EndpointLookup& is_end
 
     // Debe haber un espacio (o un salto de línea) después de "/buscar".
     if (!is_space(input[kSearchCommand.size()])) {
-        // Es algo como "/buscarx", no es el comando.
         return {ParsedCommand::Type::Normal, std::string{input}, std::nullopt, "", std::nullopt, std::nullopt};
     }
 
-    // Extraer la consulta (todo después de "/buscar ").
     std::string_view query = input.substr(kSearchCommand.size() + 1);
 
-    // Recortar espacios de la consulta.
     while (!query.empty() && std::isspace(static_cast<unsigned char>(query.front()))) {
         query.remove_prefix(1);
     }

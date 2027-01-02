@@ -42,7 +42,7 @@ No abras moss-rpc.exe: moss-gui.exe lo usa por detrás.
   pasar a un solo programa: con esa protección encendida, Moss no abre.
 
 
-3. EN LA ESCUELA: MODO PORTABLE
+3. EN UNA MEMORIA USB: MODO PORTABLE
 -------------------------------
 
 Si la computadora borra todo al reiniciar, o si quieres llevar Moss en una

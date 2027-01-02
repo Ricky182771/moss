@@ -32,8 +32,7 @@ struct ParsedSpans {
 
 /// parse() con los rangos de texto de cada bloque de primer nivel. No lanza
 /// excepciones.
-[[nodiscard]] ParsedSpans parse_with_spans(std::string_view markdown,
-                                           const ParseOptions& options = {});
+[[nodiscard]] ParsedSpans parse_with_spans(std::string_view markdown);
 
 } // namespace chatbot::md::detail
 

@@ -21,33 +21,6 @@ Future<void> confirmDelete(
   action: delete,
 );
 
-/// Una pregunta s/n (las del servidor con `-32008`, "¿Reiniciar ahora?"):
-/// true con Sí, false con No y null con Esc o el clic afuera, que cancelan
-/// (como `yes_no_answer` en la TUI). El foco empieza en No, la opción segura.
-Future<bool?> askYesNo(
-  BuildContext context, {
-  required String question,
-  String? detail,
-}) async {
-  final motion = Motion.of(context);
-  return showGeneralDialog<bool>(
-    context: context,
-    barrierDismissible: true,
-    barrierLabel: Strings.cancel,
-    barrierColor: context.colors.scrim,
-    transitionDuration: motion.menuOpen,
-    transitionBuilder: _transition,
-    pageBuilder: (context, _, _) => _ConfirmDialog(
-      question: question,
-      detail: detail,
-      cancelLabel: Strings.no,
-      confirmLabel: Strings.yes,
-      cancelResult: false,
-      action: () async => null,
-    ),
-  );
-}
-
 Widget _transition(
   BuildContext context,
   Animation<double> anim,
@@ -100,16 +73,12 @@ class _ConfirmDialog extends StatefulWidget {
   final String cancelLabel;
   final String confirmLabel;
   final Future<String?> Function() action;
-
-  /// Lo que devuelve el botón de cancelar (null: igual que Esc).
-  final bool? cancelResult;
   const _ConfirmDialog({
     required this.question,
     required this.detail,
     required this.cancelLabel,
     required this.confirmLabel,
     required this.action,
-    this.cancelResult,
   });
 
   @override
@@ -208,8 +177,7 @@ class _ConfirmDialogState extends State<_ConfirmDialog> {
                       children: [
                         Pressable(
                           focusNode: _cancel,
-                          onPressed: () =>
-                              Navigator.of(context).pop(widget.cancelResult),
+                          onPressed: () => Navigator.of(context).pop(),
                           minHeight: 40,
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Center(

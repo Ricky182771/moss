@@ -635,7 +635,7 @@ TEST_CASE("ConversationStore: mensajes que no alternan usuario → asistente hac
     CHECK(good.conversation->messages.size() == 4);
 }
 
-// Pensamiento (M3): llave opcional "reasoning" en las respuestas del asistente.
+// Pensamiento: llave opcional "reasoning" en las respuestas del asistente.
 
 TEST_CASE("ConversationStore: el pensamiento se guarda y vuelve; sin él no hay llave",
           "[almacen][pensamiento]") {

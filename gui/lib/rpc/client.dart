@@ -9,7 +9,7 @@ import 'errors.dart';
 
 /// La versión de `pubspec.yaml` (una prueba vigila que coincidan).
 const kClientVersion = '1.0.0';
-const kProtocolVersion = 1;
+const kProtocolVersion = 2;
 
 // Tiempos de espera del proceso, no animaciones: no van en motion.dart.
 

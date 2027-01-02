@@ -164,7 +164,6 @@ std::string format_search_context(const SearchResponse& response,
         context += "\n\n";
     }
 
-    // Cierre.
     context += "</resultados id=\"";
     context += nonce;
     context += "\">\n";

@@ -318,12 +318,13 @@ TEST_CASE("moss code -p: las keys guardadas y las del entorno llegan tapadas al 
     const Layout layout;
     write_file(layout.project / "secretos.txt",
                "tavily tvly-GUARDADA-1\ntelegram 123456:TOKEN-GUARDADO\nproveedor otra-key-9\n"
-               "busqueda del entorno ENV-BUSQUEDA\ntoken del entorno ENV-TELEGRAM\n"
+               "busqueda del entorno ENV-BUSQUEDA\nkey del bot nvapi-DEL-BOT-9\n"
                "modelo " + chatbot_test::test_config().api_key + "\npublico visible\n");
     const fs::path credentials = layout.config_dir / "credentials.json";
     write_file(credentials,
                R"({"version":1,"keys":{"search:tavily":"tvly-GUARDADA-1","telegram":)"
-               R"("123456:TOKEN-GUARDADO","custom:x":"otra-key-9","vacia":""}})");
+               R"("123456:TOKEN-GUARDADO","telegram:api_key":"nvapi-DEL-BOT-9",)"
+               R"("custom:x":"otra-key-9","vacia":""}})");
 #ifndef _WIN32
     fs::permissions(credentials, fs::perms::owner_read | fs::perms::owner_write);
 #endif
@@ -340,14 +341,13 @@ TEST_CASE("moss code -p: las keys guardadas y las del entorno llegan tapadas al 
     };
     const Outcome result = run(layout, prompt_in(layout), recording, chatbot_test::test_config(),
                                [] { return false; }, [](CodeEnvironment& environment) {
-                                   environment.env_secrets = {"ENV-BUSQUEDA", "", "ENV-TELEGRAM",
-                                                              "ENV-BUSQUEDA"};
+                                   environment.env_secrets = {"ENV-BUSQUEDA", "", "ENV-BUSQUEDA"};
                                });
     CHECK(result.code == 0);
     REQUIRE(bodies.size() == 2);
     // La segunda petición lleva el resultado de read, con lo secreto tapado y lo demás intacto.
     CHECK(bodies[1].find("publico visible") != std::string::npos);
-    for (const std::string& secret : std::vector<std::string>{"tvly-GUARDADA-1", "123456:TOKEN-GUARDADO", "otra-key-9", "ENV-BUSQUEDA", "ENV-TELEGRAM",
+    for (const std::string& secret : std::vector<std::string>{"tvly-GUARDADA-1", "123456:TOKEN-GUARDADO", "otra-key-9", "nvapi-DEL-BOT-9", "ENV-BUSQUEDA",
           chatbot_test::test_config().api_key}) {
         INFO(secret.size());
         CHECK(bodies[1].find(secret) == std::string::npos);

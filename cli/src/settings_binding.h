@@ -40,8 +40,8 @@ struct SettingsContext {
                                                   const SettingsContext& context);
 
 /// Lo demás de settings: la carpeta portable, los ajustes del modelo, borrar
-/// un endpoint y el sistema para "Addons" (con post).
-void bind_settings(SettingsScreen& settings, const SettingsContext& context, Session::Post post);
+/// un endpoint.
+void bind_settings(SettingsScreen& settings, const SettingsContext& context);
 
 /// F2 o "⚙ Configuración": abre con lo vigente de la sesión y un aviso
 /// opcional; si ya estaba abierta, solo le da el foco. El aviso para la línea

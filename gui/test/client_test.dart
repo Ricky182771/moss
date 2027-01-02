@@ -10,7 +10,7 @@ void main() {
     final r = await server.client().initialize();
     expect(r['conversation'], 'c1');
     expect(server.requests.first['params'], {
-      'protocol_version': 1,
+      'protocol_version': 2,
       'client': {'name': 'moss-gui', 'version': kClientVersion},
     });
   });
@@ -19,7 +19,7 @@ void main() {
     final server = FakeServer(
       handlers: {
         'initialize': (_) =>
-            throw const FakeError(-32010, 'ProtocolMismatch', {'server': 2}),
+            throw const FakeError(-32010, 'ProtocolMismatch', {'server': 1}),
       },
     );
     expect(
@@ -30,7 +30,7 @@ void main() {
 
   test('otra versión en el resultado', () async {
     final server = FakeServer(
-      handlers: {'initialize': (_) => FakeServer.initializeResult(protocol: 2)},
+      handlers: {'initialize': (_) => FakeServer.initializeResult(protocol: 1)},
     );
     expect(
       server.client().initialize(),

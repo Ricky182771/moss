@@ -237,7 +237,7 @@ HttpResponse CurlTransport::perform(const HttpRequest& request, const StreamCall
     // cacert.pem. La verificación TLS sigue siempre activa (sección 8); en
     // Linux no cambia nada. REVOKE_BEST_EFFORT: Schannel revisa si el
     // certificado fue revocado y, sin esto, falla toda petición en redes que
-    // bloquean los servidores de revocación (CRL/OCSP), como algunas escolares;
+    // bloquean los servidores de revocación (CRL/OCSP), como algunas con filtros;
     // así lo revisa cuando puede y la cadena se sigue verificando siempre.
     if (current_os() == Os::Windows) {
         set(CURLOPT_SSL_OPTIONS,

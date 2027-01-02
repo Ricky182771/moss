@@ -13,8 +13,7 @@
 #include <string_view>
 #include <vector>
 
-/// Programas externos. Los usan cli/ (el portapapeles: wl-copy, xclip…;
-/// systemctl, loginctl, journalctl y moss-telegram --config-version) y
+/// Programas externos. Los usan cli/ (el portapapeles: wl-copy, xclip…) y
 /// chatbot_code (git y rg). Sin shell: posix_spawnp con los argumentos tal
 /// cual; run_command, además, aísla al hijo en su sesión para los comandos de
 /// Moss Code. CMake compila child_process_posix.cpp o child_process_windows.cpp
@@ -137,14 +136,6 @@ void without_abstract_sockets(const std::function<void(bool scoped)>& work);
 
 /// Un archivo normal (no carpeta) que se puede ejecutar. En Windows, false.
 [[nodiscard]] bool is_executable_file(const std::string& path);
-
-/// Reemplaza este proceso por path con argv (execv, sin shell ni PATH). Solo
-/// regresa si falla, con el motivo. En Windows, siempre falla.
-[[nodiscard]] std::string exec_program(const std::string& path,
-                                       const std::vector<std::string>& argv);
-
-/// El UID numérico de este proceso (getuid). En Windows, nullopt.
-[[nodiscard]] std::optional<unsigned long> current_user_id();
 
 /// La ruta del primer archivo ejecutable con ese nombre en las carpetas de
 /// PATH, o nullopt. Solo usa las carpetas absolutas: salta las vacías y las

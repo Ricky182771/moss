@@ -232,8 +232,8 @@ TEST_CASE("Errores de JSON-RPC", "[rpc]") {
         {RpcError::InternalError, -32603},    {RpcError::RequestCancelled, -32800},
         {RpcError::NotInitialized, -32001},   {RpcError::UnknownConversation, -32003},
         {RpcError::NotConfigured, -32004},    {RpcError::ValidationFailed, -32005},
-        {RpcError::Unsupported, -32006},      {RpcError::StorageError, -32007},
-        {RpcError::ConfirmationRequired, -32008}, {RpcError::ProtocolMismatch, -32010},
+        {RpcError::StorageError, -32007},
+        {RpcError::ProtocolMismatch, -32010},
         {RpcError::StartupFailed, -32011}};
     for (const auto& [code, number] : codes) {
         const Json error = chatbot::rpc::error_object(code);
@@ -266,24 +266,16 @@ TEST_CASE("check_params", "[rpc]") {
 
 TEST_CASE("CHAT_DEBUG_RPC tapa los secretos a cualquier profundidad", "[rpc]") {
     const Json message = Json::parse(R"({"params":{"draft":{"api_key":"nvapi-secreta",
-        "model":"m"},"list":[{"token":"123:ABC"},{"model_key":"k1","search_key":"k2"}],
+        "model":"m"},"list":[{"api_key":"k1"},{"api_key":"k2"}],
         "text":"api_key no es una llave aquí"}})");
     const Json redacted = chatbot::rpc::redact_secrets(message);
     const std::string text = redacted.dump();
-    for (const char* secret : {"nvapi-secreta", "123:ABC", "\"k1\"", "\"k2\""}) {
+    for (const char* secret : {"nvapi-secreta", "\"k1\"", "\"k2\""}) {
         CHECK(text.find(secret) == std::string::npos);
     }
     CHECK(redacted["params"]["draft"]["api_key"] == chatbot::rpc::kRedacted);
     CHECK(redacted["params"]["draft"]["model"] == "m");
     CHECK(redacted["params"]["text"] == "api_key no es una llave aquí");
-    // addons.telegram.save: los secretos y el código, dentro de form.fields.
-    const Json save = chatbot::rpc::redact_secrets(Json::parse(
-        R"({"params":{"form":{"fields":{"token":"123:ABC","invite_code":"codigo-secreto",)"
-        R"("model":"m"}}}})"));
-    CHECK(save["params"]["form"]["fields"]["token"] == chatbot::rpc::kRedacted);
-    CHECK(save["params"]["form"]["fields"]["invite_code"] == chatbot::rpc::kRedacted);
-    CHECK(save["params"]["form"]["fields"]["model"] == "m");
-
     // El archivo: entra tapado; lo que no es JSON solo con su tamaño.
     const chatbot_test::ScopedTempDir dir;
     const std::string path = (dir.path() / "rpc.log").string();
@@ -291,12 +283,12 @@ TEST_CASE("CHAT_DEBUG_RPC tapa los secretos a cualquier profundidad", "[rpc]") {
         chatbot::rpc::DebugLog log{path};
         log.incoming(message.dump());
         log.incoming("{\"api_key\": \"nvapi-rota");
-        log.outgoing(Json{{"result", {{"token", "123:ABC"}}}});
+        log.outgoing(Json{{"result", {{"api_key", "123:ABC"}}}});
     }
     std::ifstream file{path};
     const std::string written{std::istreambuf_iterator<char>{file}, {}};
     CHECK(written.find("nvapi") == std::string::npos);
     CHECK(written.find("123:ABC") == std::string::npos);
     CHECK(written.find("→ (no es JSON, 23 bytes)") != std::string::npos);
-    CHECK(written.find("← {\"result\":{\"token\":\"•••\"}}") != std::string::npos);
+    CHECK(written.find("← {\"result\":{\"api_key\":\"•••\"}}") != std::string::npos);
 }

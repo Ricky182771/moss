@@ -1,4 +1,4 @@
-# Guía: 19. Moss Code, uso (C5)
+# Guía: 19. Moss Code, uso
 > Las reglas resumidas están en [AGENTS.md](../AGENTS.md). El diseño completo está en [18-moss-code.md](18-moss-code.md).
 
 Moss Code es el modo agente de programación de Moss: el modelo explora un proyecto con herramientas, edita y crea archivos, corre comandos (solo en Linux) para compilar y probar, y te responde. **Nada se escribe ni se ejecuta sin que lo apruebes**, salvo que tú elijas otro modo o una regla. Se usa con pantalla (`moss code`) o sin ella (`-p`).

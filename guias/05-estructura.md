@@ -1,234 +1,117 @@
 # Guía: 5. Estructura de directorios
 > Las reglas resumidas están en [AGENTS.md](../AGENTS.md).
+
+Qué va en cada lado y por qué. Qué hace cada archivo lo dice su encabezado.
+
 ## 5. Estructura de directorios
 
-```
+```text
 moss/
-├── AGENTS.md
-├── CMakeLists.txt
-├── CMakePresets.json
-├── .gitignore
-├── .gitattributes           # saltos de línea: LF; *.ans sin conversión; *.cmd/*.bat CRLF
-├── .github/workflows/ci.yml  # CI: GCC (dev, asan, tsan, release), Clang (dev, release), todos
-│                            # con el addon; GCC dev sin addons (-DCHATBOT_BUILD_TELEGRAM=OFF)
-│                            # y Windows con MSYS2 UCRT64 (dev, release)
-├── cmake/windows/           # chatbot.manifest (UTF-8) y manifest.rc: chatbot_windows_manifest
-├── cmake/patches/           # ftxui-7.0.3-drain-input.patch: el #1351 de upstream (temporal, sección 4)
-├── cmake/apply_patch.cmake  # PATCH_COMMAND de FetchContent: git apply, sin fallar si ya está aplicado
-├── cmake/dependency_rules.cmake # chatbot_forbid_ui_dependencies: core, markdown, addon_settings y
-│                            # addons sin cli/ ni FTXUI; chatbot_forbid_addon_dependencies: core,
-│                            # markdown y cli/ sin addons (salvo chatbot::addon_settings)
-├── core/
-│   ├── CMakeLists.txt
-│   ├── include/moss/     # headers públicos (web_search.h, tavily_search.h: búsqueda web;
-│   │                        # search_context.h: nonce del bloque, fechas y kNoSearchResults;
-│   │                        # system_prompt.h: instrucciones predeterminadas, validación y resolución;
-│   │                        # trimmed_completion.h: complete_trimmed (recorte + reintento por contexto);
-│   │                        # utf8.h: decodificador UTF-8 mínimo que también usan cli/ y addons/;
-│   │                        # providers.h: tabla de proveedores y reglas de los endpoints
-│   │                        # (ids, nombres, make_endpoint_id), que también usan cli/ y addons/;
-│   │                        # platform.h: capa de plataforma; platform_windows.h:
-│   │                        # UTF-8 <-> UTF-16 y FormatMessageW, solo para .cpp de Windows)
-│   └── src/                 # platform_posix.cpp o platform_windows.cpp (CMake elige uno)
-│                            # y platform_common.cpp (funciones puras); redirect.h/.cpp:
-│                            # mensaje y base sugerida de las respuestas 3xx
-├── tools/                   # smoke.cpp: programa desechable para probar el núcleo;
-│                            # md_preview.cpp: vista previa del render de markdown
-│                            # (--theme, --background, --symbols)
-│                            # check_glyphs.ps1: qué símbolos tienen Consolas y Lucida Console
-│                            # package-windows.sh: arma moss-<versión>-windows-x64.zip (MSYS2 UCRT64)
-│   └── windows-dist/        # LEEME.txt y moss.portable.ejemplo, que van en el ZIP
-├── markdown/                # chatbot::markdown (namespace chatbot::md), sin FTXUI
-│   ├── CMakeLists.txt       # md4c por FetchContent y chatbot_markdown
-│   ├── include/moss/markdown/
-│   │   ├── markdown.h       # markdown → árbol propio con md4c (parse, ParseOptions), sanitize, decode_entity
-│   │   └── source_blocks.h  # bloques de primer nivel con su rango en bytes y su cerca
-│   └── src/                 # markdown.cpp (Builder, que también anota los rangos de texto),
-│                            # parse_spans.h (interno) y source_blocks.cpp
-├── addons/
-│   ├── settings/            # chatbot::addon_settings: reglas de la configuración de los addons,
-│   │                        # que comparten la app (F2) y los bots; siempre se compila (también
-│   │                        # con los addons apagados y en Windows), sin red, FTXUI ni hilos
-│   │   ├── include/moss/addon_settings/ # limits.h (rangos y un validador por campo),
-│   │   │                    # token.h (plausible_token, generate_invite_code), time_zone.h
-│   │   │                    # (day_in_zone), invited.h (invitados.json bajo flock),
-│   │   │                    # registry.h (AddonInfo, known_addons), telegram_section.h
-│   │   │                    # (la sección addons.telegram), secrets.h (llaves y orden de
-│   │   │                    # búsqueda), bot_model.h (modelo y key con load_config), paths.h
-│   │   │                    # (carpeta de datos y ruta de la unidad), systemd_unit.h
-│   │   ├── src/             # invited_posix/_windows.cpp, random_bytes_posix/_windows.cpp y
-│   │   │                    # zone_database_tzdb/_none.cpp: CMake elige uno
-│   │   └── tests/           # chatbot_addon_settings_tests
-│   ├── CMakeLists.txt       # solo si algún addon está encendido: common/, telegram/ y la
-│   │                        # revisión de dependencias de cada addon
-│   ├── common/              # chatbot::bot: capa común de los bots, sin red ni plataforma
-│   │   ├── include/moss/bot/ # types.h (IDs, ReplyId, IncomingMessage, MessageLimit, Clock, Log),
-│   │   │                    # outbox.h (Outbox, Draft), config.h (BotConfig, ValidBotConfig),
-│   │   │                    # commands.h, access.h, sessions.h (Session, SessionStore,
-│   │   │                    # DailyCounter), split.h (split_markdown, StreamingReply),
-│   │   │                    # replies.h (textos y errores al usuario), bot.h (Bot, Runtime)
-│   │   ├── src/
-│   │   └── tests/           # chatbot_bot_tests (bot_harness.hpp: Outbox con vista previa,
-│   │                        # reloj, registro y transportes falsos; usa los helpers de tests/)
-│   └── telegram/            # chatbot::telegram y los ejecutables (solo con CHATBOT_BUILD_TELEGRAM)
-│       ├── include/moss/telegram/ # api.h (BotApi, plausible_token), rich_markdown.h
-│       │                    # (to_rich_markdown, rich_block_count, topes), outbox.h
-│       │                    # (TelegramOutbox), poller.h (Poller), settings.h (configuración
-│       │                    # central y códigos de salida), startup.h (getMe, comandos,
-│       │                    # exit_code_for, prepare_data_dir, reload_settings), log.h
-│       ├── src/             # lo de arriba, main.cpp (moss-telegram) y probe.cpp
-│       │                    # (moss-telegram-probe: sonda manual, como tools/smoke);
-│       │                    # integer.h/.cpp (interno): telegram_integer, los enteros de los updates;
-│       │                    # signal_watcher.h/.cpp (interno): SIGINT/SIGTERM/SIGHUP y el hilo de recarga
-│       └── tests/           # chatbot_telegram_tests (telegram_harness.hpp: Telegram falso
-│                            # que anota cada método o bloquea uno; usa el arnés de common/tests)
-├── rpc/                     # moss-rpc (sin FTXUI ni addons; solo chatbot_cli_lib)
-│   ├── CMakeLists.txt       # chatbot_rpc_lib, ejecutable moss-rpc (CHATBOT_VERSION) y tests/
-│   ├── PROTOCOL.md          # el protocolo, con lo implementado y lo que falta
-│   ├── src/                 # main.cpp (arranque, hilos, cola y stdio; lo mínimo),
-│   │                        # dispatcher.h/.cpp (peticiones → Session → respuestas y eventos;
-│   │                        # sin hilos, stdio ni reloj real), protocol.h/.cpp (Json =
-│   │                        # ordered_json, códigos de error, codificar Entry/ChatError,
-│   │                        # check_params), entry_diff.h/.cpp (diff_entries), line_reader.h/.cpp
-│   │                        # (líneas con tope de 1 MiB), debug_log.h/.cpp (CHAT_DEBUG_RPC),
-│   │                        # protocol_stdio.h con stdio_posix.cpp o stdio_windows.cpp (CMake elige)
-│   └── tests/               # chatbot_rpc_tests: puras, Dispatcher con session_fakes.hpp y,
-│                            # solo POSIX, el ejecutable real con pipes (test_rpc_process.cpp)
-├── process/                 # chatbot::process (chatbot_process): programas externos sin shell, y los comandos de Moss Code; solo depende del núcleo
-│   ├── CMakeLists.txt       # CMake elige child_process_posix/windows.cpp y command_linux.cpp o command_none.cpp
-│   ├── include/chatbot/child_process.h # run_process (salida con tope de 1 MiB, cancelación), find_in_path y
-│   │                        # run_command (solo Linux: su propia sesión, salida en vivo, mata lo que deje vivo)
-│   └── src/                 # child_process_posix.cpp (posix_spawnp, sin shell) y
-│                            # child_process_windows.cpp (lo mínimo para compilar: no lanza nada)
-├── code/                    # chatbot::code (chatbot_code, namespace chatbot::code): el motor de Moss Code
-│   │                        # (guias/18-moss-code.md), sin terminal; solo con CHATBOT_BUILD_CODE (ON)
-│   ├── CMakeLists.txt       # embebe src/system_prompt.md; project_root_posix/windows.cpp (CMake elige)
-│   ├── include/chatbot/code/ # project_root.h (ProjectRoot: resolve, walk, read_file y write_file, la única que escribe), tool.h (Tool,
-│   │                        # ToolResult, ProcessLauncher), system_prompt.h, code_session.h
-│   │                        # (CodeSession, TurnOutcome, PendingApproval), permissions.h (modos, reglas y confianza),
-│   │                        # diff.h, undo.h (UndoLog), code_limits.h (CodeLimits), sandbox.h (SandboxSettings, Isolation),
-│   │                        # session_record.h (el registro y la vista), session_store.h (SessionStore y SessionSaver), context_usage.h
-│   ├── src/                 # output_cap.h (interno), read/glob/grep/todo_write/exit_plan_tool.cpp, change_tools.cpp (edit y write), permission_settings.cpp, agent_loop (interno: el ciclo del agente), compaction (interno: qué se poda y el resumen),
-│   │                        # tool_registry, tool_schema, glob_match, system_prompt.md; comandos: shell_command (el analizador, puro: qué se
-│   │                        # entiende, qué siempre pregunta y las reglas bash), bash_tool.cpp, command_runner (entorno, salida y resultado)
-│   │                        # y sandbox.cpp/sandbox_mounts.h (qué se monta y los argumentos de bwrap)
-│   └── tests/               # chatbot_code_tests
-├── cli/
-│   ├── CMakeLists.txt       # FTXUI, chatbot_cli_lib, chatbot_cli_ui y ejecutable moss
-│   └── src/
-│       ├── addon_launcher.h/.cpp      # línea de comandos: --help, --version, moss <addon> con exec (sin FTXUI)
-│       ├── service_control.h/.cpp     # systemctl --user, loginctl, journalctl; ServiceWorker (sin FTXUI)
-│       ├── addon_form.h/.cpp          # lógica de F2 → Addons: errores, sección, credenciales, estado (sin FTXUI)
-│       ├── telegram_addon.h/.cpp      # TelegramAddon: leer, revisar y guardar la sección, invitados y servicio; AddonsEnvironment (sin FTXUI; F2 y moss-rpc)
-│       ├── addons_panel.h/.cpp        # F2 → Addons: dibujo, foco y preguntas sobre TelegramAddon (ejecutable moss y chatbot_ui_tests, ftxui::component)
-│       ├── conversation.h/.cpp        # lógica de la conversación (sin FTXUI ni hilos)
-│       ├── conversation_store.h/.cpp  # archivos de conversación (sin FTXUI)
-│       ├── conversation_list.h/.cpp   # lógica de la lista de conversaciones (sin FTXUI)
-│       ├── yes_no.h                   # yes_no_answer: la regla de toda pregunta (s/n), y yes_no_question (sin FTXUI)
-│       ├── approval_keys.h            # approval_key y ApprovalGuard: las teclas de las preguntas del modo código (sin FTXUI)
-│       ├── sidebar.h/.cpp             # barra de conversaciones: grupos por fecha, navegación (sin FTXUI)
-│       ├── request_runner.h/.cpp      # hilo de trabajo de la petición (sin FTXUI)
-│       ├── session.h/.cpp             # Session: la lógica de la app sin FTXUI (estado, enviar, comandos, conversaciones, F2, /model: switch_model, provider_choices, delete_endpoint)
-│       ├── app_startup.h/.cpp         # arranque común de la TUI y moss-rpc: load_startup_config, app_session_environment, addons_environment, sibling_chatbot_path, report_startup_error (sin FTXUI)
-│       ├── provider_settings.h/.cpp   # lógica del formulario "Proveedor de IA": tabla, endpoints y "Agregar endpoint…" (sin FTXUI)
-│       ├── models_loader.h/.cpp       # hilo de trabajo de GET /models (sin FTXUI)
-│       ├── code_command.h/.cpp        # moss code -p: el modo código sin pantalla (sin FTXUI); code_command_stub.cpp lo reemplaza con CHATBOT_BUILD_CODE=OFF (sale con 69)
-│       ├── code_mode.h/.cpp           # CodeMode: la lógica de la pantalla de Moss Code (entradas, tareas, estado, título, preguntas, modos, /permisos y /deshacer) y el arranque que comparte con -p; solo con CHATBOT_BUILD_CODE (sin FTXUI)
-│       ├── task_list.h                # TaskState y TaskItem de la lista de tareas, y tasks_for_new_turn (sin FTXUI)
-│       ├── interrupt.h                # Ctrl+C del modo código; interrupt_posix.cpp o interrupt_windows.cpp (CMake elige)
-│       ├── command_parser.h/.cpp      # reconoce /buscar, /copiar, /guardar, /exportar y /model (sin FTXUI)
-│       ├── commands.h/.cpp            # registro de comandos (kCommands) y su disponibilidad (sin FTXUI)
-│       ├── command_menu.h/.cpp        # estado del menú de comandos: filtro, cursor, Tab/Enter/Esc (sin FTXUI)
-│       ├── model_picker.h/.cpp        # selector de /model: pasos proveedor y modelo, filtro, cursor, ventana, su ModelsLoader (sin FTXUI)
-│       ├── code_blocks.h/.cpp         # numeración de los bloques de código: collect_code_blocks, CodeBlockIndex (sin FTXUI)
-│       ├── clipboard.h/.cpp           # portapapeles: selección del método, OSC 52, to_crlf (sin FTXUI)
-│       ├── clipboard_posix.cpp        # lanzador de programas (posix_spawnp) y PATH; solo POSIX
-│       ├── clipboard_windows.cpp      # portapapeles de Windows (Win32, CF_UNICODETEXT): copiar y leer; solo Windows
-│       ├── paste.h/.cpp               # pegado: sanitize_paste, destino (PasteTarget), BracketedPaste (sin FTXUI)
-│       ├── input_edit.h/.cpp          # caja de varias líneas: \ + Enter, tope del alto, placeholder (sin FTXUI)
-│       ├── text_edit.h/.cpp           # modelo de los campos de varias líneas: glifos, filas, cursor, vista (chatbot_cli_ui: usa string_width)
-│       ├── text_area.h/.cpp           # componente TextArea con ajuste de línea (ejecutable moss y chatbot_ui_tests, ftxui::component)
-│       ├── terminal_reply.h/.cpp      # respuestas de la terminal (DCS, DA) que FTXUI no entiende: no son teclas (sin FTXUI)
-│       ├── key_log.h/.cpp             # registro de teclas de CHAT_DEBUG_KEYS: formato de cada línea, sin el texto de los caracteres (sin FTXUI)
-│       ├── downloads.h/.cpp           # carpeta de descargas, nombres, extensiones, escritura sin sobrescribir (sin FTXUI)
-│       ├── glyphs.h/.cpp              # símbolos: tabla de reemplazos, kept_glyphs, SymbolMode, detect_symbols (sin FTXUI)
-│       ├── conversation_export.h/.cpp # /exportar: conversación → Markdown (sin FTXUI)
-│       ├── block_actions.h/.cpp       # copiar, guardar y exportar → ActionResult, para comandos y botones (sin FTXUI)
-│       ├── search_settings.h/.cpp     # lógica del formulario "Búsqueda web" y kMissingSearchKey (sin FTXUI)
-│       ├── settings_screen.h/.cpp     # pantalla de configuración (ejecutable moss, ftxui::component)
-│       ├── markdown_view.h/.cpp       # árbol de markdown → ftxui::Element (chatbot_cli_ui; namespace chatbot::md)
-│       ├── history_view.h/.cpp        # entradas de la conversación, con caché (chatbot_cli_ui)
-│       ├── diff_view.h/.cpp           # render_diff: el cambio de un archivo en el modo código (chatbot_cli_ui)
-│       ├── task_list_view.h/.cpp      # lista de tareas del modo código, arriba de la caja (chatbot_cli_ui)
-│       ├── input_style.h/.cpp         # estilo de los campos de una línea de F2 (ftxui::Input), sin invertido (chatbot_cli_ui)
-│       ├── theme.h/.cpp               # tabla de temas, Palette, contraste WCAG (chatbot_cli_ui)
-│       ├── list_style.h/.cpp          # cursor, elegido, etiquetas y botones con foco (chatbot_cli_ui)
-│       ├── sidebar_view.h/.cpp        # dibujo de la barra de conversaciones (chatbot_cli_ui)
-│       ├── command_menu_view.h/.cpp   # dibujo del menú de comandos (chatbot_cli_ui)
-│       ├── model_picker_view.h/.cpp   # dibujo del selector de /model, en el lugar del menú de comandos (chatbot_cli_ui)
-│       ├── title_bar.h/.cpp           # barra de título con [Exportar] (opcional); la ayuda de teclas (TitleHelp) llega como dato (chatbot_cli_ui)
-│       ├── scroll.h/.cpp              # Scroll: posición del historial en pantalla (chatbot_cli_ui)
-│       ├── appearance_startup.h/.cpp  # load_startup_appearance: tema, fondo, símbolos y su aviso al arrancar (chatbot_cli_ui)
-│       ├── key_events.h/.cpp          # ftxui::Event → ListKey, PasteKey y KeyLogEvent (ejecutable moss, ftxui::component)
-│       ├── screen_input.h/.cpp        # de las dos pantallas: screen_post, ScreenControl (loop, Ctrl+C, Ctrl+Z), ScreenInput (pegado, registro de teclas), teclas de la caja, del historial y rueda (ejecutable moss y chatbot_ui_tests, ftxui::component)
-│       ├── prompt_menus.h/.cpp        # de las dos pantallas: menú de "/" y selector de /model sobre la caja, teclas y ratón (ejecutable moss, ftxui::component)
-│       ├── settings_binding.h/.cpp    # de las dos pantallas: SettingsScreen cableada contra una Session (guardados, open_settings) (ejecutable moss, ftxui::component)
-│       ├── code_screen.h/.cpp         # pantalla de Moss Code (moss code sin -p): CodeScreen sin la terminal y run_code_screen; solo con CHATBOT_BUILD_CODE (ejecutable moss y chatbot_ui_tests, ftxui::component)
-│       ├── command_mode.h             # CommandMode (chat, código, ambos) de cada comando de kCommands (sin FTXUI)
-│       ├── status_line.h/.cpp         # línea de estado: indicadores reservados, avisos recortados con …; zoned_status_line, la de tres zonas del modo código (chatbot_cli_ui)
-│       └── main.cpp             # interfaz FTXUI (ejecutable moss)
-└── tests/                   # chatbot_tests (sin FTXUI), chatbot_markdown_tests (solo
-    │                        # chatbot::markdown: test_markdown.cpp y test_source_blocks.cpp)
-    │                        # y chatbot_ui_tests (vista); include_rules.cmake: los #include
-    │                        # contra la dirección de las dependencias (cmake -P, siempre)
-    │                        # temp_dir.hpp, env_guard.hpp y posix_permissions.hpp: helpers
-    │                        # portables; session_fakes.hpp: Session sin red (test_session.cpp
-    │                        # y chatbot_rpc_tests); code_mode_fakes.hpp: CodeMode sin red
-    │                        # (test_code_mode.cpp y test_code_screen.cpp); test_platform.cpp: capa de plataforma;
-    │                        # test_glyphs.cpp: tabla, detección y recorrido de cli/src;
-    │                        # test_text_edit.cpp (modelo, propiedades, incremental = completa,
-    │                        # rendimiento) y test_text_area.cpp (componente): ajuste de línea;
-    │                        # symbols_check.hpp y test_symbols_view.cpp: vistas en Sencillos
-    │                        # addon_launcher.cmake: moss <addon> con el ejecutable real y un
-    │                        # addon falso (junto, PATH, portable, 69, 2); include_rules_check.cmake:
-    │                        # que include_rules falle con un #include prohibido
-    │                        # portable_startup.cmake: el ejecutable real en modo portable
-    │                        # (cmake -P; datos/ escribible y, solo POSIX, de solo lectura)
-    │                        # paste_probe.cpp (chatbot_paste_probe: App mínimo con BracketedPaste)
-    │                        # y test_paste_pty.cpp: 200 KB pegados y la salida de emergencia,
-    │                        # por una pty (solo POSIX)
-    └── data/                # markdown_muestra.md: muestra con todos los elementos
+├── core/        chatbot_core: HTTP, historial, configuración, errores. Headers públicos en include/chatbot/
+├── markdown/    chatbot_markdown: parseo con md4c, sanitize, bloques con su rango en bytes
+├── process/     chatbot_process: programas externos sin shell y, en Linux, los comandos de Moss Code
+├── code/        chatbot_code: el motor de Moss Code (18-moss-code.md)
+├── cli/         chatbot_cli_lib (sin FTXUI), chatbot_cli_ui (dibujo) y el ejecutable moss
+├── rpc/         chatbot_rpc_lib y el ejecutable moss-rpc; PROTOCOL.md
+├── gui/         la app de Flutter (16-gui.md)
+├── tests/       pruebas de core, markdown y cli; data/ trae las muestras
+├── tools/       paquetes, sonda, servidor falso, vista previa de markdown y pruebas a mano
+├── packaging/   nfpm, .desktop, ícono, metainfo y avisos de terceros
+└── cmake/       reglas de dependencias, parche de FTXUI y manifiesto de Windows
 ```
 
-- Biblioteca estática `chatbot_core`, namespace `moss`. Biblioteca estática `chatbot_markdown` (alias `chatbot::markdown`), namespace `chatbot::md`; las funciones de dibujo de `cli/` (`markdown_view.h`) también están en `chatbot::md`, para que el código de `chatbot::cli` siga escribiendo `md::X`.
-- `core/` no puede depender de FTXUI ni leer/escribir en la terminal (salvo `tools/`).
-- `chatbot::markdown` no depende de `core` ni de FTXUI; enlaza md4c en privado.
-- `chatbot_process` (`process/`) solo depende de `chatbot::core`. `chatbot_code` (`code/`) solo de `chatbot::core`, `chatbot::process` y nlohmann/json (privado): nunca FTXUI, `cli/` ni addons (lo revisan `chatbot_forbid_ui_dependencies` y `chatbot_forbid_addon_dependencies`). No calcula las carpetas de Moss: `cli/` se las pasa ya resueltas.
-- `chatbot_cli_lib` (biblioteca estática de `cli/`) solo depende de `chatbot::core`, `chatbot::markdown`, `chatbot::addon_settings`, `chatbot::process` y, si `CHATBOT_BUILD_CODE` está en ON, `chatbot::code` (y, en privado, de nlohmann/json), sin FTXUI, para poder probarla. CMake elige el `.cpp` de `moss code`: con Moss Code, el real; sin él, uno que sale con 69.
-- `chatbot_rpc_lib` (biblioteca estática de `rpc/`, todo menos `main.cpp`) y el ejecutable `moss-rpc` solo dependen de `chatbot_cli_lib` y nlohmann/json: nunca de FTXUI, de `chatbot_cli_ui` ni de los addons (lo revisan `chatbot_forbid_ui_dependencies`, con `chatbot_cli_lib` como única excepción, `chatbot_forbid_addon_dependencies` y `chatbot_include_rules`). Se compilan siempre, también en Windows y sin addons. **Lo que cambie el protocolo se documenta en `rpc/PROTOCOL.md` en el mismo PR** (su tabla de estado incluida).
-- `chatbot_cli_ui` (biblioteca estática de `cli/`) dibuja sin terminal: enlaza `chatbot_cli_lib`, `ftxui::dom` y `ftxui::screen`. La usan el ejecutable `moss`, `tools/md_preview` y `chatbot_ui_tests`. También lleva `text_edit` (el modelo de `TextArea`), que no dibuja pero mide con `ftxui::string_width` para coincidir siempre con el dibujo. El ejecutable `moss` y, como excepción autorizada, `chatbot_ui_tests` enlazan `ftxui::component`: las pruebas compilan `SettingsScreen` y `TextArea` para enviarles eventos reales y dibujar con `Screen`, sin abrir una terminal.
-- Conversaciones guardadas: una barra lateral a la izquierda (lógica en `Sidebar`, que reusa `ConversationList`; dibujo en `sidebar_view`). Ctrl+B la muestra u oculta, Ctrl+O le da el foco y Ctrl+N empieza una conversación nueva. Se muestra al arrancar con 100 columnas o más y su borde derecho es el divisor de `ResizableSplit`. Reemplaza a la lista de pantalla completa. Sus dos primeras filas son fijas: `+ Nueva` y `⚙ Configuración`. Menú por conversación (M1): `r` abre el campo de renombrar (`Sidebar::renaming`/`rename_text`; `main.cpp` lo edita con un `ftxui::Input` sin padre y le manda las teclas salvo Enter y Esc, que decide `Sidebar::handle`: Enter da `ListAction::Type::Rename` con el texto y el campo sigue abierto hasta que `Session::rename_conversation` lo acepta; el error va a la línea de estado), `e` da `Type::Export` (`Session::export_stored`, aviso largo en la línea de estado) y Supr sigue igual. El clic derecho (`Sidebar::open_menu`) agrega filas `SidebarRow::Kind::MenuItem` (Renombrar, Exportar, Borrar) debajo de la conversación, con ↑/↓, Enter, Esc y clic; Borrar es Supr (misma confirmación). Menú y campo se cierran cuando la barra pierde el foco (en su `Renderer`) y con `refresh` (el campo, solo si la conversación desapareció). No hay `⋯` al pasar el puntero: en la barra de 28 columnas le quitaría espacio al título. `Glyph::SearchMark` (`⌕`, respaldo `@`) va al final del título si `ConversationSummary::used_search` y el título conserva al menos 8 columnas; si no, se quita primero. Renombrar (`ConversationStore::rename` + `normalize_title`, que comparte `collapse_whitespace` con `make_title`) no cambia `updated_at`; exportar una guardada usa `export_conversation(StoredConversation, …)`, la misma que la abierta.
-- **Preguntas (s/n)** (`yes_no.h`): `¿Descartar los cambios?` y las de Addons en F2 y `¿Borrar «…»?` en la barra usan `yes_no_answer`: `s`/`S` sí, `n`/`N` no, Esc cancela y lo dice (`kDiscardCancelled`, `Question::cancelled`, `ListAction::Type::Cancelled` → `kDeleteCancelled`); lo demás se ignora (ratón, otras teclas, Enter y el `Event::Custom` de cada `post`). Con una abierta, `main.cpp` le da todo evento (`SettingsScreen::asking`, `Sidebar::confirmation`): ni F2 ni Ctrl+B/O/N la saltan. Antes, cualquier otra tecla contestaba "no" (en F2, también el `Event::Custom` que llega con la lista de modelos).
-- **Dos pantallas en `cli/`**: `main.cpp` (chat) y `code_screen.cpp` (`moss code`) comparten las piezas extraídas de `main.cpp` (`scroll.h`, `key_events.h`, `appearance_startup.h`, `screen_input.h`, `prompt_menus.h`, `settings_binding.h`). `CodeMode` (`code_mode.h`, sin FTXUI) es a la pantalla de código lo que `Session` al chat. Un `Entry` de herramienta (`EntryKind::Tool`) solo lo crea el modo código: el chat no lo produce, no se guarda y el RPC lo manda como aviso vacío.
-- **`Session`** (`session.h`, en `chatbot_cli_lib`): la lógica de la app que no depende de FTXUI. Guarda la `Config` vigente, el `ChatClient` y el `RequestRunner`, las instrucciones del sistema, el proveedor de `/buscar` (y si está buscando), el `ConversationStore`, la `Conversation` abierta (una sola), su `CodeBlockIndex` y `last_dropped`. `submit(texto)` hace lo de Enter y devuelve un `SubmitOutcome` (`Started`, `Ignored`, `Status` con el aviso para la línea de estado, `Done` con el resultado ya en el historial, `Copy` con el bloque: la interfaz copia con `real_clipboard()` y llama `report`; `OpenModelPicker` para `/model` sin modelo, con `picker_provider` si se escribió el proveedor: la interfaz abre su selector); `clear` dice si la caja se vacía, `command` lo que dio `parse_command`, `sent` el `SendResult` si el texto fue a `send` (distingue "respuesta en curso" de "caja vacía", que la TUI ignora igual) y `action` el `ActionResult` de `Done`, con `path`. `save_code_block(número, nombre)` y `export_to_downloads()` son `[Guardar]` y `[Exportar]` sin historial y también con una respuesta en curso: dan un `FileOutcome` (`Attempted` con el `ActionResult`, `Invalid` con el motivo, o `NoFolder`); `/guardar` y `/exportar` los usan por dentro y el RPC directo (los botones de la TUI siguen con `run_block_action`). `now()` es la hora del entorno (los grupos de `conversations.list`, con `group_for` de `sidebar.h`). `send(texto, búsqueda)` manda el texto sin interpretar comandos (con `búsqueda`, lo de `/buscar` con esa consulta) y da un `SendResult` (`Sent`, `NotConfigured`, `Busy`, `Empty`, `MissingSearchKey`); `submit` lo usa para el texto normal y `/buscar`, y el RPC directo. `new_conversation`, `open` y `remove` devuelven el error para la línea de estado; `provider_form`/`search_form` arman los formularios de F2 y `save_provider`, `save_system_prompt`, `save_model_params` y `save_search_key` guardan y aplican sin reiniciar, con sus avisos en el historial; con una respuesta en curso devuelven `kWaitOrCancel` sin escribir nada, y `save_provider` también corre `validate()` antes. `save_system_prompt_text(texto)` es `validate_system_prompt` + `system_prompt_to_store` (el predeterminado borra la llave) y `system_prompt_stored()` dice si la llave está en `config.json` (el `mode` del RPC). `/model` y `settings.provider.switch` usan `switch_model(proveedor, modelo)`: parte de `provider_form()`, hace `select_provider`/`set_model` y llama a `save_provider` (la misma validación, escritura de `config.json`, recarga y aviso de F2; nunca `credentials.json`), y da un `ModelSwitch` (`Switched`, `Unchanged`, `Invalid`, `Busy`, `Failed`) con el texto. `provider_choices()` da cada proveedor de `ProviderSettings::provider_list()` (la tabla y después los endpoints, sin la fila "Agregar endpoint…"; la misma lista de F2) con `endpoint`, `base_url`, `needs_key`, `current`, `key_saved` (hay key en `credentials.json`, sin cargarla en el resultado), `local`, `selectable` y `note` (`sin key`): la usan el selector de la TUI y `settings.provider.get`. `switch_model` acepta `custom:<id>` o el id solo de un endpoint; su aviso y el de `save_provider` salen de `provider_switched_notice(modelo, nombre)`. `delete_endpoint(id)` quita un endpoint de `config.json` y su key `custom:<id>` de `credentials.json` (no el que está en uso ni con una respuesta en curso) y da un `EndpointDeletion` (`Deleted`, `Invalid`, `Busy`, `Failed`); F2 lo llama con `SettingsScreen::set_on_delete_endpoint`. `setup_problem()` es lo que se muestra sin configuración: `Config::provider_error` (proveedor de `config.json` que no existe) o `kSetupNotice`. `provider_problem(id)` es el texto de error de `/model` para un proveedor y `models_config(id)` la `Config` para pedir sus modelos con su key guardada (el selector la pasa a su `ModelsLoader`). `gui_settings`/`save_gui_settings` leen y escriben `"gui"` sin interpretarla (un objeto de `kMaxGuiSettingsBytes` como máximo en JSON compacto, `gui_settings_problem`; `nullopt` borra la llave), también con una respuesta en curso. Al terminar una respuesta llama `OnFinished(Finished)` (vía `post`), ya con el par guardado: `restored` (el texto para regresar a la caja, o `nullopt` si el par terminó bien; `main.cpp` lo regresa solo si la caja está vacía), `error` (una respuesta sin texto es `BadResponse` con `kEmptyAnswer`, o con `kOutOfTokensThinking` si trajo pensamiento y `finish_reason` fue `length`: `Conversation::empty_answer_error`, el mismo de la entrada de error), `finish_reason`, `dropped` y `saved` (`save_conversation` da `true`; con él `main.cpp` refresca la barra). `startup_warnings()` da los avisos de arranque uno por uno (`startup_warning()`, juntos) y `has_search_key()` si hay key de búsqueda. Todo lo del mundo llega en `SessionEnvironment` (rutas, `EnvLookup`, fábricas del cliente y de la búsqueda, reloj, carpeta de descargas, `home`): no lee el entorno por su cuenta. El real lo arma `app_session_environment()` (`app_startup.h`), y `load_startup_config()` hace el modo portable y `load_config` con `allow_missing_key_and_model`; los usan `main.cpp` y `moss-rpc`, así las dos interfaces arrancan igual (la TUI sin terminal sigue saliendo con 1 y el error por stderr). Se usa solo desde el hilo de la interfaz. En `main.cpp` se declara después de `screen` (recibe su `post` en el constructor) y se destruye antes: el runner cancela y hace join; lo que encole durante el join nunca corre: después de `Loop()` FTXUI no ejecuta tareas (`App::Internal::PostMain` → `App::Internal::Uninstall` puede correr algunas todavía dentro de `Loop()`, con todo vivo), y `App::~App` y `TaskRunner::~TaskRunner` solo descartan la cola. Se quedan en `main.cpp` FTXUI, la apariencia, `flash`, el menú de comandos, el pegado, el portapapeles, los botones de los bloques y `[Exportar]`, `ModelsLoader`, `SettingsScreen`, F2 → Addons y el arranque. **Lo nuevo que no dependa de FTXUI va en `Session`, no en `main.cpp`.**
-- Configuración: F2 o la fila `⚙ Configuración` abren `SettingsScreen` en lugar de la conversación (no con una respuesta en curso). La tabla de proveedores está solo en `core/src/providers.cpp` (`chatbot/providers.h`, porque `load_config` y el bot de Telegram también la necesitan); el estado del formulario, en `ProviderSettings` (campos bloqueados por `CHAT_*`, key enmascarada con `mask_key`: nunca más de 4 caracteres); `GET /models` corre en `ModelsLoader` (un hilo y un `CancelToken` por petición; cerrar la pantalla o pedir otra lista cancela la anterior sin esperarla, y el destructor une los hilos). Guardar escribe `credentials.json` y `config.json`, vuelve a cargar la configuración y reconstruye `ChatClient` y `RequestRunner`. Si al arrancar solo falta la key o el modelo y hay terminal, la app abre la configuración (`ConfigOptions::allow_missing_key_and_model`) y la caja no envía; sin terminal (stdin o stdout redirigidos) sale con el error, como antes. La categoría "Addons" es `AddonsPanel` (sección 14). "Configuración del modelo" lleva una barra de pestañas (un `Menu` horizontal enfocable: ←/→ o clic; Tab sigue moviendo el foco) con Instrucciones (el `TextArea` de `system_prompt`), Parámetros y Avanzado; los textos de los campos están en `ModelParamsForm` (`model_params_form.h`, sin FTXUI: vacío = Predeterminado) y los errores y la vista previa salen de `Session::check_model_params`, que `SettingsScreen` solo vuelve a pedir si el borrador cambió (caché por `ModelParams`). La vista previa es un `TextArea` con `read_only` (barra, PgUp/PgDn y rueda; sin editar ni pegar): su texto cambia con `set_text` solo si cambió la vista previa, y en solo lectura la rueda lleva el cursor a la primera fila visible (si no, otra pasada del cuadro con un alto distinto la regresaría al cursor). Los ajustes se guardan antes que el proveedor: guardar el proveedor puede cambiar de modelo.
-- Colores: solo desde el `Theme` (tabla de datos en `theme.cpp`; agregar un tema = agregar una entrada, las pruebas revisan su contraste). Ningún `Color::`, `dim`, `inverted` ni `bgcolor` fuera de `theme.cpp`: las vistas reciben una `Palette` (tema + fondo "Del tema"/"Transparente" + símbolos) y usan `ink(&Theme::campo)`, `base()` (fondo y texto en la raíz), `selection()`, `highlight()`, `inside_border()` y `vscroll()`. Tema "De la terminal": paleta de 16 colores, `dim` e `inverted`, igual que antes de los temas. Selección (`list_style`): cursor = fila completa con `selection()` y solo con el foco, sin `"> "`; elegido = `Glyph::ChosenMark` (`"●"`, `"•"` en Sencillos) y un espacio, en `heading_accent` y negritas (`kNotChosenMark` en las demás filas). La caché de `HistoryView` incluye `Palette::key()` (tema, fondo y símbolos).
-- **Símbolos** (`glyphs.h`): `glyph_table()` (en el orden de `Glyph`) tiene los símbolos que faltan en Consolas o en Lucida Console y su respaldo (ASCII o de `kept_glyphs()`, del mismo ancho salvo `☑`/`☐` → `[x]`/`[ ]`, donde la sangría de la lista se mide); `kept_glyphs()`, los que se quedan. Ambas listas salen del `cmap` de `consola.ttf` y `lucon.ttf` (`tools/check_glyphs.ps1`, Windows PowerShell 5.1 sin instalar nada; sus listas van en hexadecimal entre `# glyphs: inicio` y `# glyphs: fin`, y `test_glyphs.cpp` falla si no coinciden con `glyphs.cpp`). Viñetas de markdown: `•` (se queda), `◦` → `o` y `▪` → `-`. Las vistas usan `Palette::glyph(Glyph)`; las funciones de `chatbot_cli_lib` que arman avisos con un símbolo reciben `Symbols` (`run_block_action`). Los de FTXUI: `Palette::rounded_border()` (ROUNDED o LIGHT, para `borderStyled` y `window`) y `Palette::vscroll()` (cambia `┃ ╹ ╻` por `█ ▀ ▄`). Ningún carácter fuera de ASCII en `cli/src` (fuera de comentarios) que no sea letra del español, de `kept_glyphs()` o, solo en `glyphs.cpp`, de la tabla: lo revisa `test_glyphs.cpp`. El texto del modelo, del usuario o de un archivo nunca se toca. `detect_symbols(os, build, wt_session, term_program)` (pura): `Simple` solo en Windows con build < 22000 (o desconocido), sin `WT_SESSION` y sin `TERM_PROGRAM` (mintty, VS Code…); `main` la llama con `windows_build()` y el entorno.
-- **Capa de plataforma** (`chatbot/platform.h`): lo único que cambia entre POSIX y Windows. CMake compila `platform_posix.cpp` o `platform_windows.cpp` (y `clipboard_posix.cpp` o `clipboard_windows.cpp` en `cli/`); nada de `#ifdef` en la lógica (las pruebas sí pueden usar `#ifndef _WIN32` para lo que solo existe en POSIX). `<windows.h>` solo en los `.cpp` de Windows. `std::string` es UTF-8 en todas las plataformas: en Windows lo garantiza el manifiesto (`activeCodePage` UTF-8 en todos los ejecutables, `chatbot_windows_manifest`) y las llamadas a Win32 usan la versión W con `utf8_to_utf16`/`utf16_to_utf8` (`platform_windows.h`). Funciones: `current_os()` (las funciones puras que cambian según el sistema reciben un `Os`, para probar las reglas de Windows también en Linux), `local_time` (`localtime_r`/`localtime_s`), `stdio_is_terminal`/`stdout_is_terminal`/`stdin_is_terminal` (`isatty`/`GetConsoleMode`; la de stdin, para el aviso de `moss-rpc` abierto sin pipes, nunca `_isatty`, que da verdadero con `NUL`), `known_folder` (`SHGetKnownFolderPath`; en POSIX, nullopt), `executable_dir` (`GetModuleFileNameW`; en POSIX, `/proc/self/exe`, que también hay en Termux), `executable_path` (lo mismo, con el nombre: la ruta real aunque se abra desde un enlace simbólico; el `ExecStart` de la unidad de systemd), `console_closes_on_exit` (Windows: stdin es consola y `GetConsoleProcessList` da 1, o sea, la ventana del doble clic; en POSIX, false), `windows_build` (`RtlGetVersion` de ntdll por `GetProcAddress`: el build real, sin depender del manifiesto como `GetVersionExW`; en POSIX, nullopt), `join_windows_path`, `check_secret_file`, `create_private_directory`, `write_file_atomic` (la única; `FilePrivacy::Private` = 0600, `KeepExisting` = los permisos que tenía o 0644; `FolderPrivacy::Private` = 0700 siempre, `PrivateIfNew` = 0700 al crearla; en Windows, `.tmp` + `FlushFileBuffers` + `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` con hasta 5 reintentos de 50 ms si da acceso denegado o archivo en uso), `create_new_file`/`create_directory` (descargas: `O_EXCL | O_NOFOLLOW` y 0644/0755 menos la umask, o `CREATE_NEW`/`CreateDirectoryW`) y `ConsoleUtf8Scope` (en Windows pone `CP_UTF8` en la consola y restaura las páginas de códigos al salir; `main` la declara primero). Errores en español; en Windows con el texto de `FormatMessageW`.
-- **Ctrl+C en Windows:** `ConsoleInputScope` (`interactive_console_input_mode`, pura) quita `ENABLE_PROCESSED_INPUT` del modo de entrada mientras corre `main`, porque FTXUI 7.0.3 lo deja puesto y la consola convierte Ctrl+C en `CTRL_C_EVENT` → `SIGINT` → el proceso muere dentro de `Loop()` sin destruir el runner ni restaurar la página de códigos; sin el bit, llega como 0x03 (`Event::CtrlC`) y sale por `screen.Exit()`. Limitación: Ctrl+Break (`CTRL_BREAK_EVENT`) y cerrar la ventana siguen terminando el proceso.
-- `chatbot/utf8.h` (`utf8::next_code_point`, `utf8::is_valid`, `utf8::kReplacement`) es público y mínimo para que `cli/` y los addons usen el mismo decodificador que el núcleo; `chatbot_cli_lib` nunca incluye `core/src`.
-- **Piezas de la app en el núcleo** (las comparten la app y los addons; antes estaban en `cli/`): `chatbot/system_prompt.h` (`kDefaultSystemPrompt`, `resolve_system_prompt`, `validate_system_prompt`, `system_prompt_limit_warning`, `system_prompt_to_store`), `chatbot/search_context.h` (`kNoSearchResults`, `generate_search_nonce`, `local_iso_date`, `spanish_date`) y `chatbot/trimmed_completion.h` (`complete_trimmed`: `complete_stream` con `trim_history` y el reintento por contexto que antes vivía en `RequestRunner::complete`). `kMissingSearchKey` (habla de F2) se quedó en `cli/` (`search_settings.h`).
-- Búsqueda web (`/buscar`): `parse_command` reconoce el comando; `RequestRunner::start_with_search` busca y llama al modelo en el mismo hilo y con el mismo `CancelToken`; `Conversation::attach_search` reemplaza el content del último `User` por el bloque y guarda la búsqueda con el par; `HistoryView` dibuja la entrada `Sources` ("Fuentes", `[n] título — fecha (url)`, sin fecha si no hay, armada a mano como `md::Document`, sin parsear markdown). El proveedor (`std::shared_ptr<SearchProvider>`) se reconstruye al guardar la key.
-- Pensamiento (M3): `Entry::reasoning` (solo `Assistant`) junta los deltas `StreamDelta::Kind::Reasoning` con `Conversation::append_reasoning`; `append_delta` sigue con el texto. La respuesta nace con el primer delta de cualquiera de los dos (`answer_for_delta`), y una cancelada o con error conserva el pensamiento que llegó, igual que el texto. **Nunca se reenvía:** `Message` no lo lleva y el historial sale igual que sin él (`test_system_prompt_invariants.cpp`). Se guarda con el par en `StoredMessage::reasoning` (llave `"reasoning"`, tope de 256 KiB: guía 7) y `from_stored` lo devuelve a su `Entry`. Fuera del pensamiento: `export_markdown`, `collect_code_blocks` (un bloque de código dentro no se numera ni tiene botones), `/copiar` y el título. En la TUI, `HistoryView` lo dibuja entre "Asistente:" y la respuesta según `reasoning_view(entry)` (`conversation.h`, sin FTXUI): `Folded` es la línea atenuada `▸ Pensamiento · N palabras` (`reasoning_summary`, separador de miles con espacio; `Glyph::ReasoningClosed` `▸` y, abierto, `Glyph::DropdownClosed` `▾`, con respaldo `>`/`v`); `Live` (con `ReasoningFold::Auto`, en curso y sin texto) agrega solo las últimas `kLiveReasoningRows` (6) filas, dibujando solo el final del texto (`live_tail`, por bytes) para que el costo no crezca con el pensamiento; `Open`, el markdown completo con sangría de 2 y la tinta `notice`, con su árbol y su imagen aparte en la caché (el texto que llega debajo no lo vuelve a dibujar). El estado (`Entry::reasoning_fold`: `Auto`, `Open`, `Closed`) es solo de la sesión: `from_stored` lo deja en `Auto`, y entra en la comparación de la caché junto con `reasoning`. Clic en la línea: `Picture` anota un `ButtonHit` con `reasoning` (el índice de la entrada) y `main.cpp` llama `Session::toggle_reasoning`; Ctrl+T, `Session::toggle_all_reasoning` (abre todos si alguno no está abierto; si no, los cierra). El RPC no usa `reasoning_fold`: la GUI pliega por su cuenta.
-- Copiar, guardar y exportar (`/copiar [n]`, `/guardar [n [nombre]]`, `/exportar`): `parse_command` da un tipo por comando y uno por error de uso (`CopyUsage`, `SaveUsage`, `ExportUsage`). No van al modelo ni al historial; el resultado es un `Notice` (los errores de uso y "Espera a que termine la respuesta", en la línea de estado; los errores de escritura o de copiado, una entrada de error). Los bloques se numeran desde 1 en toda la conversación con `collect_code_blocks` (respuestas del asistente, también la que sigue llegando, en el orden en que las dibuja `md::render`); `main.cpp` usa `CodeBlockIndex` (la misma numeración, con caché por entrada) y pasa a `HistoryView::render` el número inicial de cada entrada, que es parte de la llave de su caché; el marco dice `#3 · cpp`. `md::render` sin número (`first_code = 0`, como en `md_preview`) dibuja el título de antes.
-  - **Acciones** (`block_actions.h`): `copy_block`, `save_block`, `run_block_action` (número de bloque + `BlockAction`) y `export_conversation` regresan `ActionResult { message, error }` sin tocar la conversación, el scroll ni la caja; el portapapeles llega inyectado (`ClipboardAccess`; `real_clipboard()` en producción). Los comandos muestran el resultado en el historial con los textos largos (`Wording::Long`); los botones, en la línea de estado con `Wording::Short` (`run_block_action`): "#1 copiado con wl-copy", "#1 copiado con OSC 52 · si no pega, usa [Guardar]", "⚠ #1 incompleto (aún no termina | se canceló | se cortó) · copiado con …", "#1 guardado en ~/…", "No se pudo copiar #1 · usa [Guardar]". La línea de estado (`status_line`) reserva el ancho de los indicadores ("Pensando…", "Buscando en la web…", "↓ Hay más abajo"; si no caben juntos se quitan desde el último, nunca el primero) y los avisos usan lo que sobra, recortados con "…". `CodeBlock::complete` es falso si la respuesta se canceló, se cortó por un error o sigue llegando (`IncompleteReason`), y `incomplete_warning` agrega "Ojo: el bloque está incompleto (…)" a los avisos.
-  - **Botones de los bloques**: `md::render` recibe `std::vector<ftxui::Box>* code_boxes` (un elemento por bloque, en el orden de `code_blocks_of`, con `reflect` en cada marco; con `nullptr` la salida es idéntica); `HistoryView::Cached` guarda `CodeFrame { number, box, title_width }` en coordenadas de la entrada. `Picture::Render` dibuja `[Copiar] [Guardar]` en cada cuadro después de copiar las celdas visibles: sobre el borde superior si se ve, si no en la primera fila visible del contenido, nunca sobre el borde inferior; alineados a la derecha, terminando una columna antes del borde; `[C] [G]` si no caben después del título con 2 columnas de margen, y nada si tampoco. Tinta `notice` sobre el fondo del bloque, hover con `Palette::select_cell` (invertido con NO_COLOR), celdas con `automerge = false` (`Palette::ink_cell`/`select_cell`: los colores siguen saliendo de `theme.cpp`). Hover y `[✓ Copiado]` (hasta que el puntero sale o pasan `kCopiedFor` = 2 s, con reloj inyectable) son estado de cada cuadro: no cambian `draw_count`. `main.cpp` solo pasa el ratón: `Mouse::Moved` → `set_hover`/`clear_hover`, clic izquierdo sobre un botón → `run_block_action`. Los botones funcionan con una respuesta en curso; los comandos siguen esperando a que termine.
-  - **`[Exportar]`** (`title_bar.h`): prioridad de ancho título > botón > ayuda; activo en el color `text` y, sin respuestas, atenuado (`input_placeholder`) y sin acción (`notice` no sirve: en los dos temas es igual a `input_placeholder`); su caja sale con `reflect` para el clic.
-  - **Portapapeles** (`clipboard.h`): `clipboard_methods(env, find, os)` (pura) da el orden: OSC 52 primero con `SSH_CONNECTION`/`SSH_TTY`; en POSIX, `termux-clipboard-set` (`TERMUX_VERSION`), `wl-copy` (`WAYLAND_DISPLAY`), `xclip -selection clipboard` y `xsel --clipboard --input` (`DISPLAY`), si están en `PATH`; en Windows, `Native` ("portapapeles de Windows"), sin programas; OSC 52 como último recurso. `copy_to_clipboard` recibe el lanzador, la terminal y el copiador nativo inyectados: las pruebas no lanzan procesos ni tocan el portapapeles. `run_with_input` (solo POSIX, `clipboard_posix.cpp`) usa `posix_spawnp` (nunca un shell), el texto por un pipe a stdin, stdout/stderr a `/dev/null`, SIGPIPE bloqueado al escribir y tope de 2 s (después, `SIGKILL`). `copy_to_native_clipboard` (solo Windows, `clipboard_windows.cpp`): ventana de solo mensajes (`HWND_MESSAGE`) como dueña, `OpenClipboard` con reintentos breves, `EmptyClipboard`, `GlobalAlloc(GMEM_MOVEABLE)` y `SetClipboardData(CF_UNICODETEXT)`, con el texto pasado por `to_crlf` (pura). Sin `clip.exe`: revuelve el UTF-8 según la página de códigos. OSC 52 (`ESC ] 52 ; c ; base64 BEL`, envuelto para tmux con `TMUX`) solo hasta 100 000 bytes; se escribe en `std::cout` desde el hilo de la interfaz, el mismo con el que dibuja FTXUI.
-  - **Descargas** (`downloads.h`): carpeta `<descargas>/moss` (0755 menos la umask) según la sección 7 (`default_download_dir`). Nombre del usuario validado (`validate_file_name`: sin `/`, `\`, `..`, controles ni `.` inicial, UTF-8 válido, ≤ 100 bytes; y en todas las plataformas, las reglas de Windows: sin `< > : " | ? *`, sin los nombres reservados `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM1`–`COM9` y `LPT1`–`LPT9` (también con superíndice ¹ ² ³ en lugar del dígito; `COM0` y `LPT0` se permiten) sin distinguir mayúsculas y también con extensión (regla compartida `chatbot::is_reserved_windows_name`, `core/src/platform_common.cpp`), y sin terminar en `.` ni en espacio); sin extensión se agrega la del lenguaje (`extension_for`, tabla en `downloads.cpp`); por defecto `bloque-<n>.<ext>`. `write_new_file` usa `create_new_file` (POSIX: `O_CREAT | O_EXCL | O_NOFOLLOW` con 0644 menos la umask, sin `chmod` ni `fchmod`, nunca ejecutable; Windows: `CREATE_NEW`, sin umask), prueba `-2` a `-99` y borra el archivo si la escritura falla. En Windows las rutas se arman con `\` y `display_path` muestra la ruta completa, sin `~` (`display_home`). El bloque se guarda tal cual, con salto de línea final.
-  - **Exportar** (`conversation_export.h`): `export_markdown(StoredConversation, fecha)` es pura y solo usa los pares guardados (nunca system prompt, bloques de resultados, avisos ni errores); las URL de "Fuentes" pasan otra vez por `is_web_url` (si no, texto plano). Archivo `conversacion-<id>.md`, o con fecha y hora si no hay id. La prueba compara contra `tests/data/conversacion_exportada.md`.
-- **Menú de comandos** (`commands.h`, `command_menu.h`, `command_menu_view.h`): `kCommands` es la única lista de comandos (`CommandInfo { name, arguments, description, needs_argument }`); `parse_command` usa sus nombres (`kSearchCommand`…), `command_name(ParsedCommand::Type)` liga cada tipo con su entrada (un tipo nuevo sin caso no compila) y las pruebas revisan que los argumentos coincidan con `kSearchUsage`, `kCopyUsage` y `kSaveUsage`. `command_availability(CommandContext)` (pura) da para cada comando si se puede usar y, si no, una nota corta (primero lo que no se arregla esperando: proveedor, key, bloques, conversación vacía; al final, la respuesta en curso); un comando no disponible se elige igual. `CommandMenu` (reusa `ListKey`, con `ListKey::Tab`): abierto si la caja tiene el foco, el texto empieza con `/` y no tiene espacios ni saltos; filtro por prefijo sin distinguir mayúsculas, en el orden del registro; Esc o elegir lo cierran hasta que el texto cambie; Tab completa (`nombre` + espacio si lleva argumentos), Enter completa si `needs_argument` y si no envía (`Submit`); sin coincidencias, todo menos Esc pasa (`Pass`). En `main.cpp` el menú va entre la línea de estado y la caja (una línea en `border` y una fila por comando; la descripción se oculta antes que el nombre; si la línea de estado no tiene nada, ella y su separador se ocultan mientras el menú está abierto), ↑/↓, Tab, Enter y Esc van primero a él, hover mueve el cursor, clic = Tab y la rueda sobre él no mueve el historial.
-- **Pegar y caja de varias líneas** (`paste.h`, `input_edit.h`, `text_area.h`): la caja es un `TextArea` con `EnterKey::Submit` (el texto, el cursor y la vista son suyos; `main.cpp` usa `text()`, `set_text`, `insert`, `cursor()`); Enter envía, `\` + Enter (`backslash_newline` sobre una copia del texto y `set_text(texto, cursor)`) y Alt+Enter (`Event::Special("\x1B\r")` o `"\x1B\n"`, `insert("\n")`) hacen el salto en el `CatchEvent` de `root`; ↑/↓ van siempre a la caja. Alto: el `TextArea` crece con sus filas en pantalla hasta `input_max_rows` (`kMaxInputLines` = 8 o un tercio de la terminal) y después se desplaza con barra; la rueda sobre la caja es suya solo si tiene barra. Donde se vacía o se restaura la caja, `set_text` deja el cursor al final. Pegado entre corchetes: `\x1B[?2004h` con `screen.Post` antes de `Loop()` y `\x1B[?2004l` antes de `screen.Exit()` (Ctrl+C) y antes de suspender con Ctrl+Z (se vuelve a activar con el siguiente evento); FTXUI entrega las marcas como `Event::Special("\x1B[200~")`/`("\x1B[201~")` y `BracketedPaste` acumula entre ellas (todo lo de en medio se consume, también Ctrl+C; el ratón y `Event::Custom` pasan; tope `kMaxPasteBytes` = 256 KiB). Salida de emergencia sin temporizador: si después del último evento del pegado la interfaz dibujó un cuadro más de `kPasteIdleLimit` (500 ms) después (`BracketedPaste::frame`), el siguiente evento entrega el pegado como si hubiera llegado `201~` y sigue normal (Ctrl+C sale); el reloj se inyecta en `BracketedPaste`. Solo cuenta el tiempo hasta el último cuadro, no el que pasa entre dos eventos: antes del primer evento de un lote, FTXUI parsea el lote entero sin dibujar (con el parche, hasta 64 KiB por vuelta: 12 ms en release, 770 ms en asan, 960 ms en tsan), y medido entre eventos esa espera partía un pegado grande en dos y los `\r` del resto enviaban el mensaje. Por eso, mientras `active()`, el renderer de `layout` llama a `frame()` y pide el siguiente cuadro con `screen.RequestAnimationFrame()`: así hay cuadros aunque la terminal no mande nada (unos 60 por segundo, solo con un pegado abierto; ~4 % de CPU si la terminal nunca manda `201~`, 0 % al cerrarse). En Windows, Ctrl+V (Ctrl+Shift+V llega igual) y Shift+Insert (`\x1B[2;2~`) leen el portapapeles con `read_native_clipboard`; en POSIX no hacen nada (la terminal pega sola). Los dos caminos terminan en `deliver_paste`: `prepare_paste` según `PasteTarget` (barra lateral → se ignora; configuración → `SettingsScreen::paste_target()`: varias líneas solo en las instrucciones y el JSON avanzado de "Configuración del modelo"; si no, la caja) y un solo `Event::Character` con todo el texto (un `"\n"` solo se inserta a mano en la caja: `Event` compara solo el texto y sería Enter). Los avisos (`kPasteTruncated`, `kClipboardNoText`) nunca llevan el texto. `md::render_plain` conserva la sangría de cada línea (código pegado). Sin pegado entre corchetes en la terminal, cada salto pegado llega como Enter: limitación documentada, sin heurísticas de tiempo.
-- **Ajuste de línea** (`text_edit.h`, `text_area.h`): solo en los campos de varias líneas (la caja, las instrucciones y el JSON avanzado de "Configuración del modelo"); los de una línea siguen con `ftxui::Input`. Glifo = código + combinantes (`string_width` 0 y no control), `"\n"`, `"\t"` (4 celdas), control o byte inválido (1 celda, se dibuja U+FFFD) o combinante sin base (1 celda); debajo de U+0300 todo mide 1 (lo revisa una prueba). `layout(text, width)`: ancho útil `width - 1` (la última columna es del cursor), corte después del último espacio que cabe; un espacio `" "` que ya no cabe se queda al final de la fila en la columna reservada (`TextRow::hanging`: la fila mide el ancho completo y ninguna fila empieza con espacio salvo con dos o más seguidos en el corte o al principio de la línea; solo ese espacio, los demás bajan; si era lo último de la línea le sigue una fila vacía para el cursor; un `"\t"` no cuelga, baja); palabra más larga que la fila se parte por glifos; un glifo que no cabe pasa completo; `width < 2`: un glifo por fila; nunca se tira ni se junta un espacio. Lo que se dibuja en cada celda sale de `glyph_cell`; una prueba de propiedad revisa contra `ftxui::text` que cada fila mida lo mismo (`string_width`) y que cada glifo caiga en la columna del modelo. Única diferencia, a propósito: los combinantes de un glifo ancho (👍🏽, 中 + U+0301) van en su primera celda; `ftxui::text` los deja en la segunda, que `Screen::ToString` se salta al imprimir (se perderían). Un `"\t"` solo llega en un `system_prompt` escrito a mano (`resolve_system_prompt` no lo cambia y `validate_system_prompt` lo acepta): se ve como 4 espacios y se guarda intacto. `relayout` redistribuye desde la primera fila que puede cambiar (las de la misma línea a menos de ancho útil + 4 celdas de la edición) hasta que las filas vuelven a coincidir, y desplaza el resto; una prueba la compara con `layout` tras ediciones aleatorias. Peor caso: una línea larga sin espacios (base64, JSON minificado) redistribuye el resto de la línea en cada tecla (unos 4 ms con 256 KiB en release). `glyph_boundary_at_or_before` solo retrocede hasta el código no combinante anterior. `TextEdit`: cursor en bytes con `Affinity` (`Up` solo en un corte suave sin espacio colgado: Fin, clic después del final, ↑/↓ más allá del final; editar, ←/→ e Inicio la regresan a `Down`; en una fila con espacio colgado esos tres dejan el cursor antes del espacio, `row_cursor_end`, y nunca se dibuja después de él), columna deseada para ↑/↓, Inicio/Fin por fila en pantalla, Ctrl+←/→ como `ftxui::Input` con letras y dígitos como palabra, Insert (sobrescribir), PgUp/PgDn (cursor y vista una altura), vista guardada por el primer byte de la fila de arriba (un cambio de ancho conserva el lugar y deja ver el cursor; la rueda la mueve sin mover el cursor), caché de filas por versión y ancho (`shared_ptr`). `TextArea`: `Node` propio que, como `flexbox` en v7.0.3, pide otra pasada (`Node::Check`) si el ancho de `SetBox` no es el que supuso; alto `[min_rows, max_rows]` según sus filas, o `max_rows = 0`: flex (crece y se encoge; en F2, `kPromptRows` = 5); barra solo si con el ancho completo no cabe (entonces el texto usa una columna menos: no oscila), con `Palette::vscroll` sobre una caja virtual; cursor real con el hijo `focus`/`focusCursorBarBlinking`/`BlockBlinking` como `ftxui::Input` (oculto si la rueda lo dejó fuera); clic toma el foco; teclas solo con el foco; Tab nunca inserta; el pegado (`Event::Character`) entra de una vez con un solo `on_change`.
-- Todo texto que viene del modelo, del usuario o de un archivo pasa por `md::sanitize` antes de dibujarse (controles C0 salvo `\n`, ESC, DEL y C1 → U+FFFD; tab → 4 espacios). FTXUI descarta esos caracteres en `text()`, pero sin dejar rastro, y escribe sin filtrar la URL de `hyperlink`: por eso las URL además se codifican con `hyperlink_target`.
+### Dependencias
 
+Las revisan `chatbot_forbid_ui_dependencies` (`cmake/dependency_rules.cmake`, al configurar) y `chatbot_include_rules` (`tests/include_rules.cmake`, en `ctest`).
+
+| Biblioteca | Namespace | Puede usar |
+|---|---|---|
+| `chatbot_core` | `chatbot` | libcurl y nlohmann/json. Ni FTXUI ni la terminal |
+| `chatbot_markdown` | `chatbot::md` | md4c, en privado. Ni core ni FTXUI |
+| `chatbot_process` | `chatbot::process` | core |
+| `chatbot_code` | `chatbot::code` | core, process y nlohmann/json (privado). No calcula las carpetas de Moss: `cli/` se las pasa |
+| `chatbot_cli_lib` | `chatbot::cli` | core, markdown, process, code (con `CHATBOT_BUILD_CODE`) y nlohmann/json (privado). Nunca FTXUI ni `core/src` |
+| `chatbot_cli_ui` | `chatbot::cli`, `chatbot::md` | `chatbot_cli_lib`, `ftxui::dom` y `ftxui::screen`: dibuja sin terminal |
+| `chatbot_rpc_lib`, `moss-rpc` | `chatbot::rpc` | `chatbot_cli_lib` y nlohmann/json. Nunca FTXUI ni `chatbot_cli_ui` |
+
+- Solo `moss` y `chatbot_ui_tests` enlazan `ftxui::component`. Las pruebas lo necesitan para mandarle eventos reales a `SettingsScreen`, `TextArea` y `CodeScreen`, y dibujar sin abrir una terminal.
+- `text_edit` está en `chatbot_cli_ui` aunque no dibuja: mide con `ftxui::string_width`, para coincidir siempre con el dibujo.
+- CMake elige el `.cpp` de `moss code`: con `CHATBOT_BUILD_CODE=OFF`, uno que sale con 69.
+- `moss-rpc` se compila siempre, también en Windows. **Lo que cambie el protocolo se documenta en `rpc/PROTOCOL.md` en el mismo PR**, con su tabla de estado.
+
+### `Session`
+
+`Session` (`cli/src/session.h`) es la lógica de la app que no depende de FTXUI, y la comparten la TUI y `moss-rpc`. **Lo nuevo que no dependa de FTXUI va ahí, no en `main.cpp`.** `CodeMode` (`code_mode.h`) es lo mismo para la pantalla de Moss Code.
+
+- Solo se usa desde el hilo de la interfaz. Todo lo del mundo (rutas, entorno, fábricas, reloj) llega en `SessionEnvironment`; el real lo arma `app_session_environment()`. Con `load_startup_config()`, las dos interfaces arrancan igual.
+- En `main.cpp` se declara después de `screen` y se destruye antes: el runner cancela y hace join, y lo que encole durante ese join nunca corre, porque después de `Loop()` FTXUI ya no ejecuta tareas.
+- Con una respuesta en curso, los guardados de F2 devuelven `kWaitOrCancel` sin escribir nada.
+- `/model` y `settings.provider.switch` pasan por `switch_model`, que usa la misma validación y escritura que F2. Nunca toca `credentials.json`.
+- Orden al guardar en F2: los ajustes del modelo antes que el proveedor, porque guardar el proveedor puede cambiar de modelo.
+- Al guardar un proveedor, primero `credentials.json`: si falla, `config.json` no queda apuntando a un proveedor sin key. Al borrar un endpoint, al revés: a lo más queda una key sin uso.
+- `OnFinished` llega con el par ya guardado. Trae el texto que regresa a la caja, solo si la caja está vacía.
+
+Las dos pantallas, `main.cpp` y `code_screen.cpp`, comparten `scroll.h`, `key_events.h`, `appearance_startup.h`, `screen_input.h`, `prompt_menus.h` y `settings_binding.h`. Una entrada de herramienta (`EntryKind::Tool`) solo la crea el modo código: no se guarda con los chats y el RPC la manda como aviso vacío.
+
+### Plataforma
+
+Lo que cambia entre POSIX y Windows está en `chatbot/platform.h`, `clipboard_*`, `interrupt_*`, `child_process_*`, `project_root_*` y `protocol_stdio`. CMake elige el `.cpp`.
+
+- Nada de `#ifdef` en la lógica (en las pruebas sí, para lo que solo existe en un sistema). Las funciones puras que cambian reciben un `Os`: así las reglas de Windows también se prueban en Linux.
+- `std::string` es UTF-8 en todas partes. En Windows lo garantiza el manifiesto (`activeCodePage`) y las llamadas a Win32 usan la versión W. `<windows.h>`, solo en los `.cpp` de Windows.
+- `write_file_atomic` es la única escritura atómica. En Windows reintenta hasta 5 veces si el archivo está en uso.
+- `stdin_is_terminal` usa `GetConsoleMode` y no `_isatty`, que da verdadero con `NUL`.
+- `windows_build` pregunta a `RtlGetVersion`: `GetVersionExW` depende del manifiesto.
+- **Ctrl+C en Windows:** FTXUI deja puesto `ENABLE_PROCESSED_INPUT` y la consola convierte Ctrl+C en una señal que mata el proceso dentro de `Loop()`, sin cerrar nada. `ConsoleInputScope` quita ese bit y Ctrl+C llega como tecla. Ctrl+Break y cerrar la ventana siguen terminando de golpe.
+
+### Dibujo
+
+- **Colores:** solo en `Theme` (`theme.cpp`; agregar un tema es agregar una entrada, y las pruebas revisan su contraste). Las vistas reciben una `Palette`. Ningún `Color::`, `dim`, `inverted` ni `bgcolor` fuera de `theme.cpp`.
+- **Símbolos:** la tabla de `glyphs.cpp`, con `Palette::glyph`. `test_glyphs.cpp` revisa que en `cli/src` no haya otro carácter fuera de ASCII. Algunos respaldos miden más que su símbolo (`☑` → `[x]`): el layout tiene que medir el texto. El texto del modelo, del usuario o de un archivo nunca se cambia.
+- **Símbolos automáticos:** Sencillos solo en Windows con build menor a 22000 (o desconocido), sin `WT_SESSION` ni `TERM_PROGRAM`.
+- La caché de `HistoryView` incluye `Palette::key()`, el pensamiento y su estado, y el número del primer bloque de código. Si algo nuevo cambia el dibujo, tiene que entrar en su llave.
+- **Todo texto externo pasa por `md::sanitize`** antes de dibujarse (controles → U+FFFD, tab → 4 espacios). FTXUI descarta esos caracteres en `text()` sin dejar rastro, y escribe sin filtrar la URL de `hyperlink`: por eso las URL además pasan por `hyperlink_target`.
+- **Cursor y elegido** (`list_style`): el cursor es la fila completa con `selection()`, solo con el foco; lo elegido lleva `●`.
+- `hit_test` y los botones usan las cajas del cuadro anterior: no metas un `render` en medio.
+
+### Preguntas (s/n)
+
+`yes_no_answer` (`yes_no.h`): `s`/`S` sí, `n`/`N` no, Esc cancela y lo dice, y lo demás se ignora. Con una pregunta abierta, `main.cpp` le da todo evento: ni F2 ni Ctrl+B/O/N la saltan. Ignorar lo demás importa: los `Event::Custom` de cada `post` llegan solos y no deben contestar nada.
+
+### Conversación
+
+- **Pensamiento:** va en `Entry::reasoning`, aparte del texto. El chat nunca lo reenvía, y queda fuera de exportar, de `/copiar`, del título y de los números de los bloques. Mientras llega solo se dibuja el final del texto, para que el costo no crezca con él. Plegado o abierto es solo de la sesión.
+- **Búsqueda:** `RequestRunner::start_with_search` busca y llama al modelo en el mismo hilo y con el mismo `CancelToken`. El bloque de resultados reemplaza el contenido del último `User` (`attach_search`). Las "Fuentes" se arman a mano, sin parsear markdown.
+- **Bloques de código:** se numeran desde 1 en toda la conversación, en el orden en que se dibujan (`collect_code_blocks`; `CodeBlockIndex` es lo mismo con caché).
+- **Barra lateral:** renombrar no cambia `updated_at`, así que la conversación no sube. No hay `⋯` al pasar el puntero: en 28 columnas le quitaría espacio al título.
+- **Lista de modelos** (`ModelsLoader`): un hilo y un `CancelToken` por petición. Pedir otra lista o cerrar cancela la anterior sin esperarla; el destructor une los hilos.
+
+### Comandos
+
+`kCommands` (`commands.h`) es la única lista. `command_name(ParsedCommand::Type)` liga cada tipo con su entrada: un tipo nuevo sin caso no compila. Un comando no disponible se ve con su motivo, pero se puede elegir igual. La nota da primero lo que no se arregla esperando (proveedor, key).
+
+### Copiar, guardar y exportar
+
+- Las acciones (`block_actions.h`) devuelven un `ActionResult` sin tocar la conversación, el scroll ni la caja. Los comandos lo ponen en el historial; los botones, en la línea de estado, y funcionan también con una respuesta en curso.
+- **Portapapeles:** `clipboard_methods` (pura) da el orden; por SSH, OSC 52 primero, para que llegue a tu máquina. Los programas corren con `posix_spawnp`, sin shell, con el texto por stdin y tope de 2 s. En Windows se usa Win32 y no `clip.exe`, que revuelve el UTF-8 según la página de códigos. OSC 52 se escribe desde el hilo de la interfaz, el mismo con el que dibuja FTXUI.
+- **Descargas:** `create_new_file` nunca sobrescribe, no sigue enlaces (`O_EXCL | O_NOFOLLOW`) ni crea ejecutables. Las reglas de nombres de Windows valen en todos los sistemas, para poder copiar los archivos de uno a otro.
+- **Exportar** usa solo los pares guardados. Las URL de "Fuentes" pasan otra vez por `is_web_url`.
+
+### Pegado
+
+- Moss activa el pegado entre corchetes (`?2004`) antes de `Loop()`, y lo apaga al salir y al suspender con Ctrl+Z. `BracketedPaste` junta lo que llega entre las marcas, también un Ctrl+C. Todo acaba en `deliver_paste`, como un solo `Event::Character`.
+- **Salida de emergencia** si nunca llega `201~`: se mide en cuadros dibujados, no entre eventos. Antes del primer evento de un lote, FTXUI parsea el lote entero sin dibujar (hasta casi 1 s en `tsan`); medido entre eventos, un pegado grande se partía y sus `\r` enviaban el mensaje. Por eso, con un pegado abierto, se pide cada cuadro con `RequestAnimationFrame`.
+- Un `"\n"` solo se inserta a mano en la caja: `Event` compara el texto y sería Enter.
+- Los avisos nunca llevan el texto pegado: por ahí pasa la API key.
+- En Windows, Ctrl+V y Shift+Insert leen el portapapeles; en POSIX pega la terminal. Sin pegado entre corchetes, cada salto llega como Enter: es una limitación, sin adivinar por tiempos.
+
+### Ajuste de línea
+
+`TextEdit` (el modelo) y `TextArea` (el componente) son solo para los campos de varias líneas; los de una siguen con `ftxui::Input`.
+
+- La última columna se reserva para el cursor. Se corta después del último espacio que cabe; si ese espacio ya no cabe, cuelga en la columna reservada, para que ninguna fila empiece con él. Nunca se tira ni se junta un espacio: lo que se envía es lo que se escribió.
+- Lo que se dibuja sale de `glyph_cell`, y una prueba lo compara con `ftxui::text`. Única diferencia, a propósito: los combinantes de un glifo ancho van en su primera celda, porque `Screen::ToString` se salta la segunda y se perderían.
+- `relayout` redistribuye solo desde donde pudo cambiar; una prueba lo compara con `layout` completo tras ediciones al azar. Peor caso: una línea larga sin espacios, unos 4 ms con 256 KiB en release.
+- El cursor lleva `Affinity` porque en un corte suave la misma posición puede estar al final de una fila o al principio de la siguiente.
+- `TextArea` pide otra pasada de layout (`Node::Check`, como `flexbox`) si el ancho no es el que supuso. La barra sale solo si el texto no cabe a todo el ancho: así no oscila.
+- En solo lectura, la rueda lleva el cursor a la primera fila visible; si no, otra pasada con distinto alto regresaría la vista al cursor.

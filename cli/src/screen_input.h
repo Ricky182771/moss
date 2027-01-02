@@ -32,7 +32,7 @@ inline constexpr int kWheelStep = 3;
 [[nodiscard]] bool is_paste_shortcut(const ftxui::Event& event);
 
 /// screen.Post(tarea) y un Event::Custom para redibujar: el Post de Session,
-/// ModelsLoader, ModelPicker y Addons. screen debe vivir más que lo devuelto.
+/// ModelsLoader y ModelPicker. screen debe vivir más que lo devuelto.
 [[nodiscard]] RequestRunner::Post screen_post(ftxui::App& screen);
 
 /// El loop de la pantalla y el pegado entre corchetes de la terminal (DECSET

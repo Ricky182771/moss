@@ -259,7 +259,7 @@ TEST_CASE("pantalla de Moss Code: Esc cancela el turno y el texto vuelve a la ca
     const auto status = static_cast<std::size_t>(h.height - 2);
     CHECK(h.draw()[status].find("Pensando… (Esc para cancelar)") != std::string::npos);
 
-    // Shift+Tab no hace nada (los modos son de C3).
+    // Shift+Tab no interrumpe el turno.
     CHECK(h.event(ftxui::Event::TabReverse));
     CHECK(h.code.mode->busy());
 
@@ -306,8 +306,8 @@ TEST_CASE("pantalla de Moss Code: con un turno en curso F2 no se abre", "[code_s
 
 TEST_CASE("pantalla de Moss Code: cerrar F2 recalcula los secretos que se tapan",
           "[code_screen][f2]") {
-    // F2 → Addons guarda el token en credentials.json sin on_saved: cerrar F2 lo recoge.
-    const std::string token = "tg-token-secreto-de-prueba-5678";
+    // F2 puede guardar keys sin on_saved: cerrar F2 las recoge.
+    const std::string token = "key-secreta-de-prueba-5678";
     ScreenHarness h;
     chatbot_test::write_file(h.code.project / "s.txt", "token=" + token + "\n");
     h.code.fakes.responses = {calls({{"read", R"({"path":"s.txt"})"}}), answer("Listo.")};
@@ -315,7 +315,7 @@ TEST_CASE("pantalla de Moss Code: cerrar F2 recalcula los secretos que se tapan"
     CHECK(h.event(ftxui::Event::F2));
     REQUIRE(h.screen->settings().is_open());
     chatbot::Credentials credentials;
-    credentials.keys["telegram"] = token;
+    credentials.keys["custom:x"] = token;
     REQUIRE_FALSE(
         chatbot::save_credentials(h.code.fakes.credentials_path(), credentials).has_value());
     CHECK(h.event(ftxui::Event::F2));

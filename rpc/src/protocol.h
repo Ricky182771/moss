@@ -20,7 +20,7 @@ namespace chatbot::rpc {
 using Json = nlohmann::ordered_json;
 
 /// Versión del protocolo (rpc/PROTOCOL.md, sección 11).
-inline constexpr int kProtocolVersion = 1;
+inline constexpr int kProtocolVersion = 2;
 
 /// Códigos de error de JSON-RPC: los estándar y los de la aplicación
 /// (rpc/PROTOCOL.md, sección 4).
@@ -36,9 +36,7 @@ enum class RpcError : int {
     UnknownConversation = -32003,
     NotConfigured = -32004,
     ValidationFailed = -32005,
-    Unsupported = -32006,
     StorageError = -32007,
-    ConfirmationRequired = -32008,
     ProtocolMismatch = -32010,
     StartupFailed = -32011,
 };

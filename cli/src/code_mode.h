@@ -1,7 +1,7 @@
 #ifndef CHATBOT_CLI_CODE_MODE_H
 #define CHATBOT_CLI_CODE_MODE_H
 
-#include "addon_launcher.h"
+#include "command_line.h"
 #include "approval_keys.h"
 #include "commands.h"
 #include "conversation.h"
@@ -53,7 +53,7 @@ struct CodePaths {
     std::optional<std::string> app_data_dir;
     std::optional<std::string> portable_dir; ///< process_portable_data_dir().
     std::string home; ///< La carpeta personal (HOME o USERPROFILE), para el aviso; vacía si no se sabe.
-    /// CHAT_SEARCH_API_KEY y CHAT_TELEGRAM_TOKEN: se tapan en lo que va al modelo.
+    /// CHAT_SEARCH_API_KEY: se tapa en lo que va al modelo.
     std::vector<std::string> env_secrets;
 };
 
@@ -127,7 +127,7 @@ command_rows(const std::string& command, const std::vector<std::string>& secrets
                                                     std::function<std::time_t()> now);
 
 /// Lo que no debe llegar al modelo: la key del modelo, las del entorno y todas las de
-/// credentials.json (búsqueda, Telegram, otros proveedores). Sin vacíos ni repetidos.
+/// credentials.json (la búsqueda, otros proveedores y cualquier otra). Sin vacíos ni repetidos.
 [[nodiscard]] std::vector<std::string> code_secrets(const Config& config, const CodePaths& paths);
 
 /// La carpeta de datos de la app por defecto, sin CHAT_DATA_DIR: el padre de las conversaciones.
@@ -237,7 +237,7 @@ public:
 
     /// initial: la de load_startup_config (puede faltar la key o el modelo: entonces la
     /// CodeSession queda sin cliente y configured() es false). Crea la CodeSession (corre git
-    /// hasta 3 s, pendiente de C1) y las entradas de arranque.
+    /// hasta 3 s) y las entradas de arranque.
     /// resumed: la sesión que sigue (--continuar).
     CodeMode(CodeModeEnvironment environment, Config initial, CodeProject project, Post post,
              OnFinished on_finished = {}, std::optional<code::OpenedSession> resumed = {});

@@ -1,6 +1,6 @@
 # chatbot::markdown: markdown → árbol propio con md4c, filtrado del texto y
 # bloques de primer nivel con su rango en bytes. Sin FTXUI ni terminal: la
-# usan la interfaz (cli/, que dibuja el árbol) y los addons (addons/).
+# usa la interfaz (cli/, que dibuja el árbol).
 
 # md4c (parser de markdown en C, MIT). Siempre por FetchContent con versión
 # fija: su configuración de CMake no instala un archivo de versión, así que

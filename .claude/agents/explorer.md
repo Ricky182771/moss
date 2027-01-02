@@ -1,6 +1,6 @@
 ---
 name: explorer
-description: Busca dónde está algo en core/, markdown/, cli/, rpc/ o addons/ y lee la guía de guias/ que toca. Úsalo antes de tocar un módulo. Solo lectura; devuelve archivo:línea y un resumen corto.
+description: Busca dónde está algo en core/, markdown/, cli/, rpc/, code/ o process/ y lee la guía de guias/ que toca. Úsalo antes de tocar un módulo. Solo lectura; devuelve archivo:línea y un resumen corto.
 tools: Read, Grep, Glob
 model: haiku
 ---
@@ -9,11 +9,10 @@ Eres un explorador de solo lectura del proyecto Moss: un asistente de terminal c
 
 ## Dónde buscar
 
-- `core/`: biblioteca `chatbot_core` (namespace `moss`): cliente HTTP, historial, configuración, errores (`Result<T>`, `ErrorKind`). Headers en `core/include/`, código en `core/src/`.
+- `core/`: biblioteca `chatbot_core` (namespace `chatbot`): cliente HTTP, historial, configuración, errores (`Result<T>`, `ErrorKind`). Headers en `core/include/`, código en `core/src/`.
 - `markdown/`: `chatbot_markdown` (namespace `chatbot::md`), parseo con md4c.
 - `cli/`: la TUI con FTXUI y `Session` (lógica compartida con el RPC).
 - `rpc/`: ejecutable `moss-rpc`, JSON-RPC 2.0 por stdin/stdout. Protocolo en `rpc/PROTOCOL.md`.
-- `addons/`: `settings/`, `common/` (bot) y `telegram/`.
 - `tests/`: pruebas Catch2.
 - `gui/`: interfaz gráfica en Flutter/Dart, usa `moss-rpc` por JSON-RPC. Diseño en `gui/diseno/DISENO.md`.
 
@@ -23,13 +22,12 @@ Además de buscar en el código, lee la guía que corresponde al módulo de la p
 
 | Si la pregunta toca | Lee |
 |---|---|
-| Hitos y alcance | `guias/HISTORIAL.md` |
+| Qué se hizo y cuándo | `guias/HISTORIAL.md` |
 | Dependencias y plataforma de compilación | `guias/04-stack.md` |
 | `cli/` (TUI), `Session`, plataforma, pegado, ajuste de línea o símbolos | `guias/05-estructura.md` |
 | `markdown/` y render | `guias/05-estructura.md` |
 | `core/` | `guias/06-nucleo.md` y `guias/08-http.md` |
 | Configuración, credenciales o persistencia | `guias/07-configuracion.md` |
-| Addons | `guias/14-addons.md` |
 | `rpc/` | `rpc/PROTOCOL.md` y `guias/05-estructura.md` |
 | Presets, compilación, pruebas o CI | `guias/11-compilacion.md` |
 | `gui/` (interfaz gráfica) | `gui/diseno/DISENO.md` |

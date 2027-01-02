@@ -816,7 +816,7 @@ TEST_CASE("CodeMode: /permisos muestra las reglas y quita las locales", "[code_m
     CHECK(text.find("\n  negar read(.env) · .moss/settings.json\n") != std::string::npos);
     CHECK(text.find("\n  1. permitir edit(docs/**) · .moss/settings.local.json\n") !=
           std::string::npos);
-    // Con comandos (C4), la regla bash ya vale; donde no los hay, lo dice.
+    // Con comandos, la regla bash vale; donde no los hay, lo dice.
     CHECK((text.find("2. permitir bash(ls) · .moss/settings.local.json · sin efecto") !=
            std::string::npos) != chatbot::code::commands_available());
     CHECK((text.find("\nAislamiento: ") != std::string::npos) ==

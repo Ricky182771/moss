@@ -16,7 +16,7 @@
 
 namespace chatbot {
 
-/// URL base predeterminada (NVIDIA NIM). También la usan los addons.
+/// URL base predeterminada (NVIDIA NIM).
 inline constexpr std::string_view kDefaultBaseUrl = "https://integrate.api.nvidia.com/v1";
 
 /// Configuración efectiva del núcleo (sección 7).
@@ -71,7 +71,7 @@ struct ConfigOptions {
     bool allow_missing_key_and_model = false;
 };
 
-/// Nombre de la app en sus carpetas (config, datos, addons, descargas) y en
+/// Nombre de la app en sus carpetas (config, datos, descargas) y en
 /// el marcador portable: siempre en minúsculas, también en Windows.
 inline constexpr std::string_view kAppName = "moss";
 
@@ -220,7 +220,7 @@ struct AppearanceValues {
     const std::string& path, const std::optional<std::string>& prompt);
 
 /// La llave de primer nivel name de config.json (una sección, como
-/// "addons") como texto JSON, con sus llaves en el orden del archivo, para
+/// "gui") como texto JSON, con sus llaves en el orden del archivo, para
 /// quien la interpreta. Nullopt si falta la llave; que el archivo no exista
 /// no es un error. Si no es un objeto JSON válido, error Config.
 [[nodiscard]] Result<std::optional<std::string>> load_config_section(const std::string& path,

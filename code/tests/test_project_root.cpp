@@ -211,7 +211,7 @@ TEST_CASE("ProjectRoot: carpeta bloqueada dentro de la raíz", "[project_root]")
     CHECK(failure_kind(root, "datos/conversacion.json") == PathErrorKind::Blocked);
     CHECK(resolved(root, ".moss2/x") == root.path() / ".moss2" / "x");
     CHECK(resolved(root, "src/a.txt") == root.path() / "src" / "a.txt");
-    // Fuera de la raíz, lo bloqueado gana: con permisos (C3) nunca se preguntará por ella.
+    // Fuera de la raíz, lo bloqueado gana: no hay permiso que la abra.
     const PathError error = failure(root.resolve(utf8(project.moss / "credentials.json")));
     CHECK(error.kind == PathErrorKind::Blocked);
     CHECK(error.message.find("no-debe-salir") == std::string::npos);

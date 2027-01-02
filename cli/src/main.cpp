@@ -5,8 +5,7 @@
 // hilo de trabajo de RequestRunner; todo lo que toca la pantalla o la
 // sesión se ejecuta en el hilo de la interfaz mediante App::Post.
 
-#include "addon_launcher.h"
-#include "addons_panel.h"
+#include "command_line.h"
 #include "appearance_startup.h"
 #include "app_startup.h"
 #include "chatbot/child_process.h"
@@ -93,8 +92,7 @@ int main(int argc, char** argv) {
     // (también por un error) vuelve a la página de códigos que tenía. Se
     // declara primero para que se destruya al último, después de FTXUI.
     const chatbot::ConsoleUtf8Scope console_utf8;
-    // moss --help y moss <addon> [argumentos] (este se reemplaza por
-    // el addon): antes de tocar la consola, la configuración o la pantalla.
+    // moss --help, --version y code -p: antes de tocar la consola, la configuración o la pantalla.
     const std::vector<std::string> args(argv + 1, argv + argc);
     if (const std::optional<int> code = chatbot::cli::run_command_line(args)) {
         return *code;
@@ -321,7 +319,7 @@ int main(int argc, char** argv) {
             }};
     chatbot::cli::SettingsScreen settings =
         chatbot::cli::make_settings_screen(models_loader, settings_context);
-    chatbot::cli::bind_settings(settings, settings_context, post);
+    chatbot::cli::bind_settings(settings, settings_context);
 
     // El foco del lado derecho: la configuración si está abierta; si no, la caja.
     const auto focus_main = [&] {

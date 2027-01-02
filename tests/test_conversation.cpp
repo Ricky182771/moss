@@ -1067,7 +1067,7 @@ TEST_CASE("Conversation: sesión larga de 300 turnos conserva el sistema",
     CHECK(prompt == p3);
 }
 
-// Pensamiento (M3): Entry::reasoning, aparte del texto y fuera del historial.
+// Pensamiento: Entry::reasoning, aparte del texto y fuera del historial.
 
 TEST_CASE("Conversation: el primer delta de pensamiento crea la respuesta",
           "[conversacion][pensamiento]") {

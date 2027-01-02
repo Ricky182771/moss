@@ -1,7 +1,6 @@
 #ifndef CHATBOT_CLI_SETTINGS_SCREEN_H
 #define CHATBOT_CLI_SETTINGS_SCREEN_H
 
-#include "addons_panel.h"
 #include "model_params_form.h"
 #include "models_loader.h"
 #include "paste.h"
@@ -39,8 +38,8 @@ struct ModelParamsPage {
 };
 
 /// Pantalla de configuración (FTXUI): categorías a la izquierda
-/// ("Proveedor", "Colores y Accesibilidad", "Configuración del modelo",
-/// "Búsqueda web" y "Addons", en AddonsPanel) y el formulario de la elegida a la derecha. La lógica del proveedor está en ProviderSettings; la lista de
+/// ("Proveedor", "Colores y Accesibilidad", "Configuración del modelo"
+/// y "Búsqueda web") y el formulario de la elegida a la derecha. La lógica del proveedor está en ProviderSettings; la lista de
 /// modelos se pide con ModelsLoader, en su hilo. Se dibuja con la paleta
 /// vigente (la de main.cpp, que cambia al guardar). Se usa solo desde el
 /// hilo de la interfaz.
@@ -105,11 +104,6 @@ public:
     void set_on_delete_endpoint(OnDeleteEndpoint on_delete) {
         on_delete_endpoint_ = std::move(on_delete);
     }
-    /// El sistema para "Addons" (una vez, al arrancar); sin llamarla, la
-    /// categoría dice que no están disponibles.
-    void set_addons_environment(AddonsEnvironment environment) {
-        addons_.set_environment(std::move(environment));
-    }
     /// Esc, Cancelar o F2: cierra si no hay cambios; si los hay, pregunta
     /// "¿Descartar los cambios? (s/n)". Devuelve true si se cerró.
     bool request_close();
@@ -117,10 +111,10 @@ public:
     void close();
 
     [[nodiscard]] bool is_open() const { return settings_.has_value(); }
-    /// Hay una pregunta (s/n) abierta (descartar, borrar un endpoint o de
-    /// Addons): todo evento es de ella (yes_no.h).
+    /// Hay una pregunta (s/n) abierta (descartar o borrar un endpoint):
+    /// todo evento es de ella (yes_no.h).
     [[nodiscard]] bool asking() const {
-        return confirm_discard_ || confirm_delete_ || addons_.question().has_value();
+        return confirm_discard_ || confirm_delete_;
     }
     /// El componente (para Container::Tab).
     [[nodiscard]] ftxui::Component component() const { return root_; }
@@ -144,7 +138,6 @@ private:
         kAppearance = 1,
         kModel = 2, ///< Configuración del modelo: instrucciones, parámetros y avanzado.
         kSearch = 3,
-        kAddons = 4,
     };
 
     void request_models();
@@ -219,7 +212,6 @@ private:
     bool reasoning_open_ = false;  ///< La lista del razonamiento está abierta.
     bool no_color_ = false;
     std::optional<std::string> portable_dir_; ///< set_portable_dir.
-    AddonsPanel addons_;
 
     // Lo que editan los componentes.
     std::vector<std::string> category_names_;

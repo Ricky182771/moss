@@ -19,7 +19,7 @@ priority: optional
 maintainer: Ricky182771 <Ricky182771@users.noreply.github.com>
 description: |
   Asistente de chat para modelos de lenguaje.
-  Interfaz gráfica (moss-gui), de terminal (moss) y bot de Telegram,
+  Interfaz gráfica (moss-gui) y de terminal (moss)
   para modelos compatibles con la API de OpenAI, con búsqueda web.
 vendor: Moss
 homepage: https://github.com/Ricky182771/moss

@@ -331,7 +331,7 @@ TEST_CASE("decode_openai_chunk: sin código ni tipo se clasifica por error.messa
           chatbot::ErrorKind::InvalidRequest);
 }
 
-// Pensamiento (M3): reasoning_content (NIM, DeepSeek) o reasoning (OpenRouter).
+// Pensamiento: reasoning_content (NIM, DeepSeek) o reasoning (OpenRouter).
 
 TEST_CASE("decode_openai_chunk: reasoning_content va al pensamiento, sin texto", "[sse][pensamiento]") {
     std::string reasoning = "viejo";

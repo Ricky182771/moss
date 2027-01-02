@@ -1,7 +1,7 @@
 #ifndef CHATBOT_CLI_CODE_COMMAND_H
 #define CHATBOT_CLI_CODE_COMMAND_H
 
-#include "addon_launcher.h"
+#include "command_line.h"
 
 #include "chatbot/chat_client.h"
 #include "chatbot/config.h"
@@ -39,7 +39,7 @@ struct CodeEnvironment {
     std::optional<std::string> app_data_dir;
     std::optional<std::string> portable_dir;     ///< process_portable_data_dir().
     std::string home;                            ///< La carpeta personal; vacía si no se sabe.
-    /// Secretos del entorno (CHAT_SEARCH_API_KEY, CHAT_TELEGRAM_TOKEN): se suman a la key del
+    /// Secretos del entorno (CHAT_SEARCH_API_KEY): se suman a la key del
     /// modelo y a las de credentials.json para taparlos en lo que va al modelo. Nunca se imprimen.
     std::vector<std::string> env_secrets;
     std::function<std::unique_ptr<ChatClient>(const Config&)> make_client;

@@ -29,12 +29,8 @@ std::string_view error_message(RpcError code) {
         return "Falta configurar el proveedor o el modelo.";
     case RpcError::ValidationFailed:
         return "Los datos no son válidos.";
-    case RpcError::Unsupported:
-        return "No está disponible en esta plataforma.";
     case RpcError::StorageError:
         return "No se pudo leer o escribir un archivo.";
-    case RpcError::ConfirmationRequired:
-        return "Hace falta la confirmación del usuario.";
     case RpcError::ProtocolMismatch:
         return "La versión del protocolo no coincide.";
     case RpcError::StartupFailed:

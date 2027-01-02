@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// Lo que R6 quitó de Dart porque ahora lo da el protocolo (guias/16-gui.md):
+/// Lo que Dart no debe copiar porque lo da el protocolo (guias/16-gui.md):
 /// nada de esto debe volver a `lib/`.
 const _gone = {
   // El conteo del Pensamiento: `reasoning_words`.
@@ -15,16 +15,6 @@ const _gone = {
   'notANumber': 'el error de un número',
   'notAnInteger': 'el error de un entero',
   'keySaved': 'el estado de la key: `key_status`',
-  "(s/n)": 'recortar las preguntas de -32008',
-  // Las notas y los avisos de F2 → Addons: `texts` de `addons.telegram.get`.
-  'Cancelado: se guardó': 'los avisos de cancelar',
-  'Cancelado: no se guardó': 'el aviso de no guardar',
-  'Este cambio necesita reiniciar': 'la pregunta de reiniciar',
-  'se quita: se usará': 'el estado de un secreto que se quita',
-  'Sin key propia': 'la nota de las keys',
-  'Mismo que la app': 'la pista del modelo',
-  'Puede incluir texto de los alumnos': 'la nota del registro',
-  '¿Quitar ': 'la pregunta de quitar a un invitado',
   'num.parse': 'leer un número',
   r"RegExp(r'^-?\d+": 'decidir qué es un número',
 };

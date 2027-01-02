@@ -22,6 +22,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  repo:
+    name: textos del repositorio
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Que no vuelva lo que se quitó
+        run: tools/check-repo.sh
+
   build:
     name: ${{ matrix.compiler }} / ${{ matrix.preset }}
     runs-on: ubuntu-24.04
@@ -46,8 +56,6 @@ jobs:
 
       # Ubuntu 24.04 trae Catch2 3.4 (find_package(Catch2 3) la acepta).
       # FTXUI y md4c se descargan solos por FetchContent al configurar.
-      # tzdata: la base de zonas de C++20 (std::chrono::locate_zone) del tope
-      # diario del addon de Telegram, que en Linux se compila por defecto.
       # ripgrep: opcional para Moss (grep usa rg si está en el PATH); aquí va
       # para que las pruebas de grep corran sus dos implementaciones.
       # bubblewrap: opcional también; aísla los comandos de Moss Code.
@@ -56,7 +64,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build g++ clang libcurl4-openssl-dev nlohmann-json3-dev catch2 tzdata \
+            cmake ninja-build g++ clang libcurl4-openssl-dev nlohmann-json3-dev catch2 \
             ripgrep bubblewrap
 
       # Ubuntu 24.04 no deja crear espacios de usuario a un programa sin perfil de AppArmor.
@@ -127,7 +135,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rpc-home"
           status=0
           printf '%s\n' \
-            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1}}' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":2}}' \
             '{"jsonrpc":"2.0","id":2,"method":"shutdown","params":{}}' \
             '{"jsonrpc":"2.0","method":"exit"}' \
             | env -u CHAT_API_KEY -u XDG_CONFIG_HOME -u XDG_DATA_HOME HOME="$RUNNER_TEMP/rpc-home" \
@@ -140,35 +148,9 @@ jobs:
           fi
           grep -q '"ready":false' salida-rpc.txt
 
-      # El bot, por "moss telegram" (lo busca junto a moss), sin red:
-      # --config-version; desactivado (sin sección) sale con 0; activado sin
-      # token, con 78. HOME propio y sin las CHAT_* del bot.
-      - name: Arranque del bot sin configuración ni token
-        run: |
-          moss="$PWD/build/${{ matrix.preset }}/cli/moss"
-          test "$("$moss" telegram --config-version)" = 1
-          export HOME="$PWD/casa"
-          mkdir -p "$HOME"
-          unset XDG_CONFIG_HOME XDG_DATA_HOME CHAT_TELEGRAM_TOKEN CHAT_API_KEY CHAT_SEARCH_API_KEY
-          status=0
-          "$moss" telegram < /dev/null 2> errores.txt || status=$?
-          cat errores.txt
-          test "$status" -eq 0
-          grep -q "desactivado" errores.txt
-          mkdir -p "$HOME/.config/moss"
-          echo '{"addons": {"telegram": {"version": 1, "enabled": true}}}' \
-            > "$HOME/.config/moss/config.json"
-          status=0
-          "$moss" telegram < /dev/null 2> errores.txt || status=$?
-          cat errores.txt
-          test "$status" -eq 78
-          grep -q "Falta el token de Telegram" errores.txt
-
-  # Sin addons: con CHATBOT_BUILD_TELEGRAM=OFF la app compila y pasa sus
-  # pruebas sin addons/telegram ni addons/common, y "moss telegram" dice
-  # que no está instalado (69). También sin code/ (CHATBOT_BUILD_CODE=OFF).
-  no-addons:
-    name: gcc / dev sin addons
+  # Sin code/ (CHATBOT_BUILD_CODE=OFF): lo demás compila y pasa sus pruebas.
+  no-code:
+    name: gcc / dev sin Moss Code
     runs-on: ubuntu-24.04
     env:
       CC: gcc
@@ -184,21 +166,13 @@ jobs:
             cmake ninja-build g++ libcurl4-openssl-dev nlohmann-json3-dev catch2
 
       - name: Configurar
-        run: cmake --preset dev -DCHATBOT_BUILD_TELEGRAM=OFF -DCHATBOT_BUILD_CODE=OFF
+        run: cmake --preset dev -DCHATBOT_BUILD_CODE=OFF
 
       - name: Compilar
         run: cmake --build --preset dev
 
       - name: Pruebas
         run: ctest --preset dev --output-on-failure
-
-      - name: moss telegram sin el addon
-        run: |
-          status=0
-          PATH=/usr/bin:/bin ./build/dev/cli/moss telegram 2> errores.txt || status=$?
-          cat errores.txt
-          test "$status" -eq 69
-          grep -q "No encontré moss-telegram" errores.txt
 
   # Windows con MSYS2 UCRT64 y GCC, con los mismos flags y -Werror. Solo dev y
   # release: asan y tsan son de Linux. Sin CHATBOT_STRICT_PERF: los tiempos de

@@ -8,10 +8,6 @@ import 'package:moss_gui/state/app_state.dart';
 
 import 'fake_server.dart';
 
-/// El reloj fijo de las pruebas (`AppState.now`): Hoy y Ayer en Ver registro
-/// no dependen de la hora en que corren.
-final kTestNow = DateTime(2026, 11, 7, 10);
-
 /// Arranca la pantalla de chat contra un `moss-rpc` falso.
 Future<(AppState, FakeServer)> startApp(
   WidgetTester tester, {
@@ -24,8 +20,6 @@ Future<(AppState, FakeServer)> startApp(
   GuiPrefs? prefs,
   Key? key,
   Future<RpcClient> Function()? reconnect,
-  List<String> addons = const [],
-  DateTime? now,
 }) async {
   // Por defecto, oscuro.
   final saved =
@@ -79,8 +73,6 @@ Future<(AppState, FakeServer)> startApp(
     client,
     reconnect: reconnect,
     prefs: ValueNotifier(saved),
-    addons: addons,
-    now: () => now ?? kTestNow,
   );
   await app.load('c1');
   await tester.pumpWidget(
@@ -302,186 +294,4 @@ Map<String, Object?> commandList({
       'note': modelNote,
     },
   ],
-};
-
-/// Las etiquetas de `addons.telegram.get` (las de `addon_field_label`).
-const kTelegramLabels = {
-  'token': 'Token',
-  'model': 'Modelo',
-  'model_key': 'Key del modelo',
-  'search_key': 'Key de búsqueda',
-  'allowed_users': 'IDs autorizados',
-  'invite_code': 'Código de invitación',
-  'daily_limit': 'Mensajes por día',
-  'concurrent': 'Respuestas a la vez',
-  'idle_minutes': 'Min. de inactividad',
-  'stale_minutes': 'Min. mensaje viejo',
-  'draft_ms': 'Vista previa (ms)',
-  'time_zone': 'Zona horaria',
-};
-
-/// Lo que manda el servidor en `texts`: la GUI no tiene estos textos.
-const kTelegramTexts = {
-  'same_model': 'Mismo que la app',
-  'own_keys_note':
-      'Sin key propia se usan las de la app. Recomendado: una propia con tope '
-      'diario en el proveedor.',
-  'log_details_note':
-      'Puede incluir texto de los alumnos: solo para diagnosticar.',
-  'secret_removed': 'se quita: se usará la de la app',
-  'restart_question':
-      'Este cambio necesita reiniciar el bot y se borran las conversaciones en '
-      'memoria. ¿Reiniciar ahora?',
-  'saved': 'Guardado.',
-  'cancelled_nothing_saved': 'Cancelado: no se guardó nada.',
-  'cancelled_service_untouched':
-      'Cancelado: se guardó, pero no se tocó el servicio.',
-  'foreign_unit_kept': 'Guardado. No se tocó el servicio existente.',
-  'cancelled_foreign_untouched':
-      'Cancelado: se guardó, pero no se tocó el servicio existente.',
-};
-
-Map<String, Object?> telegramGet({
-  bool enabled = true,
-  bool logErrorDetails = false,
-  Map<String, String> fields = const {},
-  bool readOnly = false,
-  String? readOnlyReason,
-  String? loadError,
-  String envNote = '',
-  List<String> discarded = const [],
-}) => {
-  'form': {
-    'enabled': enabled,
-    'log_error_details': logErrorDetails,
-    'fields': {
-      'token': '',
-      'model': '',
-      'model_key': '',
-      'search_key': '',
-      'allowed_users': '123456789, 987654321',
-      'invite_code': '',
-      'daily_limit': '34',
-      'concurrent': '4',
-      'idle_minutes': '60',
-      'stale_minutes': '10',
-      'draft_ms': '1000',
-      'time_zone': 'America/Mexico_City',
-      ...fields,
-    },
-    'remove_model_key': false,
-    'remove_search_key': false,
-  },
-  'secrets': {
-    'token': 'guardada: …x9Qe',
-    'model_key': 'sin configurar',
-    'search_key': 'sin configurar',
-  },
-  'labels': kTelegramLabels,
-  'texts': kTelegramTexts,
-  'time_zones': const [
-    'America/Mexico_City',
-    'America/Tijuana',
-    'Europe/Madrid',
-  ],
-  'env_note': envNote,
-  'read_only': readOnly,
-  'read_only_reason': readOnlyReason,
-  'discarded': discarded,
-  'load_error': loadError,
-};
-
-Map<String, Object?> serviceStatus({
-  bool systemd = true,
-  String active = 'active',
-  String summary = 'Servicio: activo · habilitado',
-  String problem = '',
-  String mismatch = '',
-  String? lingerNotice,
-  String? lingerCommand,
-}) => {
-  'systemd': systemd,
-  'active': active,
-  'enabled': 'enabled',
-  'exit_status': null,
-  'unit': 'current',
-  'linger': lingerNotice == null,
-  'linger_notice': lingerNotice,
-  'linger_command': lingerCommand,
-  'last_error': '',
-  'summary': summary,
-  'problem': problem,
-  'mismatch': mismatch,
-  'journal_command': 'journalctl --user -u moss-telegram -f',
-};
-
-Map<String, Object?> addonInstall({
-  bool installed = true,
-  String problem = '',
-}) => {
-  'name': 'telegram',
-  'installed': installed,
-  'path': installed ? '/usr/local/bin/moss-telegram' : null,
-  'problem': problem,
-  'config_version_ok': installed && problem.isEmpty ? true : null,
-};
-
-/// Los manejadores de la sección Telegram, para `startApp(handlers:)`.
-Map<String, Object? Function(Map<String, dynamic>)> telegramHandlers({
-  Map<String, Object?>? get,
-  Map<String, Object?>? status,
-  List<String> invited = const [],
-  bool needsRestart = false,
-}) => {
-  'addons.telegram.get': (_) => get ?? telegramGet(),
-  'addons.telegram.invited.list': (_) => {
-    'users': invited,
-    'remove_questions': {
-      for (final u in invited) u: '¿Quitar $u ahora? No espera a Guardar.',
-    },
-  },
-  'addons.list': (_) => {
-    'addons': [addonInstall()],
-  },
-  'addons.check_install': (_) => addonInstall(),
-  'service.status': (_) => status ?? serviceStatus(),
-  'addons.telegram.check': (_) => {
-    'field_errors': <String, String>{},
-    'form_error': null,
-    'needs_restart': needsRestart,
-  },
-  'addons.telegram.save': (_) => {'needs_restart': needsRestart},
-  'service.apply': (_) => {
-    'message': 'Configuración aplicada al bot.',
-    'ok': true,
-  },
-};
-
-String _two(int n) => n.toString().padLeft(2, '0');
-
-/// Una línea `short-iso` del día [day] (relativo a [kTestNow]: 0, -1…).
-String journalLine(int day, String time, String message) {
-  final d = DateTime(kTestNow.year, kTestNow.month, kTestNow.day + day);
-  return '${d.year}-${_two(d.month)}-${_two(d.day)}T$time-0600 moss-prueba '
-      'moss-telegram[4242]: $message';
-}
-
-/// 30 líneas de ayer y 30 de hoy.
-List<String> manyLines() => [
-  for (var i = 0; i < 30; i++)
-    journalLine(-1, '22:${_two(i)}:00', 'mensaje de ayer $i'),
-  for (var i = 0; i < 30; i++)
-    journalLine(0, '09:${_two(i)}:00', 'mensaje de hoy $i'),
-];
-
-Map<String, Object?> logResult({
-  List<String>? lines,
-  List<int> errors = const [],
-  bool truncated = false,
-  String notice = '',
-}) => {
-  'lines': lines ?? manyLines(),
-  'errors': errors,
-  'truncated': truncated,
-  'notice': notice,
 };

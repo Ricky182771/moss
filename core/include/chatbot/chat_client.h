@@ -61,7 +61,7 @@ struct RequestOptions {
     bool include_usage{false};
 };
 
-/// Cliente del hito 1: petición simple sin streaming, con reintentos.
+/// Cliente del chat: peticiones completas o por streaming, con reintentos.
 /// Las excepciones internas nunca cruzan la API pública (sección 6).
 class ChatClient {
 public:

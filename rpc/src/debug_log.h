@@ -12,7 +12,7 @@ namespace chatbot::rpc {
 /// Valor con el que se tapan los secretos.
 inline constexpr std::string_view kRedacted = "•••";
 
-/// message con el valor de api_key, token, model_key y search_key tapado,
+/// message con el valor de api_key tapado,
 /// a cualquier profundidad (en objetos y arreglos).
 [[nodiscard]] Json redact_secrets(Json message);
 

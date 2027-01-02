@@ -22,7 +22,7 @@ namespace chatbot::code {
 /// Por qué no se puede usar una ruta que pidió el modelo.
 enum class PathErrorKind {
     Invalid,      ///< Vacía, larga, con NUL, UTF-8 inválido o un nombre que Windows no deja.
-    Outside,      ///< Fuera de la raíz: en C1 se rechaza. Otra unidad u otro servidor (Windows)
+    Outside,      ///< Fuera de la raíz: se rechaza. Otra unidad u otro servidor (Windows)
                   ///< se rechazan sin tocarlos, antes de mirar si están bloqueados.
     Blocked,      ///< En una carpeta de Moss (configuración o datos): nunca, en ningún modo.
     Unresolvable, ///< No se pudo canonizar: ciclo de enlaces, enlace roto (abrirlo para escribir

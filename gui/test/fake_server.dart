@@ -66,7 +66,7 @@ class FakeServer {
     });
   }
 
-  static Map<String, Object?> initializeResult({int protocol = 1}) => {
+  static Map<String, Object?> initializeResult({int protocol = 2}) => {
     'protocol_version': protocol,
     'server': {'name': 'moss-rpc', 'version': '0.x'},
     'platform': 'linux',
@@ -76,7 +76,7 @@ class FakeServer {
     'ready': true,
     'problem': null,
     'warnings': <String>[],
-    'capabilities': {'search': true, 'addons': <String>[], 'service': null},
+    'capabilities': {'search': true},
   };
 
   void _send(Map<String, Object?> m) =>
