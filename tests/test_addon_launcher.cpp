@@ -75,7 +75,7 @@ TEST_CASE("línea de comandos: moss code [carpeta] -p texto", "[lanzador][code]"
     CHECK(problem({"code", "-p", "  \n"}) == "el texto de -p está vacío.");
     CHECK(problem({"code", "-p", "a", "-p", "b"}) == "-p solo puede ir una vez.");
     CHECK(problem({"code", "a", "b"}) == "code lleva una sola carpeta.");
-    CHECK(problem({"code", "--continuar"}) == "opción desconocida para code: --continuar");
+    CHECK(problem({"code", "--seguir"}) == "opción desconocida para code: --seguir");
     CHECK(problem({"code", ""}) == "la carpeta de code está vacía.");
 
     // Lo demás no cambia.
@@ -152,6 +152,8 @@ TEST_CASE("línea de comandos: --modo y --sin-preguntar", "[lanzador][code]") {
     CHECK(parse_command_line({"code"}).mode.empty());
     CHECK(parse_command_line({"code", "--modo", "plan", "-p", "x"}).mode == "plan");
     CHECK(parse_command_line({"code", "--sin-preguntar", "/tmp/p"}).no_questions);
+    CHECK(parse_command_line({"code", "/tmp/p", "--continuar"}).resume);
+    CHECK_FALSE(parse_command_line({"code"}).resume);
     for (const std::vector<std::string>& args :
          {std::vector<std::string>{"code", "--modo"}, {"code", "--modo", "todo"},
           {"code", "--modo", "sin-preguntar"}, {"code", "--modo", "plan", "--modo", "plan"},

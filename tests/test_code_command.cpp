@@ -421,7 +421,8 @@ TEST_CASE("moss code -p: editar con cada modo", "[code][cli][editar]") {
             GENERATE(true, false) ? run_with({"--sin-preguntar"}) : run_with({"--modo", "aceptar"});
         CHECK(result.code == 0);
         CHECK(result.out == "Fin.\n");
-        CHECK(result.err == "● Leer a.txt\n● Editar a.txt (+1 −1)\n");
+        CHECK(result.err.starts_with("● Leer a.txt\n● Editar a.txt (+1 −1)\nContexto máximo: "));
+        CHECK(result.err.ends_with(" · 3 peticiones · podado 0 · compactado 0.\n"));
         CHECK(disk() == "alfa\ndelta\n");
     }
     SECTION("sin bandera se rechaza") {

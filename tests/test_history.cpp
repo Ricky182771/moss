@@ -1,7 +1,7 @@
 #include "chatbot/history.h"
 #include "chatbot/types.h"
 #include "chatbot/web_search.h"
-#include "tool_history.h"
+#include "chatbot/tool_history.h"
 
 #include "performance.hpp"
 #include "system_prompt_invariants.hpp"

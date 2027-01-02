@@ -106,8 +106,9 @@ moss/
 │   ├── include/chatbot/code/ # project_root.h (ProjectRoot: resolve, walk, read_file y write_file, la única que escribe), tool.h (Tool,
 │   │                        # ToolResult, ProcessLauncher), system_prompt.h, code_session.h
 │   │                        # (CodeSession, TurnOutcome, PendingApproval), permissions.h (modos, reglas y confianza),
-│   │                        # diff.h, undo.h (UndoLog), code_limits.h (CodeLimits), sandbox.h (SandboxSettings, Isolation)
-│   ├── src/                 # output_cap.h (interno), read/glob/grep/todo_write/exit_plan_tool.cpp, change_tools.cpp (edit y write), permission_settings.cpp, agent_loop (interno: el ciclo del agente),
+│   │                        # diff.h, undo.h (UndoLog), code_limits.h (CodeLimits), sandbox.h (SandboxSettings, Isolation),
+│   │                        # session_record.h (el registro y la vista), session_store.h (SessionStore y SessionSaver), context_usage.h
+│   ├── src/                 # output_cap.h (interno), read/glob/grep/todo_write/exit_plan_tool.cpp, change_tools.cpp (edit y write), permission_settings.cpp, agent_loop (interno: el ciclo del agente), compaction (interno: qué se poda y el resumen),
 │   │                        # tool_registry, tool_schema, glob_match, system_prompt.md; comandos: shell_command (el analizador, puro: qué se
 │   │                        # entiende, qué siempre pregunta y las reglas bash), bash_tool.cpp, command_runner (entorno, salida y resultado)
 │   │                        # y sandbox.cpp/sandbox_mounts.h (qué se monta y los argumentos de bwrap)

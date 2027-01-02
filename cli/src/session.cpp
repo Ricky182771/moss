@@ -255,10 +255,13 @@ SendResult Session::send(std::string_view text, std::optional<std::string> searc
             }
         } else {
             ChatError error = result.error();
-            // config_ no cambia con una respuesta en curso: es lo que llevó la petición.
+            // config_ no cambia con una respuesta en curso: es lo que llevó la petición, menos
+            // la ventana, que nunca se manda.
+            ModelParams sent = config_.model_params;
+            sent.context_window.reset();
             if (error.kind == ErrorKind::InvalidRequest &&
                 (error.http_status == 400 || error.http_status == 422) &&
-                !config_.model_params.empty()) {
+                !sent.empty()) {
                 error.message += " " + model_params_hint(model_);
             }
             finished.error = error;

@@ -1,0 +1,49 @@
+[
+ {
+  "reasoning": "leo",
+  "tool_calls": [
+   {
+    "name": "read",
+    "arguments": {
+     "path": "grande1.txt"
+    }
+   }
+  ]
+ },
+ {
+  "reasoning": "leo",
+  "tool_calls": [
+   {
+    "name": "read",
+    "arguments": {
+     "path": "grande2.txt"
+    }
+   }
+  ]
+ },
+ {
+  "reasoning": "leo",
+  "tool_calls": [
+   {
+    "name": "read",
+    "arguments": {
+     "path": "grande3.txt"
+    }
+   }
+  ]
+ },
+ {
+  "reasoning": "leo",
+  "tool_calls": [
+   {
+    "name": "read",
+    "arguments": {
+     "path": "grande4.txt"
+    }
+   }
+  ]
+ },
+ {
+  "content": "Leí los cuatro."
+ }
+]

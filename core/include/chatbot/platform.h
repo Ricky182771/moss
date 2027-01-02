@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <ctime>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -238,6 +239,26 @@ enum class FolderPrivacy {
                                                            std::string_view content,
                                                            FilePrivacy file,
                                                            FolderPrivacy folder);
+
+/// Un candado exclusivo entre procesos, sobre un archivo aparte que nunca se reemplaza: flock en
+/// POSIX y LockFileEx en Windows. Se suelta al destruirlo o si el proceso muere, y no lo heredan
+/// los programas que se arranquen.
+class FileLock {
+public:
+    /// Crea path (0600) si falta; su carpeta tiene que existir. nullptr si otro lo tiene (también
+    /// en este proceso) o, con el motivo en error, si no se pudo abrir.
+    [[nodiscard]] static std::unique_ptr<FileLock> try_lock(const std::string& path,
+                                                            std::string& error);
+    ~FileLock();
+    FileLock(const FileLock&) = delete;
+    FileLock& operator=(const FileLock&) = delete;
+    FileLock(FileLock&&) = delete;
+    FileLock& operator=(FileLock&&) = delete;
+
+private:
+    explicit FileLock(std::intptr_t handle) : handle_(handle) {}
+    std::intptr_t handle_; ///< El descriptor en POSIX; el HANDLE en Windows.
+};
 
 } // namespace chatbot
 

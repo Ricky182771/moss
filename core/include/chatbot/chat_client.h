@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -54,6 +55,10 @@ struct RequestOptions {
     /// true: cada asistente con reasoning lo lleva en su llave
     /// (reasoning_key). false: el pensamiento nunca se manda.
     bool replay_reasoning{false};
+    /// Pide el uso de tokens ("stream_options": {"include_usage": true}) y lo regresa en
+    /// CompletionInfo::usage. Si el servidor responde 400 nombrando stream_options, complete_stream
+    /// repite una vez sin él, y este cliente ya no lo vuelve a mandar.
+    bool include_usage{false};
 };
 
 /// Cliente del hito 1: petición simple sin streaming, con reintentos.
@@ -107,6 +112,16 @@ public:
     /// lanza excepciones.
     [[nodiscard]] Result<std::vector<std::string>> list_models(const CancelToken* cancel = nullptr);
 
+    /// La ventana de contexto del modelo configurado, en tokens, si GET {base_url}/models la dice
+    /// (context_length, max_model_len o top_provider.context_length, entre kMinContextWindow y
+    /// kMaxContextWindow). nullopt si no la dice o si la consulta falla. Nunca lanza excepciones.
+    [[nodiscard]] std::optional<std::size_t> find_context_window(
+        const CancelToken* cancel = nullptr);
+
+    /// Los bytes del cuerpo que mandaría complete_stream; 0 si no se puede armar.
+    [[nodiscard]] std::size_t request_bytes(const std::vector<Message>& messages,
+                                            const RequestOptions& options) const;
+
     /// Las llaves de primer nivel que los ajustes del modelo agregan al
     /// cuerpo (request_param_keys de su Config); vacío sin ajustes.
     [[nodiscard]] std::vector<std::string> param_keys() const;
@@ -117,10 +132,13 @@ private:
     [[nodiscard]] Result<std::string> send_with_retries(const HttpRequest& request,
                                                         const CancelToken* cancel);
     Sleeper& sleeper();
+    /// GET {base_url}/models: el cuerpo de la respuesta 2xx.
+    [[nodiscard]] Result<std::string> fetch_models(const CancelToken* cancel);
 
     Config config_;
     std::unique_ptr<Transport> transport_;
     std::unique_ptr<Sleeper> sleeper_;
+    bool usage_rejected_ = false; ///< El servidor no acepta stream_options.
 };
 
 } // namespace chatbot

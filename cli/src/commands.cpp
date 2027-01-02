@@ -32,7 +32,10 @@ CommandAvailability availability_of(std::string_view name, const CommandContext&
         note = context.model_locked ? kModelLocked
                : context.busy       ? kBusy
                                     : std::string_view{};
-    } else if (name == kClearCommand || name == kUndoCommand) {
+    } else if (name == kInitCommand) {
+        note = !context.configured ? kNoProvider : context.busy ? kBusy : std::string_view{};
+    } else if (name == kClearCommand || name == kUndoCommand || name == kResumeCommand ||
+               name == kCompactCommand) {
         note = context.busy ? kBusy : std::string_view{};
     }
     return CommandAvailability{note.empty(), note};
@@ -78,6 +81,18 @@ std::string_view command_name(ParsedCommand::Type type) {
     case Type::Undo:
     case Type::UndoUsage:
         return kUndoCommand;
+    case Type::Context:
+    case Type::ContextUsage:
+        return kContextCommand;
+    case Type::Compact:
+        return kCompactCommand;
+    case Type::Init:
+    case Type::InitUsage:
+        return kInitCommand;
+    case Type::Resume:
+    case Type::ResumeDelete:
+    case Type::ResumeUsage:
+        return kResumeCommand;
     case Type::Help:
     case Type::HelpUsage:
         return kHelpCommand;

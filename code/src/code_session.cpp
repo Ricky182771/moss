@@ -17,14 +17,23 @@ CodeSystemPrompt initial_prompt(const CodeSessionEnvironment& env) {
 
 CodeSession::CodeSession(CodeSessionEnvironment environment, Post post, CodeObserver observer)
     : env_(std::move(environment)), instructions_(initial_prompt(env_)),
-      history_{Message{Role::System, {}}},
-      loop_(std::make_unique<AgentLoop>(env_, instructions_.text, history_, tools_,
+      loop_(std::make_unique<AgentLoop>(env_, instructions_.text, record_, tools_,
                                         std::move(post), std::move(observer))) {}
 
 CodeSession::~CodeSession() = default;
 
-bool CodeSession::send(std::string text) {
-    return env_.client != nullptr && loop_->send(std::move(text));
+bool CodeSession::send(std::string text, std::string shown) {
+    return env_.client != nullptr && loop_->send(std::move(text), std::move(shown));
+}
+
+void CodeSession::reload_instructions() {
+    if (!busy()) {
+        instructions_ = initial_prompt(env_);
+    }
+}
+
+bool CodeSession::compact(std::string focus) {
+    return env_.client != nullptr && loop_->compact(focus);
 }
 
 void CodeSession::cancel() {
@@ -77,8 +86,24 @@ bool CodeSession::respond_approval(ApprovalDecision decision, const std::string&
 }
 
 bool CodeSession::set_client(std::unique_ptr<ChatClient> client,
-                             std::vector<std::string> secrets) {
-    return loop_->set_client(std::move(client), std::move(secrets));
+                             std::vector<std::string> secrets, ModelInfo model) {
+    return loop_->set_client(std::move(client), std::move(secrets), std::move(model));
+}
+
+const std::vector<Compaction>& CodeSession::compactions() const {
+    return loop_->compactions();
+}
+
+const std::vector<std::string>& CodeSession::secrets() const {
+    return loop_->secrets();
+}
+
+const std::string& CodeSession::id() const {
+    return loop_->id();
+}
+
+const ContextUsage& CodeSession::context() const {
+    return loop_->context();
 }
 
 const std::vector<TodoItem>& CodeSession::todos() const {

@@ -7,6 +7,7 @@
 #include "chatbot/config.h"
 #include "chatbot/result.h"
 
+#include <cstddef>
 #include <ctime>
 #include <functional>
 #include <iosfwd>
@@ -45,6 +46,8 @@ struct CodeEnvironment {
     /// true cuando el usuario pidió interrumpir (Ctrl+C). Se consulta desde el hilo principal.
     std::function<bool()> interrupted;
     std::function<std::time_t()> now;
+    /// ask_context_window. Vacía (pruebas): no se pregunta.
+    std::function<std::optional<std::size_t>(const Config&, const CancelToken&)> find_window{};
 };
 
 /// Corre moss code -p (line.kind == Code, con line.prompt) y devuelve el código de salida:

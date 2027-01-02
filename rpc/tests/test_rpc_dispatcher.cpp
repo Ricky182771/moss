@@ -2838,6 +2838,24 @@ TEST_CASE("RPC: settings.model_params.*", "[rpc][settings][ajustes]") {
         }
         CHECK(after.dump().find(rpc.config.api_key) == std::string::npos);
     }
+    SECTION("la ventana de contexto no sale en el protocolo y se conserva al guardar") {
+        std::ofstream{rpc.config_path(), std::ios::binary}
+            << R"({"models": {"nvidia": {"z-ai/glm5": {"context_window": 32768}}}})";
+        rpc.config.model_params.context_window = 32768;
+        rpc.initialize();
+        rpc.call(2, "settings.model_params.get");
+        const Json got = only(rpc)["result"];
+        CHECK_FALSE(got["params"].contains("context_window"));
+        CHECK_FALSE(got["limits"].contains("context_window"));
+        rpc.call(3, "settings.model_params.save", {{"params", {{"context_window", 9000}}}});
+        CHECK(only(rpc)["error"]["code"] == -32602);
+        rpc.call(4, "settings.model_params.save", {{"params", {{"seed", 1}}}});
+        (void)rpc.take();
+        std::ifstream in{rpc.config_path(), std::ios::binary};
+        const Json saved = Json::parse(in);
+        CHECK(saved["models"]["nvidia"]["z-ai/glm5"].dump() ==
+              R"({"seed":1,"context_window":32768})");
+    }
     SECTION("la ayuda del razonamiento depende del proveedor") {
         const std::string provider = GENERATE("gemini", "openrouter", "anthropic");
         rpc.config.provider = provider;

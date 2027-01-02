@@ -8,6 +8,7 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace {
 
@@ -133,6 +134,24 @@ TEST_CASE("Cuerpo de error con detail como alternativa", "[mapeo]") {
     REQUIRE(response.error().kind == ErrorKind::RateLimited);
     REQUIRE_THAT(response.error().message,
                  Catch::Matchers::ContainsSubstring("demasiadas peticiones"));
+}
+
+TEST_CASE("Cuerpo de error con el mensaje en la raíz o una lista de problemas", "[mapeo]") {
+    const std::pair<const char*, const char*> rows[] = {
+        {R"({"object":"error","message":"Prompt contains 40000 tokens","code":"3051"})",
+         "Prompt contains 40000 tokens"},
+        {R"({"detail":[{"loc":["body","a",0],"msg":"uno"},7,{"msg":"dos"}]})", "body: a: uno; dos"},
+        {R"({"object":"error","message":{"detail":[{"loc":["body"],"msg":"tres"}]}})", "body: tres"},
+        {R"({"error":"Not Found","message":""})", "El servidor respondió con el estado HTTP 400."},
+        {R"({"detail":[],"message":7})", "El servidor respondió con el estado HTTP 400."},
+    };
+    for (const auto& [body, message] : rows) {
+        auto harness = make_client();
+        harness.transport->responses.push_back(HttpResponse{400, body, std::nullopt, false, ""});
+        const chatbot::Result<std::string> response = harness.client->complete(sample_messages());
+        REQUIRE(response.is_error());
+        CHECK(response.error().message == message);
+    }
 }
 
 TEST_CASE("Los cuerpos de error largos se truncan", "[mapeo]") {

@@ -18,11 +18,15 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -85,6 +89,13 @@ HttpResponse ok(std::string body) {
 
 HttpResponse answer_response(const std::string& text) {
     return ok(chunk({{"content", text}}) + kDone);
+}
+
+/// Una respuesta con su "usage".
+HttpResponse measured(const std::string& text, std::size_t input, std::size_t output) {
+    const json usage{{"prompt_tokens", input}, {"completion_tokens", output}};
+    return ok(chunk({{"content", text}}) +
+              "data: " + json{{"choices", json::array()}, {"usage", usage}}.dump() + "\n\n" + kDone);
 }
 
 struct Call {
@@ -211,6 +222,16 @@ std::shared_ptr<const Tool> block_tool(const std::shared_ptr<Probe>& probe) {
              }});
 }
 
+/// Regresa size caracteres, en una línea que dice cuál llamada es.
+std::shared_ptr<const Tool> big_tool() {
+    return std::make_shared<const Tool>(
+        Tool{"big", "Big.", kAnyObject, "Leer mucho", {}, [](const json& arguments, ToolContext&) {
+                 const std::string name = arguments.at("name").get<std::string>();
+                 return ToolResult{name + ":" + std::string(arguments.at("size").get<std::size_t>(), 'x'),
+                                   "mucho", ToolStatus::Ok};
+             }});
+}
+
 chatbot::code::SystemPromptOptions no_git_options() {
     chatbot::code::SystemPromptOptions options;
     options.now = [] { return std::time_t{1700000000}; };
@@ -234,11 +255,15 @@ struct Options {
     bool interactive = true;
     std::vector<std::string> secrets{};
     bool with_read = false; ///< Agrega la herramienta read de verdad.
+    bool with_big = false;  ///< Agrega big.
     /// Las herramientas y la decisión de verdad (con este motor), en lugar de las falsas.
     std::optional<PermissionEngine> standard{};
     PermissionMode mode = PermissionMode::Ask;
     bool commands = false; ///< Con standard: también bash.
     chatbot::code::SandboxSettings sandbox{};
+    chatbot::code::ModelInfo model{};
+    bool saved = false; ///< Con sessions_dir.
+    std::optional<chatbot::code::OpenedSession> resumed{};
 };
 
 /// Un cliente sobre un GatedTransport nuevo; transport apunta a él mientras viva el cliente.
@@ -265,7 +290,9 @@ struct Harness {
     std::vector<std::pair<ToolCallInfo, ToolResult>> results;
     std::vector<std::vector<TodoItem>> todo_lists;
     std::vector<LoopState> states;
+    std::vector<chatbot::code::ContextUsage> contexts; ///< on_context.
     std::vector<std::string> notices;
+    std::vector<chatbot::code::Compaction> compactions; ///< on_compaction.
     std::vector<TurnOutcome> turns;
     std::vector<std::vector<std::string>> live; ///< on_command_output.
     std::vector<ToolResult> user_commands;
@@ -280,6 +307,9 @@ struct Harness {
                                                        chatbot::code::make_todo_write_tool()};
         if (options.with_read) {
             tools.push_back(chatbot::code::make_read_tool());
+        }
+        if (options.with_big) {
+            tools.push_back(big_tool());
         }
         session = std::make_unique<CodeSession>(
             CodeSessionEnvironment{
@@ -296,9 +326,34 @@ struct Harness {
                 .interactive = options.interactive,
                 .sandbox = options.sandbox,
                 .home = project_root_test::utf8(project.temp.path() / "home"),
+                .model = options.model,
                 .trust_file = project_root_test::utf8(project.moss / "code" / "trust.json"),
+                .sessions_dir = options.saved ? project_root_test::utf8(sessions()) : std::string{},
+                .resumed = options.resumed,
             },
             [this](CodeSession::Task task) { queue.post(std::move(task)); }, observer());
+    }
+
+    [[nodiscard]] std::filesystem::path sessions() const {
+        return project.moss / "code" / "sessions";
+    }
+    [[nodiscard]] chatbot::code::SessionStore store() const {
+        return chatbot::code::SessionStore{project_root_test::utf8(sessions())};
+    }
+    [[nodiscard]] std::string folder() const {
+        return project_root_test::utf8(
+            project_root_test::open_root(project.proy, {project.moss}).path());
+    }
+    /// La única sesión guardada, abierta otra vez (la de antes tiene que estar cerrada).
+    [[nodiscard]] chatbot::code::OpenedSession reopen() const {
+        const std::vector<chatbot::code::SessionSummary> found = store().list(folder());
+        REQUIRE(found.size() == 1);
+        const auto opened = store().open(found[0].id, folder());
+        if (opened.is_error()) {
+            UNSCOPED_INFO(opened.error().message);
+        }
+        REQUIRE(opened.is_ok());
+        return opened.value();
     }
 
     void mark() { off_thread |= std::this_thread::get_id() != ui_thread; }
@@ -312,6 +367,10 @@ struct Harness {
             } else {
                 reasoning += text;
             }
+        };
+        callbacks.on_context = [this](const chatbot::code::ContextUsage& usage) {
+            mark();
+            contexts.push_back(usage);
         };
         callbacks.on_tool_call_started = [this](std::size_t index, const std::string& name) {
             mark();
@@ -331,6 +390,10 @@ struct Harness {
         callbacks.on_todos = [this](const std::vector<TodoItem>& todos) {
             mark();
             todo_lists.push_back(todos);
+        };
+        callbacks.on_compaction = [this](const chatbot::code::Compaction& compaction) {
+            mark();
+            compactions.push_back(compaction);
         };
         callbacks.on_state = [this](LoopState state) {
             mark();
@@ -357,8 +420,11 @@ struct Harness {
         return callbacks;
     }
 
-    void respond(std::vector<HttpResponse> responses) {
-        transport->inner.responses = std::move(responses);
+    /// Lo que se contesta desde la siguiente petición (FakeTransport sigue un índice).
+    void respond(const std::vector<HttpResponse>& responses) {
+        transport->inner.responses.assign(transport->inner.requests.size(), HttpResponse{});
+        transport->inner.responses.insert(transport->inner.responses.end(), responses.begin(),
+                                          responses.end());
     }
 
     /// Vacía la cola hasta que done() (con límite de tiempo).
@@ -953,7 +1019,7 @@ TEST_CASE("code session: el recorte usa el límite del modo código, no el del c
     Harness harness;
     Options options;
     std::size_t expected_messages = 0;
-    SECTION("300 000 por defecto: cabe lo que el chat (32 000) quitaría") {
+    SECTION("sin límite por defecto: cabe lo que el chat (32 000) quitaría") {
         expected_messages = 4;
     }
     SECTION("un límite pequeño sí recorta") {
@@ -966,6 +1032,100 @@ TEST_CASE("code session: el recorte usa el límite del modo código, no el del c
     CHECK(harness.run_turn(std::string(20000, 'a')).reason == TurnEnd::Answered);
     CHECK(harness.run_turn(std::string(20000, 'b')).reason == TurnEnd::Answered);
     CHECK(harness.body(1)["messages"].size() == expected_messages);
+}
+
+TEST_CASE("code session: cuánto contexto va, estimado y según el servidor",
+          "[code_session][contexto]") {
+    Harness harness;
+    harness.open();
+    CHECK(harness.session->context().tokens == 0);
+    harness.respond({measured("uno", 10000, 50), answer_response("dos")});
+
+    CHECK(harness.run_turn("hola").reason == TurnEnd::Answered);
+    CHECK(harness.body(0)["stream_options"] == json{{"include_usage", true}});
+    const std::size_t first_bytes = harness.transport->inner.requests[0].body.size();
+    REQUIRE(harness.contexts.size() == 2);
+    CHECK(harness.contexts[0].estimated); // Antes de mandar: bytes entre 3.5.
+    CHECK(harness.contexts[0].tokens == (first_bytes * 2 + 6) / 7);
+    CHECK_FALSE(harness.contexts[1].estimated);
+    CHECK(harness.contexts[1].tokens == 10050);
+    CHECK(harness.contexts[1].window == 128000);
+    CHECK(harness.contexts[1].percent() == 7);
+
+    // Sin "usage": parte de lo que se midió y estima solo lo nuevo.
+    CHECK(harness.run_turn("otra").reason == TurnEnd::Answered);
+    const std::size_t grown = harness.transport->inner.requests[1].body.size() - first_bytes;
+    const chatbot::code::ContextUsage& now = harness.session->context();
+    CHECK(now.estimated);
+    CHECK(now.tokens == 10000 + (grown * 2 + 6) / 7);
+    CHECK(now.requests == 2);
+    CHECK(now.peak == 10050);
+    CHECK_FALSE(harness.off_thread);
+}
+
+TEST_CASE("code session: la ventana, de config.json, del proveedor o del error del servidor",
+          "[code_session][contexto]") {
+    using chatbot::code::WindowSource;
+    Harness harness;
+    Options options;
+    std::atomic<int> asked{0};
+    options.model = {"nvidia", "m", std::nullopt,
+                     [&asked](const chatbot::CancelToken&) -> std::optional<std::size_t> {
+                         ++asked;
+                         return 64000;
+                     }};
+    SECTION("configurada: no se pregunta") {
+        options.model.context_window = 32000;
+        harness.open(options);
+        CHECK(harness.session->context().window == 32000);
+        CHECK(harness.session->context().source == WindowSource::Config);
+        harness.session.reset();
+        CHECK(asked == 0);
+    }
+    SECTION("la del proveedor llega sola; otro modelo vuelve a preguntar") {
+        harness.open(options);
+        CHECK(harness.session->context().source == WindowSource::Default);
+        const auto wait = [&harness](WindowSource source) {
+            REQUIRE(harness.drain_until(
+                [&] { return harness.session->context().source == source; }));
+        };
+        wait(WindowSource::Provider);
+        CHECK(harness.session->context().window == 64000);
+        GatedTransport* other = nullptr;
+        // Mismo modelo (solo cambió la key): no se vuelve a preguntar.
+        REQUIRE(harness.session->set_client(make_client(other), {}, options.model));
+        CHECK(harness.session->context().window == 64000);
+        options.model.model = "otro";
+        REQUIRE(harness.session->set_client(make_client(other), {}, options.model));
+        CHECK(harness.session->context().source == WindowSource::Default);
+        wait(WindowSource::Provider);
+        CHECK(asked == 2);
+    }
+    SECTION("una consulta lenta no traba ni abrir ni cerrar") {
+        options.model.find_window =
+            [](const chatbot::CancelToken& cancel) -> std::optional<std::size_t> {
+            (void)cancel.wait_for(2 * kThreadTimeout);
+            return std::nullopt;
+        };
+        harness.open(options);
+        const auto start = Clock::now();
+        harness.session.reset();
+        CHECK(Clock::now() - start < std::chrono::seconds{2});
+    }
+    SECTION("la que dice el servidor al rechazar gana a la del proveedor") {
+        options.model.find_window = nullptr;
+        harness.open(options);
+        harness.respond({HttpResponse{
+            400,
+            R"({"error":{"message":"This model's maximum context length is 8192 tokens."}})",
+            std::nullopt, false, ""}});
+        const TurnOutcome outcome = harness.run_turn("hola");
+        CHECK(outcome.reason == TurnEnd::Error);
+        CHECK(outcome.unsent_input == "hola");
+        CHECK(harness.session->context().window == 8192);
+        CHECK(harness.session->context().source == WindowSource::Error);
+        CHECK(harness.transport->inner.requests.size() == 1); // Sin recortar a la mitad.
+    }
 }
 
 TEST_CASE("code session: lista de tareas", "[code_session]") {
@@ -1131,7 +1291,7 @@ TEST_CASE("code session: set_client sin cliente devuelve false", "[code_session]
     check_next_message_works(harness);
 }
 
-TEST_CASE("code session: set_client reemplaza los secretos que se ocultan",
+TEST_CASE("code session: set_client agrega los secretos nuevos a los que se ocultan",
           "[code_session][cliente]") {
     Harness harness;
     Options options;
@@ -1159,7 +1319,7 @@ TEST_CASE("code session: set_client reemplaza los secretos que se ocultan",
     harness.transport = second;
     const std::string after = read_turn();
     CHECK(after.find("clave-nueva") == std::string::npos);
-    CHECK(after.find("clave-vieja") != std::string::npos);
+    CHECK(after.find("clave-vieja") == std::string::npos); // Sigue siendo una key.
 }
 
 // ---- Editar con aprobación (las herramientas de verdad) ---------------------------------------
@@ -1177,6 +1337,7 @@ struct EditHarness : Harness {
         options.standard = std::move(engine);
         options.mode = mode;
         options.interactive = interactive;
+        options.saved = true;
         open(options);
     }
 
@@ -1372,6 +1533,9 @@ TEST_CASE("editar: destruir la sesión con una pregunta abierta o al escribir",
         REQUIRE(h.session->respond_approval(ApprovalDecision::Allow));
         h.session.reset();
         CHECK(h.disk() == "1\ndos\n"); // Completo.
+        // Lo guardado no dice que se canceló: el modelo lo repetiría.
+        const Message last = h.reopen().resumed.session.record.messages.back();
+        CHECK(last.content == chatbot::code::kInterruptedCall);
     }
     CHECK(project_root_test::names_in(h.project.proy) == std::vector<std::string>{"a.txt", "src"});
 }
@@ -1547,6 +1711,7 @@ struct CommandHarness : Harness {
         options.interactive = interactive;
         options.sandbox.mode = sandbox;
         options.secrets = {"sk-clave-muy-larga"};
+        options.saved = true;
         open(options);
     }
 
@@ -1680,6 +1845,9 @@ TEST_CASE("comandos: destruir la sesión con uno corriendo", "[code_session][com
     const auto elapsed = Clock::now() - start;
     chatbot_test::report_latency("destruir la sesión con un comando", elapsed);
     CHECK(elapsed < std::chrono::seconds{1}); // Sin el tiempo de gracia de cancelar.
+    const chatbot::code::SessionRecord record = h.reopen().resumed.session.record;
+    CHECK(record.messages.back().content == chatbot::code::kInterruptedCall);
+    CHECK(record.notes.back().shown == "Interrumpida");
     const std::size_t seen = h.live.size();
     h.queue.run_until([] { return false; }, std::chrono::milliseconds{50});
     CHECK(h.live.size() == seen);
@@ -1761,6 +1929,13 @@ TEST_CASE("comandos: lo que se niega sin preguntar", "[code_session][comandos]")
 TEST_CASE("comandos: siempre en este proyecto", "[code_session][comandos]") {
     CommandHarness h;
     const std::filesystem::path local = h.project.proy / ".moss" / "settings.local.json";
+    SECTION("con una key en el comando no se ofrece") {
+        h.respond({command_response("touch sk-clave-muy-larga"), answer_response("Listo.")});
+        CHECK(h.ask().rules.empty());
+        CHECK_FALSE(h.session->respond_approval(ApprovalDecision::AllowAlways));
+        REQUIRE(h.session->respond_approval(ApprovalDecision::Reject));
+        h.finish_turn();
+    }
     SECTION("la regla se guarda, vale ya y queda aceptada") {
         h.respond({command_response("touch uno"), command_response("touch uno && touch uno"),
                    answer_response("Listo.")});
@@ -1862,10 +2037,15 @@ TEST_CASE("comandos del usuario: corren sin preguntar y el modelo los ve despué
         h.respond({answer_response("Bien.")});
         CHECK(h.run_turn("sigue").reason == TurnEnd::Answered);
     }
-    SECTION("destruir con uno corriendo") {
+    SECTION("destruir con uno corriendo: al reanudar se sabe") {
+        h.respond({answer_response("Hola.")});
+        CHECK(h.run_turn("hola").reason == TurnEnd::Answered);
         REQUIRE(h.session->run_command("echo ya; sleep 60"));
         h.wait_output();
         h.session.reset();
+        const std::string note = h.reopen().resumed.session.note;
+        CHECK(note.find("$ echo ya; sleep 60") != std::string::npos);
+        CHECK(note.find(chatbot::code::kInterruptedCall) != std::string::npos);
     }
 }
 
@@ -1902,4 +2082,553 @@ TEST_CASE("comandos: en Sin preguntar van aislados; los aprobados, no",
     REQUIRE(h.session->respond_approval(ApprovalDecision::Allow));
     h.finish_turn();
     CHECK(std::filesystem::exists(h.project.outside / "nuevo.txt"));
+}
+
+// --- Guardar y reanudar ---
+
+TEST_CASE("code session: se guarda desde la primera respuesta, con cada mensaje",
+          "[code_session][sesiones]") {
+    Harness harness;
+    Options options;
+    options.saved = true;
+    options.model = {"nvidia", "m1", std::nullopt, {}};
+    harness.open(options);
+    CHECK(harness.session->id().empty());
+    CHECK_FALSE(std::filesystem::exists(harness.sessions())); // Abrir no deja basura.
+
+    // Una petición que falla sin ninguna respuesta, tampoco.
+    harness.respond({HttpResponse{401, "{}", std::nullopt, false, ""}});
+    CHECK(harness.run_turn("nada").unsent_input == "nada");
+    CHECK_FALSE(std::filesystem::exists(harness.sessions()));
+
+    harness.respond({calls_response({{"a", "count", "{}"}}, "voy", "reasoning", "pienso"),
+                     answer_response("listo")});
+    std::size_t saved_before_result = 0;
+    harness.after_result = [&](const ToolCallInfo&) {
+        saved_before_result = std::filesystem::exists(harness.sessions()) ? 1 : 0;
+    };
+    CHECK(harness.run_turn("  Hola\nmundo ").reason == TurnEnd::Answered);
+    CHECK(saved_before_result == 1);
+    CHECK_FALSE(harness.session->id().empty());
+
+    const std::string folder = harness.folder();
+    std::vector<chatbot::code::SessionSummary> found = harness.store().list(folder);
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].problem.empty());
+    CHECK(found[0].id == harness.session->id());
+    CHECK(found[0].title == "Hola mundo");
+    CHECK(found[0].model == "m1");
+    CHECK(found[0].messages == 3);
+    CHECK(found[0].updated_at == 1700000000);
+    CHECK(harness.store().list("/otra").empty());
+
+    // Abierta: nadie más la puede abrir ni borrar.
+    const auto busy = harness.store().open(found[0].id, folder);
+    REQUIRE(busy.is_error());
+    CHECK(busy.error().message == "Esa sesión está abierta en otra terminal.");
+    CHECK(harness.store().remove(found[0].id, folder).has_value());
+
+    const std::vector<Message> before = harness.session->history();
+    harness.session.reset();
+    options.resumed = harness.reopen();
+    CHECK(options.resumed->resumed.unsent.empty());
+    CHECK(options.resumed->resumed.interrupted == 0);
+    harness.open(options);
+    options.resumed.reset();
+    const std::vector<Message>& after = harness.session->history();
+    REQUIRE(after.size() == before.size());
+    CHECK(after[0].content == before[0].content); // Las instrucciones se arman otra vez.
+    CHECK(after[2].reasoning == "pienso");
+    CHECK(after[2].reasoning_key == chatbot::ReasoningKey::Reasoning);
+    CHECK(after[2].tool_calls.at(0).name == "count");
+    CHECK(harness.session->record().notes[3].shown == "contado");
+    CHECK(harness.session->context().tokens > 0);
+
+    harness.respond({answer_response("sigo")});
+    CHECK(harness.run_turn("otra").reason == TurnEnd::Answered);
+    const json sent = harness.body(0)["messages"];
+    CHECK(sent.size() == 6);
+    CHECK(sent.back()["content"] ==
+          "[This session was resumed after 1 minute. Files may have changed since: read them again "
+          "before editing.]\n\notra");
+    CHECK(sent[2]["reasoning"] == "pienso");
+    // Sigue siendo la misma sesión.
+    found = harness.store().list(folder);
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].messages == 5);
+}
+
+TEST_CASE("code session: cerrar durante una respuesta deja el mensaje para la caja",
+          "[code_session][sesiones]") {
+    Harness harness;
+    Options options;
+    options.saved = true;
+    harness.open(options);
+    harness.respond({answer_response("uno")});
+    CHECK(harness.run_turn("hola").reason == TurnEnd::Answered);
+    harness.transport->block_at = 1;
+    REQUIRE(harness.session->send("segundo"));
+    REQUIRE(harness.transport->blocked.wait_for(kThreadTimeout));
+    harness.session.reset();
+
+    const chatbot::code::OpenedSession opened = harness.reopen();
+    CHECK(opened.resumed.unsent == "segundo");
+    CHECK(opened.resumed.session.record.messages.size() == 3); // System, hola y uno.
+}
+
+TEST_CASE("code session: una key no llega al archivo", "[code_session][sesiones]") {
+    const std::string key = "sk-" + std::string(24, 'k');
+    Harness harness;
+    Options options;
+    options.saved = true;
+    options.secrets = {key};
+    options.with_read = true;
+    project_root_test::write_file(harness.project.proy / "con-key.txt", "API=" + key + "\n");
+    harness.open(options);
+    harness.respond({calls_response({{"a", "read", R"({"path": "con-key.txt"})"},
+                                     {"b", "count", json{{"x", key}}.dump()}},
+                                    "uso " + key, "reasoning", "pienso en " + key),
+                     answer_response("la key es " + key)});
+    CHECK(harness.run_turn("mi key es " + key).reason == TurnEnd::Answered);
+    harness.session.reset();
+    std::size_t files = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(harness.project.moss)) {
+        if (entry.is_regular_file()) {
+            ++files;
+            std::ifstream in{entry.path(), std::ios::binary};
+            const std::string text{std::istreambuf_iterator<char>{in}, {}};
+            CHECK(text.find(key) == std::string::npos);
+        }
+    }
+    CHECK(files == 3); // La sesión, su candado y credentials.json.
+    (void)harness.reopen(); // Y se puede abrir.
+}
+
+TEST_CASE("code session: cambiar la key no destapa la anterior", "[code_session][sesiones]") {
+    const std::string old_key = "sk-" + std::string(24, 'v');
+    Harness harness;
+    Options options;
+    options.saved = true;
+    options.secrets = {old_key};
+    options.with_read = true;
+    harness.open(options);
+    harness.respond({answer_response("uno")});
+    CHECK(harness.run_turn("mi key es " + old_key).reason == TurnEnd::Answered);
+    GatedTransport* other = nullptr;
+    REQUIRE(harness.session->set_client(make_client(other), {"sk-nueva-key-de-prueba"}, {}));
+    harness.transport = other;
+    project_root_test::write_file(harness.project.proy / "vieja.txt", "API=" + old_key + "\n");
+    harness.respond({calls_response({{"a", "read", R"({"path": "vieja.txt"})"}}),
+                     answer_response("dos")});
+    CHECK(harness.run_turn("sigue").reason == TurnEnd::Answered);
+    CHECK(harness.tool_contents().back().find("API=") != std::string::npos);
+    CHECK(harness.tool_contents().back().find(old_key) == std::string::npos); // Ni al modelo.
+    const std::string file = project_root_test::disk(
+        harness.sessions() / (harness.session->id() + ".json"));
+    CHECK(file.find("sigue") != std::string::npos);
+    CHECK(file.find(old_key) == std::string::npos);
+}
+
+TEST_CASE("code session: las herramientas no ven las sesiones", "[code_session][sesiones]") {
+    Harness harness;
+    Options options;
+    options.saved = true;
+    options.standard = PermissionEngine{};
+    options.mode = PermissionMode::AcceptEdits;
+    harness.open(options);
+    harness.respond({answer_response("uno")});
+    CHECK(harness.run_turn("hola").reason == TurnEnd::Answered);
+    const std::string file =
+        project_root_test::utf8(harness.sessions() / (harness.session->id() + ".json"));
+    REQUIRE(std::filesystem::exists(project_root_test::from_utf8(file)));
+    harness.respond({
+        calls_response({{"a", "read", json{{"path", file}}.dump()},
+                        {"b", "write", json{{"path", file}, {"content", "x"}}.dump()},
+                        {"c", "glob", json{{"pattern", "*"}, {"path", file}}.dump()}}),
+        answer_response("no pude")});
+    CHECK(harness.run_turn("léela").reason == TurnEnd::Answered);
+    REQUIRE(harness.results.size() == 3);
+    for (const auto& [call, result] : harness.results) {
+        INFO(call.name << ": " << result.text);
+        CHECK(result.is_error());
+    }
+}
+
+TEST_CASE("code session: si no se puede guardar, un solo aviso y otro cuando vuelve",
+          "[code_session][sesiones]") {
+    Harness harness;
+    Options options;
+    options.saved = true;
+    // Donde iría la carpeta hay un archivo.
+    std::filesystem::create_directories(harness.sessions().parent_path());
+    project_root_test::write_file(harness.sessions(), "estorbo");
+    harness.open(options);
+    harness.respond({answer_response("uno"), answer_response("dos"), answer_response("tres")});
+    CHECK(harness.run_turn("a").reason == TurnEnd::Answered);
+    CHECK(harness.run_turn("b").reason == TurnEnd::Answered);
+    REQUIRE(harness.drain_until([&] { return !harness.notices.empty(); }));
+    REQUIRE(harness.notices.size() == 1);
+    CHECK(harness.notices[0].starts_with("No se puede guardar la sesión: "));
+
+    std::filesystem::remove(harness.sessions());
+    CHECK(harness.run_turn("c").reason == TurnEnd::Answered);
+    REQUIRE(harness.drain_until([&] { return harness.notices.size() > 1; }));
+    CHECK(harness.notices[1] == "La sesión ya se está guardando otra vez.");
+    CHECK(harness.store().list(harness.folder()).size() == 1);
+}
+
+// --- Podar y compactar ---
+
+namespace {
+
+/// Una ventana de 20 000 tokens (70 000 bytes): cada big de 15 000 es un 21 %.
+struct ContextHarness : Harness {
+    int made = 0;
+
+    static Options small_window(std::size_t prune = 60, std::size_t compact = 80) {
+        Options options;
+        options.with_big = true;
+        options.model.context_window = 20000;
+        options.limits.prune_percent = prune;
+        options.limits.compact_percent = compact;
+        return options;
+    }
+    /// Una respuesta que llama a big; los resultados son "r1:xxx", "r2:xxx"…
+    HttpResponse reads(std::size_t size = 15000) {
+        const std::string name = "r" + std::to_string(++made);
+        return calls_response({{"id_" + name, "big", json{{"name", name}, {"size", size}}.dump()}});
+    }
+    [[nodiscard]] bool noticed(const std::string& part) const {
+        return std::any_of(notices.begin(), notices.end(), [&](const std::string& notice) {
+            return notice.find(part) != std::string::npos;
+        });
+    }
+    /// Espera a que termine un compact() y a que se atiendan sus avisos.
+    void wait_idle() {
+        REQUIRE(drain_until([this] { return !session->busy(); }));
+        REQUIRE(drain_until([this] { return states.back() == LoopState::Idle; }));
+    }
+    /// El contenido del mensaje at de la petición request.
+    [[nodiscard]] std::string sent(std::size_t request, std::size_t at) const {
+        return body(request)["messages"].at(at)["content"].get<std::string>();
+    }
+    [[nodiscard]] std::size_t requests() const { return transport->inner.requests.size(); }
+};
+
+} // namespace
+
+TEST_CASE("podar: a medio turno, de una vez, y el prefijo no vuelve a cambiar",
+          "[code_session][podar]") {
+    ContextHarness h;
+    h.open(ContextHarness::small_window());
+    h.respond({h.reads(), h.reads(), h.reads(), h.reads(1000), answer_response("listo")});
+    CHECK(h.run_turn("lee mucho").reason == TurnEnd::Answered);
+    REQUIRE(h.requests() == 5);
+    CHECK(h.sent(2, 3).starts_with("r1:")); // Al 53 % todavía no.
+    const json pruned = h.body(3)["messages"];
+    CHECK(pruned[3]["content"].get<std::string>().starts_with("[Old tool output removed"));
+    CHECK(pruned[5]["content"].get<std::string>().starts_with("[Old tool output removed"));
+    CHECK(pruned[7]["content"].get<std::string>().starts_with("r3:")); // La última respuesta.
+    const json next = h.body(4)["messages"];
+    for (std::size_t i = 0; i < pruned.size(); ++i) {
+        CHECK(next[i] == pruned[i]);
+    }
+    CHECK(h.noticed("Se quitaron 2 resultados viejos del contexto."));
+    CHECK(h.session->context().pruned == 2);
+    CHECK(h.session->history()[3].content.size() > 15000); // El registro no cambia.
+    CHECK(h.compactions.empty());
+    CHECK_FALSE(h.off_thread);
+}
+
+TEST_CASE("podar: 0 lo apaga, y si libera poco no se hace", "[code_session][podar]") {
+    ContextHarness h;
+    SECTION("apagado") {
+        h.open(ContextHarness::small_window(0, 0));
+        h.respond({h.reads(), h.reads(), h.reads(), answer_response("listo")});
+    }
+    SECTION("libera menos del 10 %") {
+        h.open(ContextHarness::small_window());
+        h.respond({h.reads(5000), h.reads(40000), answer_response("listo")});
+    }
+    CHECK(h.run_turn("lee").reason == TurnEnd::Answered);
+    CHECK(h.session->context().pruned == 0);
+    CHECK(h.sent(h.requests() - 1, 3).starts_with("r1:"));
+}
+
+TEST_CASE("compactar: a medio turno, y el turno termina", "[code_session][compactar]") {
+    ContextHarness h;
+    Options options = ContextHarness::small_window(0);
+    options.saved = true;
+    h.open(options);
+    h.respond({h.reads(), h.reads(), h.reads(), h.reads(), answer_response("EL RESUMEN"),
+               h.reads(100), answer_response("listo")});
+    CHECK(h.run_turn("lee mucho").reason == TurnEnd::Answered);
+    REQUIRE(h.requests() == 7);
+
+    // El resumen: aparte, sin herramientas y con los resultados recortados.
+    const json summary = h.body(4);
+    CHECK_FALSE(summary.contains("tools"));
+    REQUIRE(summary["messages"].size() == 2);
+    CHECK(summary["messages"][0]["role"] == "system");
+    CHECK(h.sent(4, 1).find("<transcript>") != std::string::npos);
+    CHECK(h.sent(4, 1).size() < 6000);
+
+    // La siguiente: sistema y un User con el resumen y la petición textual.
+    const json after = h.body(5)["messages"];
+    REQUIRE(after.size() == 2);
+    CHECK(h.sent(5, 1).find("EL RESUMEN") != std::string::npos);
+    CHECK(h.sent(5, 1).find("verbatim:\n\nlee mucho\n\n") != std::string::npos);
+    CHECK(h.sent(5, 1).ends_with("Continue from where the summary ends.]"));
+    const json last = h.body(6)["messages"];
+    REQUIRE(last.size() == 4);
+    CHECK(last[1] == after[1]);
+
+    REQUIRE(h.compactions.size() == 1);
+    CHECK(h.compactions[0].before >= 80);
+    CHECK(h.compactions[0].after < 30);
+    CHECK(h.session->context().compactions == 1);
+    CHECK(h.session->context().requests == 7);
+    CHECK(h.session->history().size() == 13); // System, User, cinco pasos y la respuesta.
+    CHECK(std::find(h.states.begin(), h.states.end(), LoopState::Compacting) != h.states.end());
+
+    // Guardada y reanudada, manda lo mismo.
+    h.session.reset();
+    options.resumed = h.reopen();
+    h.open(options);
+    CHECK(h.session->context().compactions == 1);
+    h.respond({answer_response("aquí")});
+    CHECK(h.run_turn("sigue").reason == TurnEnd::Answered);
+    const json resumed = h.body(0)["messages"];
+    REQUIRE(resumed.size() == 6);
+    CHECK(resumed[1] == after[1]);
+}
+
+TEST_CASE("compactar: no cuenta como paso, y conserva la última respuesta si cabe",
+          "[code_session][compactar]") {
+    ContextHarness h;
+    Options options = ContextHarness::small_window(0);
+    options.limits.max_steps = 5;
+    h.open(options);
+    h.respond({h.reads(), h.reads(), h.reads(), h.reads(13000), answer_response("RESUMEN"),
+               answer_response("listo")});
+    CHECK(h.run_turn("lee").reason == TurnEnd::Answered);
+    const json after = h.body(5)["messages"];
+    REQUIRE(after.size() == 4);
+    CHECK(h.sent(5, 3).starts_with("r4:"));
+}
+
+TEST_CASE("compactar: dos veces en una sesión, y nunca en ciclo", "[code_session][compactar]") {
+    ContextHarness h;
+    h.open(ContextHarness::small_window(0));
+    SECTION("dos veces") {
+        h.respond({h.reads(), h.reads(), h.reads(), h.reads(), answer_response("PRIMERO"), h.reads(),
+                   h.reads(), h.reads(), h.reads(), answer_response("SEGUNDO"),
+                   answer_response("listo")});
+        CHECK(h.run_turn("lee").reason == TurnEnd::Answered);
+        REQUIRE(h.compactions.size() == 2);
+        CHECK(h.sent(9, 1).find("PRIMERO") != std::string::npos); // Se resume sobre el anterior.
+        CHECK(h.sent(10, 1).find("SEGUNDO") != std::string::npos);
+        CHECK(h.sent(10, 1).find("PRIMERO") == std::string::npos);
+        CHECK(h.body(10)["messages"].size() == 2);
+    }
+    SECTION("si compactado sigue arriba, el turno se detiene") {
+        // La petición sola ya llena la ventana.
+        const std::string huge(55000, 'p');
+        h.respond({h.reads(), answer_response("RESUMEN"), answer_response("no debe llegar")});
+        const TurnOutcome outcome = h.run_turn(huge);
+        CHECK(outcome.reason == TurnEnd::ContextFull);
+        CHECK(h.noticed("es muy chica para esta tarea"));
+        CHECK(h.compactions.size() == 1);
+        CHECK(h.requests() == 2);
+        CHECK(h.session->state() == LoopState::Idle);
+    }
+}
+
+TEST_CASE("compactar: cancelar, fallar o un resumen vacío dejan todo como estaba",
+          "[code_session][compactar][cancelar]") {
+    ContextHarness h;
+    h.open(ContextHarness::small_window(0));
+    SECTION("Esc a la mitad") {
+        h.transport->block_at = 4;
+        h.respond({h.reads(), h.reads(), h.reads(), h.reads()});
+        REQUIRE(h.session->send("lee"));
+        REQUIRE(h.drain_until([&] { return h.session->state() == LoopState::Compacting; }));
+        REQUIRE(h.transport->blocked.wait_for(kThreadTimeout));
+        const auto start = Clock::now();
+        h.session->cancel();
+        REQUIRE(h.wait_turn(0));
+        CHECK(Clock::now() - start < std::chrono::seconds{2});
+        CHECK(h.turns[0].reason == TurnEnd::Cancelled);
+        CHECK(h.turns[0].unsent_input.empty());
+        CHECK(h.compactions.empty());
+        CHECK(h.session->context().compactions == 0);
+        CHECK(one_result_per_call(h.session->history()));
+    }
+    SECTION("destruir a la mitad") {
+        h.transport->block_at = 4;
+        h.respond({h.reads(), h.reads(), h.reads(), h.reads()});
+        REQUIRE(h.session->send("lee"));
+        REQUIRE(h.drain_until([&] { return h.session->state() == LoopState::Compacting; }));
+        const auto start = Clock::now();
+        h.session.reset();
+        CHECK(Clock::now() - start < std::chrono::seconds{2});
+    }
+    SECTION("error, vacío o solo llamadas: un aviso, sigue y no insiste hasta crecer 5 %") {
+        const HttpResponse bad = GENERATE(
+            HttpResponse{401, R"({"error":{"message":"no"}})", std::nullopt, false, ""},
+            answer_response("  \n"), calls_response({{"z", "big", "{}"}}));
+        h.respond({h.reads(), h.reads(), h.reads(), h.reads(12000), bad, h.reads(100), h.reads(5000),
+                   answer_response("RESUMEN"), answer_response("listo")});
+        CHECK(h.run_turn("lee").reason == TurnEnd::Answered);
+        CHECK(h.noticed("No se pudo compactar; el contexto sigue como estaba."));
+        CHECK(h.requests() == 9);
+        CHECK(h.body(5)["messages"].size() == 10); // La de siempre, completa.
+        CHECK(h.body(6)["messages"].size() == 12); // Creció menos del 5 %: no se intenta.
+        CHECK(h.compactions.size() == 1);
+    }
+}
+
+TEST_CASE("compactar: /compact entre turnos, con en qué fijarse", "[code_session][compactar]") {
+    ContextHarness h;
+    h.open(ContextHarness::small_window());
+    CHECK_FALSE(h.session->compact()); // Nada que resumir.
+    h.respond({h.reads(), answer_response("uno"), answer_response("RESUMEN"), answer_response("dos")});
+    CHECK(h.run_turn("primera").reason == TurnEnd::Answered);
+    const auto compact = [&h] {
+        REQUIRE(h.session->compact("las pruebas"));
+        CHECK(h.session->busy());
+        CHECK_FALSE(h.session->send("otra"));
+        h.wait_idle();
+    };
+    SECTION("el resumen va al principio del siguiente mensaje") {
+        compact();
+        CHECK(h.turns.size() == 1); // No es un turno.
+        CHECK(h.sent(2, 1).ends_with("special attention to: las pruebas"));
+        REQUIRE(h.compactions.size() == 1);
+        CHECK_FALSE(h.session->compact()); // Nada nuevo.
+        CHECK(h.run_turn("segunda").reason == TurnEnd::Answered);
+        REQUIRE(h.body(3)["messages"].size() == 2);
+        CHECK(h.sent(3, 1).find("RESUMEN") != std::string::npos);
+        CHECK(h.sent(3, 1).ends_with("\n\nsegunda"));
+    }
+    SECTION("un resumen cortado por Máx. tokens se usa, y lo dice") {
+        h.respond({ok(chunk({{"content", "RESUMEN A MED"}}) +
+                      "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n" +
+                      kDone),
+                   answer_response("dos")});
+        compact();
+        CHECK(h.noticed("quedó cortado por el límite de tokens"));
+        CHECK(h.run_turn("segunda").reason == TurnEnd::Answered);
+        CHECK(h.sent(3, 1).find("RESUMEN A MED\n[This summary was cut short") !=
+              std::string::npos);
+    }
+    SECTION("si la petición siguiente falla, regresa mi mensaje y el resumen sigue") {
+        h.respond({answer_response("RESUMEN"),
+                   HttpResponse{401, R"({"error":{"message":"no"}})", std::nullopt, false, ""},
+                   answer_response("dos")});
+        compact();
+        const TurnOutcome failed = h.run_turn("segunda");
+        CHECK(failed.unsent_input == "segunda");
+        CHECK(h.run_turn("segunda").reason == TurnEnd::Answered);
+        CHECK(h.sent(4, 1).find("RESUMEN") != std::string::npos);
+        CHECK(h.sent(4, 1).ends_with("\n\nsegunda"));
+    }
+    SECTION("Esc lo detiene") {
+        h.transport->block_at = 2;
+        REQUIRE(h.session->compact());
+        REQUIRE(h.transport->blocked.wait_for(kThreadTimeout));
+        h.session->cancel();
+        h.wait_idle();
+        CHECK(h.noticed("No se compactó"));
+        CHECK(h.compactions.empty());
+        CHECK(h.run_turn("segunda").reason == TurnEnd::Answered);
+    }
+}
+
+TEST_CASE("compactar: history_limit_bytes no se lleva el resumen", "[code_session][compactar]") {
+    ContextHarness h;
+    Options options = ContextHarness::small_window(0, 0);
+    options.limits.history_limit_bytes = 8000;
+    h.open(options);
+    h.respond({answer_response("uno"), answer_response("RESUMEN"), answer_response("dos"),
+               answer_response("tres")});
+    CHECK(h.run_turn("primera").reason == TurnEnd::Answered);
+    REQUIRE(h.session->compact());
+    h.wait_idle();
+    CHECK(h.run_turn(std::string(9000, 'a')).reason == TurnEnd::Answered);
+    CHECK(h.run_turn("tercera").reason == TurnEnd::Answered);
+    REQUIRE(h.body(3)["messages"].size() == 2);
+    CHECK(h.sent(3, 1).find("RESUMEN") != std::string::npos);
+    CHECK(h.sent(3, 1).ends_with("\n\ntercera"));
+    CHECK(h.noticed("code.history_limit_bytes"));
+}
+
+TEST_CASE("compactar: el servidor dice que no cupo", "[code_session][compactar]") {
+    const HttpResponse full{
+        400,
+        // Mistral: el mensaje en la raíz.
+        R"({"object":"error","message":"Prompt contains 9500 tokens, too large for model with 9000 maximum context length"})",
+        std::nullopt, false, ""};
+    ContextHarness h;
+    Options options = ContextHarness::small_window();
+    options.model.context_window.reset(); // 128 000: los umbrales no llegan.
+    SECTION("se aprende la ventana, se compacta y se repite una vez") {
+        options.limits.max_steps = 2;
+        h.open(options);
+        h.respond({h.reads(), full, answer_response("RESUMEN"), answer_response("listo")});
+        CHECK(h.run_turn("lee").reason == TurnEnd::Answered);
+        CHECK(h.session->context().window == 9000);
+        CHECK(h.compactions.size() == 1);
+        CHECK(h.requests() == 4);
+    }
+    SECTION("si vuelve a fallar, el turno termina y dice qué hacer") {
+        h.open(options);
+        h.respond({h.reads(), full, answer_response("RESUMEN"), full});
+        const TurnOutcome outcome = h.run_turn("lee");
+        CHECK(outcome.reason == TurnEnd::Error);
+        REQUIRE(outcome.error.has_value());
+        CHECK(outcome.error->message.find("/clear") != std::string::npos);
+        CHECK(outcome.unsent_input.empty());
+        CHECK(h.requests() == 4);
+    }
+    SECTION("en la primera petición del turno, el mensaje regresa si no se puede") {
+        h.open(options);
+        h.respond({h.reads(), answer_response("uno")});
+        CHECK(h.run_turn("lee").reason == TurnEnd::Answered);
+        h.respond({full, answer_response("")});
+        const TurnOutcome outcome = h.run_turn("otra");
+        CHECK(outcome.reason == TurnEnd::Error);
+        CHECK(outcome.unsent_input == "otra");
+        check_next_message_works(h);
+    }
+}
+
+TEST_CASE("compactar: otro modelo con una ventana menor, y /deshacer después",
+          "[code_session][compactar]") {
+    ContextHarness h;
+    Options options = ContextHarness::small_window();
+    options.model.context_window = 128000;
+    h.open(options);
+    h.respond({h.reads(), h.reads(), h.reads(), answer_response("uno")});
+    CHECK(h.run_turn("lee").reason == TurnEnd::Answered);
+    GatedTransport* other = nullptr;
+    options.model.model = "chico";
+    options.model.context_window = 16000;
+    REQUIRE(h.session->set_client(make_client(other), {}, options.model));
+    h.transport = other;
+    h.respond({answer_response("RESUMEN"), answer_response("dos")});
+    CHECK(h.run_turn("sigue").reason == TurnEnd::Answered);
+    // Primero poda (la última respuesta con llamadas se queda) y, si con eso cabe, no compacta.
+    CHECK(h.session->context().pruned == 2);
+    CHECK(h.session->context().percent() < 80);
+}
+
+TEST_CASE("contexto: avisa si las instrucciones ya ocupan la mitad de la ventana",
+          "[code_session][contexto]") {
+    Harness h;
+    Options options;
+    options.model.context_window = 1024;
+    h.open(options);
+    REQUIRE(h.drain_until([&] { return !h.notices.empty(); }));
+    CHECK(h.notices[0].find("ya ocupan el ") != std::string::npos);
 }

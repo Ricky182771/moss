@@ -409,6 +409,41 @@ TEST_CASE("load_config trae los ajustes del modelo efectivo, también con CHAT_M
               "Ajustes de b: top_k no es válido; se usa el predeterminado."});
 }
 
+TEST_CASE("La ventana de contexto se lee, se valida y se guarda, pero nunca se manda",
+          "[ajustes][config]") {
+    const chatbot_test::ScopedTempDir dir;
+    std::vector<std::string> warnings;
+    const auto load = [&](const std::string& value) {
+        const std::string path = write_config(
+            dir, R"({"models": {"nvidia": {"m": {"context_window": )" + value + "}}}}");
+        warnings.clear();
+        const auto loaded = chatbot::load_model_params(path, "nvidia", "m", warnings);
+        REQUIRE(loaded.is_ok());
+        return loaded.value();
+    };
+    for (const std::int64_t value : {1024, 131072, 10000000}) {
+        const ModelParams params = load(std::to_string(value));
+        CHECK(params.context_window == value);
+        CHECK(warnings.empty());
+        CHECK_FALSE(params.empty());
+        CHECK(chatbot::model_params_to_json(params) ==
+              "{\"context_window\":" + std::to_string(value) + "}");
+        CHECK(chatbot::request_param_keys("nvidia", params).empty());
+        CHECK(chatbot::request_preview("m", "nvidia", params, 1) ==
+              chatbot::request_preview("m", "nvidia", {}, 1));
+    }
+    for (const char* bad : {"1023", "10000001", "-5", "\"131072\"", "1.5"}) {
+        INFO(bad);
+        CHECK(load(bad).empty());
+        CHECK(warnings == std::vector<std::string>{
+                              "Ajustes de m: context_window no es válido; se usa el "
+                              "predeterminado."});
+    }
+    chatbot::cli::ModelParamsForm form{load("32768")};
+    CHECK(form.numbers.back() == "32768");
+    CHECK(form.draft().context_window == 32768);
+}
+
 TEST_CASE("Guardar quita lo Predeterminado y conserva las demás llaves", "[ajustes][config]") {
     const chatbot_test::ScopedTempDir dir;
     const std::string path = write_config(dir, R"({"provider": "nvidia", "zzz": [1],

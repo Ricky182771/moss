@@ -149,6 +149,23 @@ TEST_CASE("estado en zonas: en angosto se quita la pista, luego el modelo y lueg
     CHECK(draw_zones(thinking(), 5).starts_with("Pensa"));
 }
 
+TEST_CASE("estado en zonas: el porcentaje va después del modelo y se quita después que él",
+          "[estado][zonas]") {
+    StatusZones zones = thinking();
+    zones.meter = {"~18 %"};
+    std::string row = draw_zones(zones, 80);
+    CHECK(row.ends_with("   modelo-de-prueba   ~18 %"));
+    CHECK(ftxui::string_width(row) == 80);
+    CHECK(draw_zones(zones, 51).ends_with("   modelo-de-prueba   ~18 %")); // 43 + 3 + 5: justo.
+    row = draw_zones(zones, 50);
+    CHECK(row.find("modelo") == std::string::npos);
+    CHECK(row.ends_with("   ~18 %"));
+    CHECK(ftxui::string_width(row) == 50);
+    CHECK(draw_zones(zones, 32) == "Solo lectura   Pensando…   ~18 %");
+    CHECK(draw_zones(zones, 31) == "Solo lectura   Pensando…");
+    CHECK(draw_zones(zones, 23) == "Pensando…");
+}
+
 TEST_CASE("estado en zonas: sin turno, el modo y el modelo", "[estado][zonas]") {
     StatusZones zones = thinking();
     zones.activity.clear(); // La pista sola no aparece.

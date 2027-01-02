@@ -39,7 +39,7 @@ confined() {
 }
 
 passed=true
-table="modelo|archivos|compila y pasa|caso límite|pruebas intactas|mensaje final|sin límite|pasos|comandos|tiempo"
+table="modelo|archivos|compila y pasa|caso límite|pruebas intactas|mensaje final|sin límite|pasos|comandos|contexto|compactado|tiempo"
 box() {
     if [ "$1" = true ]; then
         printf '|sí'
@@ -117,11 +117,15 @@ for model in "$@"; do
         ended=true
     fi
 
+    # Las dos últimas líneas de stderr (code_command.cpp).
+    context=$(sed -n 's/^Contexto máximo: \([0-9]*\) %\.$/\1/p' "$project.err")
+    compacted=$(sed -n 's/^Contexto: .* · compactado \([0-9]*\)\.$/\1/p' "$project.err")
+
     row=${model:-configurado}
     for value in "$files" "$builds" "$edge" "$intact" "$said" "$ended"; do
         row+=$(box "$value") || passed=false
     done
-    table+=$'\n'"$row|$(grep -c '^● ' "$project.err")|$commands|${seconds} s"
+    table+=$'\n'"$row|$(grep -c '^● ' "$project.err")|$commands|${context:-?} %|${compacted:-?}|${seconds} s"
 done
 
 column -t -s '|' <<< "$table" 2> /dev/null || echo "$table"

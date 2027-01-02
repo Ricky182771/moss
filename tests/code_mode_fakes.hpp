@@ -120,7 +120,8 @@ struct CodeModeHarness {
         session.home = display;
         return chatbot::cli::CodeModeEnvironment{
             .session = std::move(session),
-            .app_data_dir = std::nullopt,
+            // Como en la app: la carpeta que tiene las conversaciones.
+            .app_data_dir = utf8(fakes.dir.path()),
             .portable_dir = std::nullopt,
             .home = home,
         };

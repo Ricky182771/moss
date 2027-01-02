@@ -28,6 +28,8 @@ struct ChatError {
     int http_status = 0; ///< 0 si no hubo respuesta HTTP.
     std::string message;
     std::optional<std::chrono::seconds> retry_after;
+    /// error.code del servidor ("context_length_exceeded"), si es una cadena. No se muestra.
+    std::string code{};
 };
 
 /// Etiqueta legible (en español) para un tipo de error.

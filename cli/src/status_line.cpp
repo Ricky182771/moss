@@ -104,14 +104,17 @@ ftxui::Element zoned_status_line(const StatusZones& zones, int width) {
         ftxui::Element part = ftxui::text(item.text);
         return item.style ? std::move(part) | item.style : std::move(part);
     };
-    // Primero todo; luego sin hint, sin right y sin left (este último siempre se dibuja).
+    // Primero todo; luego sin hint, sin right, sin meter y sin left (este último siempre se dibuja).
     struct Layout {
         bool hint;
         bool right;
+        bool meter;
         bool left;
     };
-    for (const Layout layout : {Layout{true, true, true}, Layout{false, true, true},
-                                Layout{false, false, true}, Layout{false, false, false}}) {
+    for (const Layout layout :
+         {Layout{true, true, true, true}, Layout{false, true, true, true},
+          Layout{false, false, true, true}, Layout{false, false, false, true},
+          Layout{false, false, false, false}}) {
         if (layout.hint && (zones.hint.empty() || zones.activity.empty())) {
             continue;
         }
@@ -128,10 +131,18 @@ ftxui::Element zoned_status_line(const StatusZones& zones, int width) {
             }
         }
         const bool left = layout.left && !zones.left.text.empty();
-        const bool right = layout.right && !zones.right.text.empty();
+        std::vector<const StatusItem*> right;
+        int right_width = 0; // Con los espacios entre sus partes.
+        for (const auto& [shown, item] : {std::pair{layout.right, &zones.right},
+                                          std::pair{layout.meter, &zones.meter}}) {
+            if (shown && !item->text.empty()) {
+                right_width += (right.empty() ? 0 : kSeparatorWidth) + width_of(item->text);
+                right.push_back(item);
+            }
+        }
         int total = center;
         for (const int side : {left ? width_of(zones.left.text) : 0,
-                               right ? width_of(zones.right.text) : 0}) {
+                               right_width}) {
             if (side > 0) {
                 total += (total > 0 ? kSeparatorWidth : 0) + side;
             }
@@ -162,7 +173,7 @@ ftxui::Element zoned_status_line(const StatusZones& zones, int width) {
             }
             const int lowest = used + (used > 0 ? kSeparatorWidth : 0);
             const int highest =
-                width - activity_width - (right ? width_of(zones.right.text) + kSeparatorWidth : 0);
+                width - activity_width - (right.empty() ? 0 : right_width + kSeparatorWidth);
             const int start = std::max(lowest, std::min((width - activity_width) / 2, highest));
             row.push_back(ftxui::text(std::string(static_cast<std::size_t>(start - used), ' ')));
             row.push_back(ftxui::text(activity));
@@ -174,11 +185,11 @@ ftxui::Element zoned_status_line(const StatusZones& zones, int width) {
             row.push_back(status_line(items, layout.left ? center : width));
         }
         row.push_back(ftxui::filler());
-        if (right) {
-            if (left || center > 0) {
+        for (const StatusItem* item : right) {
+            if (left || center > 0 || item != right.front()) {
                 row.push_back(ftxui::text(std::string{kSeparator}));
             }
-            row.push_back(styled(zones.right));
+            row.push_back(styled(*item));
         }
         return ftxui::hbox(std::move(row));
     }

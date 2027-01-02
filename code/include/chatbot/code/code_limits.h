@@ -14,9 +14,13 @@ struct CodeLimits {
     std::size_t max_repeated_calls = 3; ///< La misma llamada (nombre y argumentos), seguidas (2–100).
     /// Llamadas seguidas con argumentos inválidos o a una herramienta desconocida (1–100).
     std::size_t max_invalid_calls = 3;
-    /// Recorte del historial (trim_history), propio del modo código: el del chat (32 000 bytes)
-    /// se llena con una sola lectura. 0: sin límite (0–100 000 000).
-    std::size_t history_limit_bytes = 300000;
+    /// Recorte del historial (trim_history), en bytes. 0: sin límite, porque de eso se encargan
+    /// podar y compactar (0–100 000 000).
+    std::size_t history_limit_bytes = 0;
+    /// Porcentaje de la ventana al que se podan los resultados viejos y al que se compacta
+    /// (20–95; 0 lo apaga).
+    std::size_t prune_percent = 60;
+    std::size_t compact_percent = 80;
 };
 
 /// Lo que dio load_code_limits.

@@ -65,6 +65,8 @@ CommandLine parse_command_line(const std::vector<std::string>& args) {
                 line.mode = value;
             } else if (argument == "--sin-preguntar") {
                 line.no_questions = true;
+            } else if (argument == "--continuar") {
+                line.resume = true;
             } else if (argument.starts_with('-')) {
                 return usage("opción desconocida para code: " + argument);
             } else if (!line.folder.empty()) {
@@ -131,6 +133,7 @@ std::string usage_text(Os os, bool portable, const AddonLocator& locate) {
         "  moss code [carpeta] -p <texto>  Moss Code sin pantalla: imprime la respuesta\n"
         "      --modo <preguntar|aceptar|plan>  con qué modo de permisos empieza\n"
         "      --sin-preguntar        aplica todo cambio de archivos sin preguntar\n"
+        "      --continuar            sigue la última sesión de esa carpeta\n"
         "  moss --help                esta ayuda\n"
         "  moss --version             la versión\n"
         "\n"

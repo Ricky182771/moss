@@ -69,7 +69,7 @@ Ubuntu y Debian, Windows (MSYS2), los demás presets y las pruebas: [guias/11-co
 ## Documentación
 
 - [Usar Moss en la terminal](guias/uso.md): teclas, comandos, `/model`, copiar y exportar.
-- [Moss Code](guias/19-moss-code-uso.md): explora un proyecto, edita sus archivos y corre comandos (en Linux), con tu aprobación, desde `moss code`.
+- [Moss Code](guias/19-moss-code-uso.md): explora un proyecto, edita sus archivos y corre comandos (en Linux), con tu aprobación, desde `moss code`. Guarda cada sesión: `moss code --continuar` sigue donde ibas.
 - [Configurar](guias/configurar.md): proveedores, keys, endpoints, colores, búsqueda web, modo portable.
 - [Instalar](guias/instalar.md): Windows y Linux, paso a paso.
 - [Bot de Telegram](guias/telegram.md): crearlo, configurarlo y autorizar a los alumnos.

@@ -189,7 +189,8 @@ TEST_CASE("pantalla de Moss Code: tres pasos con tareas, a 100 y 80 columnas",
     CHECK(rows[bottom - 1].find("☑ Leer") != std::string::npos);
     CHECK(rows[bottom - 1].find("◐ Respondiendo") != std::string::npos);
     CHECK(rows[bottom - 2].starts_with("Preguntar"));
-    CHECK(rows[bottom - 2].ends_with("modelo-de-prueba"));
+    CHECK(rows[bottom - 2].ends_with(" %"));
+    CHECK(rows[bottom - 2].find("modelo-de-prueba") != std::string::npos);
     CHECK(rows[bottom - 2].find("Pensando") == std::string::npos);
     CHECK(rows[bottom - 3].starts_with("─"));
 }
@@ -337,11 +338,11 @@ TEST_CASE("pantalla de Moss Code: el menú de / muestra solo los comandos del mo
     h.screen->input().set_text("/");
     const std::vector<std::string> rows = h.draw();
     REQUIRE(h.screen->command_menu().is_open());
-    CHECK(h.screen->command_menu().matches().size() == 5);
+    CHECK(h.screen->command_menu().matches().size() == 9);
     const int model = row_with(rows, "/model [proveedor] [modelo]");
     REQUIRE(model >= 0);
     CHECK(rows[static_cast<std::size_t>(model) + 1].starts_with("  /clear"));
-    CHECK(rows[static_cast<std::size_t>(model) + 4].starts_with("  /ayuda"));
+    CHECK(rows[static_cast<std::size_t>(model) + 8].starts_with("  /ayuda"));
     for (const char* chat : {"/buscar", "/copiar", "/guardar", "/exportar"}) {
         INFO(chat);
         CHECK_FALSE(shows(rows, chat));

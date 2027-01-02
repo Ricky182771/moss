@@ -22,7 +22,7 @@ Moss ya no es parte del servicio social: Moss Code es de uso general, para cualq
 | D8 | Modos de permiso | Como Claude Code, con Shift+Tab: **Preguntar** (por defecto) → **Aceptar ediciones** → **Plan**. **Sin preguntar** solo con la bandera `--sin-preguntar` | **Decidido (C3)** |
 | D9 | Reglas guardadas | `.moss/settings.json` (del proyecto, se puede subir a git) y `.moss/settings.local.json` (tuyo, ignorado por git), con la sintaxis de Claude Code: `bash(cmake --build:*)` | **Decidido (C3)** |
 | D10 | Comandos con shell | La herramienta `bash` corre `bash -c` (es lo que el modelo espera). Es una excepción a "procesos sin shell" de `AGENTS.md`: solo para comandos del modelo que se permitieron y los tuyos con `!` | **Decidido (C4)** |
-| D11 | Dónde se guardan las sesiones | Carpeta aparte `…/moss/code/`, con su propio formato. No salen en la barra del chat, y una versión vieja de Moss no las ve | Propuesta |
+| D11 | Dónde se guardan las sesiones | Carpeta aparte `…/moss/code/sessions/`, con su propio formato. No salen en la barra del chat, y una versión vieja de Moss no las ve | **Decidida** (C5) |
 | D12 | `grep` | `rg` (ripgrep) si está en el `PATH`; si no, una búsqueda propia con `std::regex` y límites de tamaño | Decidido |
 | D13 | Pocas herramientas | Git, compilar, probar y depurar van por `bash` con reglas, no con una herramienta para cada cosa. Cada herramienta manda su esquema en cada petición, y los modelos chicos eligen peor entre más haya | **Decidido (17 nov 2026)** |
 | D14 | Verificar antes de "listo" | Las instrucciones fijas obligan a compilar o probar lo que se cambió, o a decir que no se verificó | **Decidido (17 nov 2026)** |
@@ -179,7 +179,7 @@ Las llamadas llegan en pedazos dentro de `choices[0].delta.tool_calls`:
 - Gemini por la capa compatible pide además su `thought_signature` (`extra_content.google`) en las llamadas a herramientas. **Fuera de alcance:** el modo código se prueba con NIM (D4).
 ### 3.5 Recorte del historial
  
-`trim_history` quita **grupos**: un `User` con todo lo que sigue hasta el siguiente `User` (asistente, `tool_calls` y `tool`). Nunca se deja un `tool` sin su llamada ni una llamada sin sus resultados, y el último grupo no se quita ni se parte. En el modo código el recorte es el último recurso; lo normal es compactar (sección 7).
+`trim_history` quita **grupos**: un `User` con todo lo que sigue hasta el siguiente `User` (asistente, `tool_calls` y `tool`). Nunca se deja un `tool` sin su llamada ni una llamada sin sus resultados, y el último grupo no se quita ni se parte. Desde C5, el modo código poda y compacta (sección 7); el recorte solo aplica si el usuario pone `history_limit_bytes`.
  
 ### Lo que cambió al implementarlo (C0)
 
@@ -236,7 +236,7 @@ Nombres y descripciones en inglés para el modelo (D7); en la pantalla, en espa�
 - `git` y `rg` solo por ruta absoluta (nunca del directorio actual) y la carpeta de Moss se excluye desde el comando de `rg`.
 - `rg` se lee con `--json`: una línea con texto raro no rompe el análisis.
 - La búsqueda propia usa el motor sin retroceso exponencial de libstdc++ (`__polynomial`): un patrón malicioso del modelo no cuelga la herramienta.
-- El recorte del historial del modo código usa su propio límite (`history_limit_bytes`, 300 000 bytes): el del chat (32 000) se llena con una sola lectura.
+- El recorte del historial del modo código usa su propio límite (`history_limit_bytes`; 300 000 bytes, y desde C5, 0: sin límite): el del chat (32 000) se llena con una sola lectura.
 - Los `arguments` que no son JSON se guardan como `{}` en el historial: el servidor rechaza una llamada con argumentos inválidos en la petición siguiente.
 - Si la primera petición del turno se cancela, falla o llega vacía, el turno devuelve el mensaje del usuario sin enviarlo, como el chat.
 - Al llegar al límite de pasos, C1 solo se detiene con un aviso (en C2 también: la pregunta "¿Seguir?" no entró en la pantalla).
@@ -309,11 +309,36 @@ Las instrucciones del chat (`system_prompt` de `config.json`) **no** aplican en 
  
 ## 7. Sesiones y contexto (C5)
  
-- **Guardar:** después de **cada paso** (no solo de cada par), atómico, en `…/moss/code/<id>.json` (D11): versión 1, carpeta, modelo, fechas, título, los mensajes completos (con llamadas, resultados recortados y pensamiento con su llave), la lista de tareas y el modo.
-- **Reanudar:** `moss code --continuar` abre la última sesión de esa carpeta; `/reanudar` lista las de la carpeta.
-- **Uso de tokens:** se pide `stream_options: {include_usage: true}` en el modo código para saber cuánto contexto va. La línea de estado lo muestra en % de la ventana del modelo, que se configura por modelo (`"context_window"` en `"models"`, con un valor por defecto prudente).
-- **Compactar:** `/compact` y, al pasar el 80 %, automático: el modelo resume la sesión (qué se pidió, qué se cambió, qué falta, archivos tocados) y la sesión sigue con las instrucciones, el resumen y el último mensaje. Se avisa en pantalla.
+- **El registro y la vista** (`session_record.h`): el registro tiene todos los mensajes desde el principio y solo crece (salvo un `User` sin respuesta, que sale). La vista (`build_view`, pura) es lo que se manda: el registro con el resumen vigente y lo podado. Podar y compactar nunca cambian el registro.
+- **Guardar:** cada mensaje que entra al registro, desde la primera respuesta del modelo, en `…/moss/code/sessions/<id>.json` (D11; `session_store.h`). Escribe un hilo aparte (`SessionSaver`) que se queda con el último estado. Antes de correr o escribir algo, el hilo de trabajo espera a que la respuesta que lo pidió esté en el disco; al terminar el turno y al salir también se espera. Siempre con un tope de 1.5 s, para que cerrar quepa en los 2 s de AGENTS.md aunque el disco no responda.
+- **Reanudar:** `moss code --continuar`, `/reanudar`. Las llamadas sin resultado quedan como interrumpidas y nunca se vuelven a correr. Modo, reglas, instrucciones, lecturas y `/deshacer` empiezan de nuevo.
+- **Uso de tokens:** `stream_options: {include_usage: true}`; si el servidor no lo acepta, sin él. Sin el dato, se estima a 3.5 bytes por token desde la última medida (`ContextMeter`).
+- **Ventana:** `context_window` del modelo, lo que dijo el servidor al rechazar, `/models` del proveedor, o 128 000.
+- **Podar (60 %)** y **compactar (80 %, o `/compact`)** (`compaction.h`), también a medio turno. Si el servidor dice que no cupo, se compacta y se repite una vez.
 - `/clear` empieza una sesión nueva en la misma carpeta.
+
+### Lo que cambió al implementarlo (C5)
+
+- **Dónde:** `code/sessions/`, no `code/`: ahí ya está `trust.json`, y la carpeta ya estaba bloqueada para las herramientas y tapada en el aislamiento.
+- **El modo no se guarda.** Reanudar siempre empieza en Preguntar, o en lo que diga la línea de comandos: un archivo editado no puede dar permisos.
+- **Los resultados se guardan completos**, no recortados (ya traen el tope de 30 000 caracteres). Solo al pasar de 64 MiB se recortan los más viejos.
+- **Podar no estaba en el diseño para el turno en curso.** Con un agente, un solo turno es lo que llena el contexto: se poda y se compacta también ahí, menos lo más reciente.
+- **El recorte a la mitad ya no se usa en el modo código** (`complete_trimmed`): perdía mensajes sin decirlo. `history_limit_bytes` vale 0 por defecto.
+- **Cerrar Moss con algo corriendo** lo deja como interrumpido, no como cancelado: la escritura o el comando pudieron terminar, y decir que no corrió haría que el modelo lo repita. Igual con un `!comando`.
+- **Las keys de toda la sesión** se tapan en cada guardado, también las que ya cambiaste, en lo que ve el modelo y antes de cualquier recorte: partida a la mitad, una key ya no se reconoce.
+- **Un comando que trae una key no ofrece `[t]`**: la regla la escribiría en claro en `.moss/settings.local.json`.
+- **En la transcripción del resumen cada línea citada lleva `| `**: la salida de un comando no puede pasar por un mensaje del usuario.
+- **El resumen se pide en una conversación aparte**, con la transcripción como texto y sin `tools`: varios proveedores responden 400 a un historial con llamadas si la petición no trae herramientas.
+- **Lo que Moss sabe no se le pregunta al modelo:** mensajes del usuario, archivos cambiados, comandos con su código y tareas van después del resumen y dicen que ganan. Un "las pruebas pasan" inventado no tapa un `Exit code: 1`.
+- **Al compactar a medio turno se conserva la última respuesta con sus resultados** si caben en el 20 % de la ventana: es lo que el modelo acaba de pedir, y sin ella lo volvería a leer.
+- **Nunca en ciclo:** recién compactado y a menos de 10 puntos del umbral, el turno se detiene (`TurnEnd::ContextFull`).
+- **La primera línea del archivo** trae lo que necesita la lista (id, carpeta, título, fechas), para no leer completas sesiones grandes.
+- **El candado** es un archivo aparte (`<id>.lock`, `FileLock`): el de la sesión se reemplaza en cada guardado. Se queda al cerrar.
+- **Cancelar mientras se guarda** no adelanta nada: si se pulsa Esc y la respuesta no alcanza a quedar en el disco, la herramienta no corre.
+- **Si la última sesión es de un Moss más nuevo, `--continuar` lo dice y sale**; no abre la anterior. De un archivo que no dice ni de qué carpeta es solo avisa la lista de `/reanudar`.
+- **Un resumen cortado por "Máx. tokens"** se usa, con una nota para el modelo y un aviso en pantalla.
+- **Un archivo ilegible tampoco se borra con `/reanudar borrar`**: Moss no borra lo que no entiende.
+- `-p` solo guarda con `--continuar`; con él, un mensaje que se había quedado sin respuesta se dice por stderr y no se manda.
 ---
  
 ## 8. Deshacer
@@ -423,8 +448,8 @@ Todo aditivo, sin cambiar `protocol_version`:
 | **C1** (Hecho, PR #65) | El motor sin pantalla: `code/` con `chatbot_code`, `ProjectRoot`, `read`, `glob`, `grep`, `todo_write`, `AgentLoop` con sus límites y cancelación, las instrucciones con `AGENTS.md`, y `moss code -p` (solo herramientas de lectura). Linux y Windows |
 | **C2** (Hecho, PR #66) | La TUI del modo código, de solo lectura: `moss code`, la vista de herramientas y tareas, la línea de estado, Esc, `/model`, `/clear`, Ctrl+O |
 | **C3** (Hecho, PR #69) | Editar: `edit`, `write`, diffs, la pregunta de aprobación, los modos (Shift+Tab, Plan con `exit_plan_mode`), las reglas de `.moss/`, `/permisos` y `/deshacer` |
-| **C4** | Comandos en Linux: `bash` con grupo de procesos, entorno filtrado, reglas de comandos compuestos, salida en vivo, aislamiento con `bwrap`, `!comando`, verificar antes de "listo" y la prueba de aceptación |
-| **C5** | Sesiones y contexto: guardar después de cada paso, `--continuar` y `/reanudar`, uso de tokens, `/compact` y compactación automática, `/init` |
+| **C4** (Hecho, PR #70) | Comandos en Linux: `bash` con grupo de procesos, entorno filtrado, reglas de comandos compuestos, salida en vivo, aislamiento con `bwrap`, `!comando`, verificar antes de "listo" y la prueba de aceptación |
+| **C5** (Hecho, PR #71) | Sesiones y contexto: guardar después de cada mensaje, `--continuar` y `/reanudar`, uso de tokens, `/compact` y compactación automática, `/init` |
 | **C6** | RPC y GUI (sección 10) |
 | **C7** | Comandos en Windows (PowerShell), si hace falta |
  

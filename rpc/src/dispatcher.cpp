@@ -39,10 +39,14 @@ Json optional_string(const std::optional<std::string>& value) {
     return value.has_value() ? Json(*value) : Json(nullptr);
 }
 
+/// Solo la usa Moss Code, que no está en el protocolo: no se enseña, y se conserva al guardar.
+constexpr const char* kContextWindow = "context_window";
+
 /// Los ajustes como en config.json, con todas las llaves (null = Predeterminado).
 Json model_params_json(const ModelParams& params) {
     Json out = Json::parse(model_params_to_json(params));
     out.erase("extra"); // Va aparte, como texto.
+    out.erase(kContextWindow);
     for (const char* field : {"reasoning", "temperature", "top_p", "top_k", "max_tokens",
                               "frequency_penalty", "presence_penalty", "seed"}) {
         if (!out.contains(field)) {
@@ -68,8 +72,13 @@ std::optional<Json> read_model_params(const Json& params, ModelParams& out,
             object.erase(field);
         }
     }
-    const Result<ParsedModelParams> parsed = model_params_from_json(object.dump());
     std::vector<std::string> fields;
+    form.numbers.back().clear();
+    if (params.at("params").contains(kContextWindow)) {
+        object.erase(kContextWindow);
+        fields.push_back("params." + std::string{kContextWindow});
+    }
+    const Result<ParsedModelParams> parsed = model_params_from_json(object.dump());
     if (parsed.is_error()) {
         // make_optional: GCC 11 marca con -Wconversion el Json → optional implícito.
         return std::make_optional<Json>(Json{{"fields", Json::array({"params"})}});
@@ -852,6 +861,9 @@ void Dispatcher::settings(const std::string& method, const Json* params, const J
         const ModelParams& saved = session_->model_params();
         Json limits = Json::object();
         for (const ParamLimit& limit : model_param_limits(config.provider)) {
+            if (limit.field == kContextWindow) {
+                continue;
+            }
             const auto number = [&limit](double value) {
                 return limit.integer ? Json(static_cast<std::int64_t>(value)) : Json(value);
             };
@@ -890,6 +902,7 @@ void Dispatcher::settings(const std::string& method, const Json* params, const J
             fail(id, has_id, RpcError::NotConfigured, message_data(*problem));
             return;
         }
+        draft.context_window = session_->model_params().context_window;
         cli::ModelParamsCheck check = session_->check_model_params(draft);
         if (!text_problems.empty()) {
             // Como F2: lo que no es número va primero; Session no lo vio (quedó

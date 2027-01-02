@@ -3,9 +3,12 @@
 
 #include "chatbot/chat_client.h"
 #include "chatbot/code/code_limits.h"
+#include "chatbot/code/context_usage.h"
 #include "chatbot/code/permissions.h"
 #include "chatbot/code/project_root.h"
 #include "chatbot/code/sandbox.h"
+#include "chatbot/code/session_record.h"
+#include "chatbot/code/session_store.h"
 #include "chatbot/code/system_prompt.h"
 #include "chatbot/code/tool.h"
 #include "chatbot/code/undo.h"
@@ -28,6 +31,7 @@ enum class LoopState {
     Checking,         ///< Decidiendo el permiso de una llamada, o preparando su cambio.
     Running,          ///< Herramienta en el hilo de trabajo.
     AwaitingApproval, ///< Esperando respond_approval; pending_approval() dice qué llamada.
+    Compacting,       ///< El modelo resume lo viejo, en el hilo de trabajo.
 };
 
 /// Por qué terminó un turno.
@@ -38,6 +42,7 @@ enum class TurnEnd {
     StepLimit,     ///< CodeLimits::max_steps peticiones en el turno.
     RepeatedCalls, ///< La misma llamada CodeLimits::max_repeated_calls veces seguidas.
     InvalidCalls,  ///< CodeLimits::max_invalid_calls llamadas inválidas seguidas.
+    ContextFull,   ///< Ni compactando cabe: la ventana es muy chica para la tarea.
 };
 
 /// La respuesta a una llamada que espera aprobación.
@@ -120,6 +125,10 @@ struct CodeObserver {
     /// Cambió la lista de tareas (todo_write).
     std::function<void(const std::vector<TodoItem>& todos)> on_todos;
     std::function<void(LoopState state)> on_state;
+    /// Cambió cuánto contexto va, o la ventana.
+    std::function<void(const ContextUsage& usage)> on_context;
+    /// Se compactó: lo viejo ya no se manda, y compaction trae el resumen que va en su lugar.
+    std::function<void(const Compaction& compaction)> on_compaction;
     /// Aviso en español para el usuario (por qué se detuvo el turno).
     std::function<void(const std::string& notice)> on_notice;
     /// Fin del turno, después de su último on_state(Idle).
@@ -147,7 +156,13 @@ struct CodeSessionEnvironment {
     /// El aislamiento de los comandos (registry con bash) y la carpeta personal, que tapa en parte.
     SandboxSettings sandbox{};
     std::string home{};
+    ModelInfo model{};        ///< El de client.
     std::string trust_file{}; ///< Para las reglas que agrega AllowAlways; vacía: no se recuerdan.
+    /// Dónde se guarda la sesión (SessionStore), después de cada mensaje y desde la primera
+    /// respuesta del modelo; vacía: no se guarda.
+    std::string sessions_dir{};
+    /// La sesión que se reanuda. No trae modo, reglas ni archivos leídos: eso empieza de nuevo.
+    std::optional<OpenedSession> resumed{};
 };
 
 class AgentLoop;
@@ -158,8 +173,8 @@ class AgentLoop;
 /// agente: la petición al modelo y cada herramienta corren en un hilo de trabajo, uno a la vez,
 /// y regresan por post. Invariante: cada llamada del modelo recibe exactamente un mensaje tool,
 /// justo después de su asistente, pase lo que pase (también al cancelar o destruir la sesión);
-/// el historial pasa la validación del núcleo cada vez que puede mandarse. No guarda nada en
-/// disco (C5).
+/// el historial pasa la validación del núcleo cada vez que puede mandarse. Con sessions_dir se guarda
+/// en disco, en su propio hilo; al destruirla espera hasta 2 s a que quede escrita.
 class CodeSession {
 public:
     using Task = std::function<void()>;
@@ -180,14 +195,24 @@ public:
     CodeSession& operator=(CodeSession&&) = delete;
 
     /// Agrega el mensaje del usuario y empieza un turno. false si hay uno en curso, el texto está
-    /// vacío o no hay cliente.
-    [[nodiscard]] bool send(std::string text);
+    /// vacío o no hay cliente. shown: lo que se ve en su lugar en la pantalla, en el título y si
+    /// regresa a la caja (un comando como /init); vacío, text.
+    [[nodiscard]] bool send(std::string text, std::string shown = {});
 
     /// Cancela el turno: en Requesting se descarta la respuesta a medias; en Running la
     /// herramienta recibe la cancelación, salvo un cambio que ya se está escribiendo, que se
     /// termina y se reporta; en ambos, el turno termina cuando regresa el hilo de trabajo. En AwaitingApproval termina ya: la llamada queda rechazada. Las llamadas sin
     /// resultado reciben "Cancelled by the user.".
     void cancel();
+
+    /// Arma otra vez las instrucciones de sistema (AGENTS.md cambió); valen desde la siguiente
+    /// petición. Nada con un turno en curso.
+    void reload_instructions();
+
+    /// Resume lo que va de la conversación (/compact); focus: en qué fijarse, o vacío. cancel() lo
+    /// detiene y todo queda como estaba. Termina con on_state(Idle), después de on_compaction o de
+    /// un aviso si no salió. false con un turno en curso, sin cliente o sin nada nuevo que resumir.
+    [[nodiscard]] bool compact(std::string focus = {});
 
     /// true desde send() hasta el fin del turno.
     [[nodiscard]] bool busy() const;
@@ -223,15 +248,26 @@ public:
     /// ninguna pendiente.
     bool respond_approval(ApprovalDecision decision, const std::string& reason = {});
 
-    /// Cambia el cliente del modelo y la lista de secretos (reemplaza la anterior: pasa todos
+    /// Cuánto contexto va; on_context avisa cuando cambia.
+    [[nodiscard]] const ContextUsage& context() const;
+
+    /// Cambia el cliente del modelo, lo que se sabe de él y la lista de secretos (reemplaza la anterior: pasa todos
     /// los que deban ocultarse) desde el siguiente turno, al guardar en F2 o con /model. No toca
     /// el historial, las tareas, las instrucciones ni los límites. false, sin cambiar nada, si
     /// hay un turno en curso (busy(), también en AwaitingApproval) o client es nulo; en ese caso
     /// client se destruye.
     [[nodiscard]] bool set_client(std::unique_ptr<ChatClient> client,
-                                  std::vector<std::string> secrets);
+                                  std::vector<std::string> secrets, ModelInfo model = {});
 
-    [[nodiscard]] const std::vector<Message>& history() const { return history_; }
+    /// El registro completo (session_record.h); lo que se manda al modelo es su vista.
+    [[nodiscard]] const std::vector<Message>& history() const { return record_.messages; }
+    [[nodiscard]] const SessionRecord& record() const { return record_; }
+    /// Las veces que se compactó, en orden.
+    [[nodiscard]] const std::vector<Compaction>& compactions() const;
+    /// Las keys que se tapan: las de ahora y las que ya cambiaron en esta sesión.
+    [[nodiscard]] const std::vector<std::string>& secrets() const;
+    /// El id de la sesión guardada; vacío si no se ha guardado.
+    [[nodiscard]] const std::string& id() const;
     [[nodiscard]] const std::vector<TodoItem>& todos() const;
     /// Las instrucciones de sistema y qué archivos se cargaron. El mensaje System del historial es
     /// este texto más el bloque del modo de permisos.
@@ -240,7 +276,7 @@ public:
 private:
     CodeSessionEnvironment env_;
     CodeSystemPrompt instructions_;
-    std::vector<Message> history_;
+    SessionRecord record_;
     ToolState tools_;
     /// Al final: se destruye primero, mientras lo demás sigue vivo.
     std::unique_ptr<AgentLoop> loop_;

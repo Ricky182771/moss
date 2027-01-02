@@ -386,4 +386,30 @@ std::optional<std::string> write_file_atomic(const std::string& path, std::strin
     return "no se pudo reemplazar " + path + ": " + windows_error_text(error);
 }
 
+std::unique_ptr<FileLock> FileLock::try_lock(const std::string& path, std::string& error) {
+    error.clear();
+    const HANDLE file = ::CreateFileW(utf8_to_utf16(path).c_str(), GENERIC_READ | GENERIC_WRITE,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                      nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        error = "no se pudo abrir " + path + ": " + windows_error_text(::GetLastError());
+        return nullptr;
+    }
+    OVERLAPPED range{};
+    if (::LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &range) ==
+        0) {
+        const DWORD code = ::GetLastError();
+        if (code != ERROR_LOCK_VIOLATION && code != ERROR_IO_PENDING) {
+            error = "no se pudo bloquear " + path + ": " + windows_error_text(code);
+        }
+        ::CloseHandle(file);
+        return nullptr;
+    }
+    return std::unique_ptr<FileLock>{new FileLock{reinterpret_cast<std::intptr_t>(file)}};
+}
+
+FileLock::~FileLock() {
+    ::CloseHandle(reinterpret_cast<HANDLE>(handle_));
+}
+
 } // namespace chatbot

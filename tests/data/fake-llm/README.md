@@ -22,6 +22,7 @@ python3 tools/fake-llm.py --port 8765 --script tests/data/fake-llm/dos-pasos.jso
 | `variant` | `"indexed"` (defecto; varias llamadas intercaladas), `"no_index"` (sin `index`, llamadas una tras otra) o `"single_chunk"` (cada llamada completa en un pedazo). |
 | `finish_reason` | Defecto `"tool_calls"` si hay llamadas, si no `"stop"`. |
 | `mixed_first_chunk` | `true`: el primer pedazo lleva pensamiento, texto y el inicio de la primera llamada. |
+| `wait` | Segundos antes de responder. |
 
 Orden del flujo: pensamiento, texto, llamadas. Sin `"stream": true` en la
 petición, responde el JSON completo equivalente.
@@ -31,6 +32,9 @@ petición, responde el JSON completo equivalente.
 - `--log-requests archivo.jsonl`: una línea por cuerpo recibido (nunca cabeceras).
 - `--require-reasoning-replay`: con `tools`, un asistente con `tool_calls` sin
   `reasoning_content` ni `reasoning` recibe 400 y no gasta un elemento del guion.
+- `--usage final|text|all|null`, `--reject-stream-options`, `--context-window N` y
+  `--max-context-bytes N`: los tokens usados y la ventana del modelo (ver el inicio de
+  `tools/fake-llm.py`).
 
 ## Ejemplos
 

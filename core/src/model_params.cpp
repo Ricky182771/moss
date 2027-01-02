@@ -88,6 +88,9 @@ std::optional<double> numeric_value(const ModelParams& params, std::string_view 
     if (field == "seed") {
         return as_double(params.seed);
     }
+    if (field == "context_window") {
+        return as_double(params.context_window);
+    }
     return std::nullopt;
 }
 
@@ -202,7 +205,8 @@ ordered reasoning_object(std::string_view provider, Reasoning reasoning) {
 
 bool ModelParams::empty() const {
     return reasoning == Reasoning::Default && !temperature && !top_p && !top_k && !max_tokens &&
-           !frequency_penalty && !presence_penalty && !seed && extra_is_empty(extra);
+           !frequency_penalty && !presence_penalty && !seed && !context_window &&
+           extra_is_empty(extra);
 }
 
 ReasoningStyle reasoning_style(std::string_view provider) {
@@ -282,6 +286,7 @@ std::vector<ParamLimit> model_param_limits(std::string_view provider) {
         {"frequency_penalty", -2, 2, false, false},
         {"presence_penalty", -2, 2, false, false},
         {"seed", 0, 2147483647, false, true},
+        {"context_window", kMinContextWindow, kMaxContextWindow, false, true},
     };
 }
 
@@ -358,6 +363,8 @@ ParsedModelParams parse_params_object(const ordered& object) {
             real(key, value, params.presence_penalty);
         } else if (key == "seed") {
             integer(key, value, params.seed);
+        } else if (key == "context_window") {
+            integer(key, value, params.context_window);
         } else if (key == "extra") {
             if (value.is_object()) {
                 params.extra = value.empty() ? std::string{}
@@ -390,6 +397,7 @@ ordered params_object(const ModelParams& params) {
     put("frequency_penalty", params.frequency_penalty);
     put("presence_penalty", params.presence_penalty);
     put("seed", params.seed);
+    put("context_window", params.context_window);
     if (!extra_is_empty(params.extra)) {
         const ordered extra = ordered::parse(params.extra, nullptr, false);
         if (extra.is_object()) {

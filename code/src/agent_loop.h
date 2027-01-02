@@ -4,9 +4,12 @@
 #include "chatbot/cancel_token.h"
 #include "chatbot/chat_client.h"
 #include "chatbot/code/code_session.h"
+#include "chatbot/code/session_record.h"
 #include "chatbot/code/tool.h"
 #include "chatbot/result.h"
 #include "chatbot/types.h"
+
+#include "context_window.h"
 
 #include <chrono>
 #include <cstddef>
@@ -25,9 +28,9 @@ namespace chatbot::code {
 /// herramientas), que vive más que ella. La API es la de CodeSession.
 class AgentLoop {
 public:
-    /// instructions: las de sistema, sin el bloque del modo. Pone el System de history.
+    /// instructions: las de sistema, sin el bloque del modo. Pone el System de record.
     AgentLoop(CodeSessionEnvironment& env, const std::string& instructions,
-              std::vector<Message>& history, ToolState& tools, CodeSession::Post post,
+              SessionRecord& record, ToolState& tools, CodeSession::Post post,
               CodeObserver observer);
     ~AgentLoop();
 
@@ -36,7 +39,8 @@ public:
     AgentLoop(AgentLoop&&) = delete;
     AgentLoop& operator=(AgentLoop&&) = delete;
 
-    bool send(std::string text);
+    bool send(std::string text, std::string shown);
+    bool compact(const std::string& focus);
     void cancel();
     [[nodiscard]] LoopState state() const { return state_; }
     [[nodiscard]] std::optional<PendingApproval> pending_approval() const;
@@ -44,7 +48,12 @@ public:
     bool run_command(const std::string& command);
     [[nodiscard]] const Isolation& isolation() const { return isolation_; }
     bool respond_approval(ApprovalDecision decision, const std::string& reason);
-    bool set_client(std::unique_ptr<ChatClient> client, std::vector<std::string> secrets);
+    bool set_client(std::unique_ptr<ChatClient> client, std::vector<std::string> secrets,
+                    ModelInfo model);
+    [[nodiscard]] const ContextUsage& context() const { return usage_; }
+    [[nodiscard]] const std::string& id() const { return stored_.id; }
+    [[nodiscard]] const std::vector<Compaction>& compactions() const { return compactions_; }
+    [[nodiscard]] const std::vector<std::string>& secrets() const { return known_secrets_; }
     [[nodiscard]] const std::vector<TodoItem>& todos() const { return todos_; }
 
 private:
@@ -72,7 +81,55 @@ private:
     void remember(const std::vector<std::string>& rules);
     void say(std::string notice);
 
+    /// La pregunta al proveedor por la ventana del modelo, en su propio hilo.
+    struct WindowQuery {
+        CancelToken cancel;
+        std::thread thread;
+    };
+
+    /// Sigue donde iba la sesión guardada.
+    void resume(OpenedSession opened);
+    /// Manda a guardar la sesión como está ahora, si ya hay una respuesta del modelo.
+    void save();
+
+    /// Agrega env_.secrets a known_secrets_.
+    void remember_secrets();
+    /// Para el hilo de trabajo, antes de correr o escribir algo: espera a que lo anterior quede en
+    /// el disco. Si se corta la luz después, al reanudar se sabe que se pidió. false: se
+    /// canceló sin alcanzar a guardar, y no hay que correrlo.
+    [[nodiscard]] std::function<bool()> wait_saved() const;
+    /// Al quedar en Idle: espera a que lo último se guarde y, si no alcanza, lo dice una vez.
+    void finish_saving();
+
+    /// Un resumen que está pidiendo el hilo de trabajo.
+    struct Compacting {
+        std::size_t from = 1;
+        std::size_t before = 0; ///< Porcentaje del contexto.
+        bool turn = true;       ///< A medio turno, que después sigue; si no, /compact.
+        std::optional<ChatError> overflow{}; ///< Si fue porque el servidor dijo que no cabe.
+    };
+
     void start_request();
+    /// Poda y compacta si la siguiente petición pasa de los umbrales. false si no hay que mandarla
+    /// ahora: se está compactando o el turno terminó.
+    [[nodiscard]] bool fit_context();
+    /// Los tokens de la siguiente petición.
+    [[nodiscard]] std::size_t next_tokens();
+    /// Pide el resumen de lo que va antes de job.from; capacity: los tokens que de verdad caben.
+    void start_compaction(Compacting job, const std::string& focus, std::size_t capacity);
+    void on_compacted(const Result<CompletionInfo>& result, const std::string& text);
+    /// Termina lo que no es un turno (/compact).
+    void finish_idle();
+    /// Avisa, una vez por ventana, si las instrucciones y las herramientas ya ocupan la mitad.
+    void check_fixed_context();
+    /// Los mensajes de la siguiente petición: la vista, con el recorte de history_limit_bytes.
+    [[nodiscard]] std::vector<Message> outgoing();
+    /// Empieza a contar la ventana de env_.model desde cero y le pregunta al proveedor si hace falta.
+    void watch_window();
+    /// La petición no cupo: se aprende la ventana, si el servidor la dijo.
+    void learn_window(const ContextOverflow& overflow);
+    /// Actualiza usage_ y, si cambió, avisa.
+    void update_context(std::size_t tokens, bool estimated);
     void on_request_done(Result<CompletionInfo> result, std::string text, std::string reasoning);
     /// Atiende las llamadas desde next_ hasta que una tenga que esperar (hilo de trabajo o
     /// aprobación); con todas respondidas, la siguiente petición.
@@ -88,7 +145,7 @@ private:
     [[nodiscard]] ToolContext tool_context() const;
     /// Las instrucciones y las herramientas según el modo de este momento.
     void apply_mode();
-    /// Fin de turno sin respuesta: si fue en la primera petición, el User sale del historial y
+    /// Fin de turno sin respuesta: si fue en la primera petición, el User sale del registro y
     /// regresa en unsent_input.
     [[nodiscard]] TurnOutcome unsent(TurnOutcome outcome);
     void on_tool_done(ToolResult result, std::vector<TodoItem> todos);
@@ -109,7 +166,8 @@ private:
 
     CodeSessionEnvironment& env_;
     const std::string& instructions_;
-    std::vector<Message>& history_;
+    SessionRecord& record_;
+    ContextState context_; ///< Lo que cambia entre el registro y lo que se manda.
     ToolState& tools_; ///< Solo lo toca el hilo de trabajo mientras corre una herramienta.
     CodeSession::Post post_;
     CodeObserver observer_;
@@ -135,7 +193,28 @@ private:
     /// Lo que se deshizo y los comandos del usuario, para el siguiente mensaje.
     std::string next_note_;
     std::string sent_note_; ///< La que lleva el User de este turno.
+    std::string running_note_; ///< Lo que se guarda del !comando que está corriendo.
+    /// Las keys de toda la sesión: cada guardado reescribe lo que se dijo con una ya cambiada.
+    std::vector<std::string> known_secrets_;
+    bool slow_disk_ = false; ///< Ya se avisó que guardar tarda.
+    ContextMeter meter_;
+    ContextUsage usage_;
+    std::size_t sent_bytes_ = 0; ///< El cuerpo de la petición en curso.
+    std::optional<Compacting> compacting_;
+    bool can_prune_ = true;          ///< false tras podar, hasta volver a bajar del umbral.
+    bool compacted_ = false;         ///< Ya se compactó en este turno.
+    bool overflow_retried_ = false;  ///< La petición que no cupo ya se compactó y repitió.
+    std::size_t compact_again_ = 0;  ///< Tras un resumen que falló, el porcentaje para otro intento.
+    std::size_t warned_window_ = 0;  ///< La ventana de la que ya avisó check_fixed_context.
+    std::size_t dropped_ = 0;    ///< Mensajes que quitó history_limit_bytes la última vez.
+    /// La última es la del modelo en uso. Una cancelada se une hasta el destructor: no traba.
+    std::vector<std::unique_ptr<WindowQuery>> window_queries_;
     std::vector<TodoItem> todos_; ///< Copia para la interfaz.
+    std::vector<Compaction> compactions_;
+    /// Lo que no cambia de la sesión guardada (id, carpeta, título, creación); sin id todavía si no
+    /// se ha guardado. Lo demás se llena en cada save().
+    StoredSession stored_;
+    std::unique_ptr<SessionSaver> saver_; ///< nullptr sin sessions_dir.
 
     /// Un token por turno. Vive hasta el siguiente send() o el destructor, que antes hacen join.
     std::unique_ptr<CancelToken> token_ = std::make_unique<CancelToken>();

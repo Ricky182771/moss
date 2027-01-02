@@ -4,6 +4,8 @@ add_executable(chatbot_code_tests
     test_code_limits.cpp
     test_code_session.cpp
     test_command_runner.cpp
+    test_compaction.cpp
+    test_context_window.cpp
     test_diff.cpp
     test_edit_text.cpp
     test_glob_match.cpp
@@ -15,6 +17,8 @@ add_executable(chatbot_code_tests
     test_project_root_write.cpp
     test_read_tool.cpp
     test_sandbox.cpp
+    test_session_record.cpp
+    test_session_store.cpp
     test_shell_command.cpp
     test_system_prompt.cpp
     test_tool_registry.cpp

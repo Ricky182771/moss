@@ -1,6 +1,7 @@
 #ifndef CHATBOT_CLI_CONVERSATION_STORE_H
 #define CHATBOT_CLI_CONVERSATION_STORE_H
 
+#include "chatbot/stored_id.h"
 #include "chatbot/types.h"
 #include "chatbot/web_search.h"
 
@@ -18,8 +19,10 @@ namespace chatbot::cli {
 /// Versión del esquema de los archivos de conversación.
 inline constexpr int kConversationFormatVersion = 1;
 
-/// Largo máximo del título, en puntos de código (sin contar el "…").
-inline constexpr std::size_t kTitleMaxCodePoints = 60;
+// Comunes con las sesiones de Moss Code.
+using chatbot::format_conversation_id;
+using chatbot::kTitleMaxCodePoints;
+using chatbot::make_title;
 
 /// Búsqueda web de un mensaje del usuario (/buscar), tal como se guarda:
 /// con ella se reconstruye el bloque que se envía y las fuentes.
@@ -107,11 +110,6 @@ struct LoadResult {
 /// resolve_windows_data_dir.
 [[nodiscard]] std::optional<std::string> default_data_dir();
 
-/// Título a partir del primer mensaje del usuario: espacios y saltos de línea
-/// colapsados a un espacio, truncado a kTitleMaxCodePoints puntos de código
-/// sin partir un carácter UTF-8, más "…" si se truncó.
-[[nodiscard]] std::string make_title(std::string_view first_user_message);
-
 /// Resultado de normalize_title.
 struct TitleCheck {
     std::string title; ///< Normalizado; vacío si hay error.
@@ -126,9 +124,6 @@ struct TitleCheck {
 /// Fecha ISO 8601 local con desfase ("2026-10-02T23:58:00-06:00"), con
 /// chatbot::local_time + strftime ("%z" da "-0600" en POSIX y en UCRT).
 [[nodiscard]] std::string format_iso8601(std::time_t time);
-
-/// id = AAAAMMDD-HHMMSS-xxxxxx (hora local + 6 hex).
-[[nodiscard]] std::string format_conversation_id(std::time_t time, std::uint32_t random);
 
 /// Lee y escribe conversaciones, un archivo <id>.json por conversación.
 /// Ninguna operación lanza excepciones. Se usa desde un solo hilo.

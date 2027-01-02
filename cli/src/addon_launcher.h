@@ -38,6 +38,7 @@ struct CommandLine {
     /// Solo con Code: el de --modo ("preguntar", "aceptar" o "plan"); vacío, preguntar.
     std::string mode;
     bool no_questions = false; ///< Solo con Code: --sin-preguntar (nunca junto con --modo).
+    bool resume = false;       ///< Solo con Code: --continuar.
 };
 
 /// Interpreta los argumentos (sin argv[0]). Solo los nombres del registro

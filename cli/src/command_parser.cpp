@@ -136,6 +136,35 @@ std::optional<ParsedCommand> parse_block_command(std::string_view input,
         command.type = args.empty() ? ParsedCommand::Type::Undo : ParsedCommand::Type::UndoUsage;
         return command;
     }
+    if (name == kContextCommand) {
+        command.type =
+            args.empty() ? ParsedCommand::Type::Context : ParsedCommand::Type::ContextUsage;
+        return command;
+    }
+    if (name == kCompactCommand) {
+        command.type = ParsedCommand::Type::Compact;
+        const std::size_t begin =
+            static_cast<std::size_t>(std::find_if_not(input.begin() + static_cast<std::ptrdiff_t>(end),
+                                                      input.end(), is_space) -
+                                     input.begin());
+        command.text = std::string{input.substr(begin)};
+        return command;
+    }
+    if (name == kInitCommand) {
+        command.type = args.empty() ? ParsedCommand::Type::Init : ParsedCommand::Type::InitUsage;
+        return command;
+    }
+    if (name == kResumeCommand) {
+        const bool remove = args.size() == 2 && args[0] == "borrar";
+        command.type = remove ? ParsedCommand::Type::ResumeDelete : ParsedCommand::Type::Resume;
+        if (remove || args.size() == 1) {
+            command.block = block_number(args.back());
+        }
+        if (!args.empty() && !command.block.has_value()) {
+            command.type = ParsedCommand::Type::ResumeUsage;
+        }
+        return command;
+    }
     if (name == kPermissionsCommand) {
         command.type = ParsedCommand::Type::Permissions;
         if (args.size() == 2 && args[0] == "quitar") {
