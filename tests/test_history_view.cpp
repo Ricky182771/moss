@@ -837,7 +837,7 @@ TEST_CASE("historial: un mensaje del usuario de varias líneas conserva sus salt
     CHECK(*(at + 4) == "    }");
 }
 
-// Pensamiento (M3): la línea plegable arriba de la respuesta.
+// Pensamiento: la línea plegable arriba de la respuesta.
 
 namespace {
 
@@ -1143,7 +1143,7 @@ TEST_CASE("historial: pensamiento de 100 KB", "[historial][desempeno][pensamient
     }
 }
 
-// Modo código (C2): líneas de herramienta y estilo de los mensajes.
+// Modo código: líneas de herramienta y estilo de los mensajes.
 
 namespace {
 

@@ -15,8 +15,8 @@
 namespace chatbot {
 namespace sse {
 
-/// Estado del parser de eventos SSE (subconjunto usado por OpenAI/NIM,
-/// decisión del usuario para el hito 2). Se alimenta con los trozos crudos
+/// Estado del parser de eventos SSE (solo el subconjunto que usan OpenAI
+/// y NIM). Se alimenta con los trozos crudos
 /// que llegan de la red y va entregando eventos completos.
 class Parser {
 public:

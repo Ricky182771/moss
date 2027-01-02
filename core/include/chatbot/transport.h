@@ -55,11 +55,10 @@ struct HttpResponse {
 /// Callback de streaming: recibe cada trozo crudo del cuerpo y el estado
 /// HTTP vigente (las cabeceras llegan antes que el cuerpo, así que el estado
 /// ya es conocido en el primer trozo; 0 si no hubo respuesta). Devolver false
-/// aborta la transferencia (cancelación, hito 4).
+/// aborta la transferencia (cancelación).
 using StreamCallback = std::function<bool(std::string_view chunk, int status)>;
 
 /// Interfaz de transporte: hace el POST y devuelve la respuesta cruda.
-/// Diseñada para agregar streaming en el hito 2 sin romper complete().
 class Transport {
 public:
     virtual ~Transport() = default;

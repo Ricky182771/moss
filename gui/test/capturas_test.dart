@@ -383,7 +383,7 @@ void main() {
     });
   }
 
-  // Configuración (G3): cada sección, Más contraste, el texto grande, la
+  // Configuración: cada sección, Más contraste, el texto grande, la
   // ventana de descartar, un error de guardado, Avanzado y la tarjeta.
   for (final (mode, choice) in [
     ('oscuro', ThemeChoice.dark),

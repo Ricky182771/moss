@@ -236,7 +236,7 @@ TEST_CASE("interactive_console_input_mode solo quita ENABLE_PROCESSED_INPUT",
     CHECK(interactive_console_input_mode(kDefault) == 0x1F6U);
     CHECK(interactive_console_input_mode(kProcessed) == 0U);
     CHECK(interactive_console_input_mode(0U) == 0U);
-    // Lo que pone FTXUI y QuickEdit (W2) no se tocan.
+    // Lo que pone FTXUI y QuickEdit no se tocan.
     CHECK(interactive_console_input_mode(kVirtualTerminal | kWindow | kProcessed) ==
           (kVirtualTerminal | kWindow));
     CHECK(interactive_console_input_mode(kQuickEdit | kExtended) == (kQuickEdit | kExtended));

@@ -363,7 +363,7 @@ ResolvedPath ProjectRoot::resolve_path(const fs::path& requested, std::string_vi
 
 std::optional<PathError> ProjectRoot::verify(const fs::path& resolved,
                                              std::string_view shown) const {
-    // Lo bloqueado primero: con permisos (C3), lo de fuera preguntará y esto nunca.
+    // Lo bloqueado primero: no hay permiso que lo abra.
     if (is_blocked(resolved)) {
         return path_error(PathErrorKind::Blocked,
                           "Path is not allowed (Moss configuration or data folder): " +

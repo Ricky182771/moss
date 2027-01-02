@@ -28,7 +28,7 @@ struct ToolCall {
 };
 
 /// Un mensaje de la conversación. El historial lo administra quien llama;
-/// el núcleo no lo guarda (hito 1).
+/// el núcleo no lo guarda.
 struct Message {
     Role role;
     std::string content;

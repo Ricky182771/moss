@@ -259,7 +259,7 @@ TEST_CASE("pantalla de Moss Code: Esc cancela el turno y el texto vuelve a la ca
     const auto status = static_cast<std::size_t>(h.height - 2);
     CHECK(h.draw()[status].find("Pensando… (Esc para cancelar)") != std::string::npos);
 
-    // Shift+Tab no hace nada (los modos son de C3).
+    // Shift+Tab no interrumpe el turno.
     CHECK(h.event(ftxui::Event::TabReverse));
     CHECK(h.code.mode->busy());
 

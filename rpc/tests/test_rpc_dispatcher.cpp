@@ -2255,7 +2255,7 @@ TEST_CASE("RPC: settings.model_params.*", "[rpc][settings][ajustes]") {
     }
 }
 
-// Pensamiento (M3): reasoning en Entry y conversation.reasoning_delta.
+// Pensamiento: reasoning en Entry y conversation.reasoning_delta.
 
 namespace {
 

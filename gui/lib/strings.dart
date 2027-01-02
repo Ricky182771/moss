@@ -33,7 +33,7 @@ class Strings {
   static const searching = 'Buscando en la web…';
   static const thinking = 'Pensando…';
   // shortcut: el texto repite reasoning_summary de la TUI; contar ya es del
-  // servidor (reasoning_words) y dar formato se decidió dejarlo aquí (R6).
+  // servidor (reasoning_words) y dar formato se decidió dejarlo aquí.
   static String thoughtSummary(int words) {
     final digits = words.toString().replaceAllMapped(
       RegExp(r'\B(?=(\d{3})+$)'),

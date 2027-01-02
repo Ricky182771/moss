@@ -237,7 +237,7 @@ public:
 
     /// initial: la de load_startup_config (puede faltar la key o el modelo: entonces la
     /// CodeSession queda sin cliente y configured() es false). Crea la CodeSession (corre git
-    /// hasta 3 s, pendiente de C1) y las entradas de arranque.
+    /// hasta 3 s) y las entradas de arranque.
     /// resumed: la sesión que sigue (--continuar).
     CodeMode(CodeModeEnvironment environment, Config initial, CodeProject project, Post post,
              OnFinished on_finished = {}, std::optional<code::OpenedSession> resumed = {});

@@ -84,7 +84,6 @@ public:
         : api_key_{std::move(api_key)}, transport_{std::move(transport)} {}
 
     Result<SearchResponse> search(std::string_view query, const CancelToken* cancel) {
-        // Armar el cuerpo de la petición.
         json request_body = {
             {"query", query},
             {"search_depth", "basic"},
@@ -103,7 +102,6 @@ public:
         request.cancel = cancel;
         request.timeout = std::chrono::seconds{30};
 
-        // Enviar la petición.
         const HttpResponse response = transport_->send(request);
 
         // Cancelación: la del token gana aunque la petición haya terminado.
@@ -124,7 +122,6 @@ public:
             return ChatError{kind, 0, std::move(message), std::nullopt};
         }
 
-        // Manejar errores HTTP.
         if (response.status < 200 || response.status >= 300) {
             const ErrorKind kind = classify_http_error(response.status);
             const std::string message =
@@ -132,7 +129,6 @@ public:
             return ChatError{kind, response.status, message, std::nullopt};
         }
 
-        // Parsear la respuesta.
         json doc;
         try {
             doc = json::parse(response.body);
@@ -146,7 +142,6 @@ public:
                            "La respuesta no contiene el campo \"results\"", std::nullopt};
         }
 
-        // Extraer los resultados.
         SearchResponse search_response;
         search_response.query = std::string{query};
 
@@ -157,7 +152,6 @@ public:
 
             SearchResult result;
 
-            // URL es obligatoria y debe ser válida.
             if (!item.contains("url") || !item["url"].is_string()) {
                 continue;
             }
@@ -166,13 +160,11 @@ public:
                 continue;  // Descartar URLs no HTTP/HTTPS.
             }
 
-            // content es obligatorio.
             if (!item.contains("content") || !item["content"].is_string()) {
                 continue;
             }
             result.content = item["content"].get<std::string>();
 
-            // title y published_date son opcionales.
             if (item.contains("title") && item["title"].is_string()) {
                 result.title = item["title"].get<std::string>();
             }

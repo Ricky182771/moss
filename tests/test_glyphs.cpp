@@ -142,7 +142,7 @@ bool ascii_or_kept(std::string_view text) {
 
 TEST_CASE("símbolos: detección automática", "[simbolos]") {
     using chatbot::cli::detect_symbols;
-    // Windows 10 21H2 (las PCs del plantel), en conhost: Sencillos.
+    // Windows 10 21H2 en conhost: Sencillos.
     CHECK(detect_symbols(Os::Windows, 19044, false, false) == Symbols::Simple);
     CHECK(detect_symbols(Os::Windows, 21999, false, false) == Symbols::Simple);
     // Windows Terminal en Windows 10 define WT_SESSION: Unicode.

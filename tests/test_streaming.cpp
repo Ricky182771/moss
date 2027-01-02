@@ -519,7 +519,7 @@ TEST_CASE("Error de flujo con un mensaje cualquiera sigue siendo BadResponse",
     CHECK(harness.transport->requests.size() == 1);
 }
 
-// Pensamiento (M3): delta.reasoning_content / delta.reasoning llegan aparte
+// Pensamiento: delta.reasoning_content / delta.reasoning llegan aparte
 // del texto, con su tipo, en el orden del flujo.
 
 namespace {

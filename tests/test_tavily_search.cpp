@@ -34,7 +34,6 @@ TEST_CASE("TavilySearch envía el cuerpo correcto", "[tavily_search]") {
     const auto result = search.search("prueba de búsqueda", nullptr);
     REQUIRE(result.is_ok());
 
-    // Verificar el cuerpo de la petición.
     REQUIRE(raw->requests.size() == 1);
     const HttpRequest& req = raw->requests[0];
 

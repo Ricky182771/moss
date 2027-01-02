@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// Lo que R6 quitó de Dart porque ahora lo da el protocolo (guias/16-gui.md):
+/// Lo que Dart no debe copiar porque lo da el protocolo (guias/16-gui.md):
 /// nada de esto debe volver a `lib/`.
 const _gone = {
   // El conteo del Pensamiento: `reasoning_words`.
