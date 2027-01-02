@@ -6,6 +6,7 @@
 #include "platform_internal.h"
 
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -238,6 +239,30 @@ std::optional<std::string> write_file_atomic(const std::string& path, std::strin
         ::close(dir_fd);
     }
     return std::nullopt;
+}
+
+std::unique_ptr<FileLock> FileLock::try_lock(const std::string& path, std::string& error) {
+    error.clear();
+    const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        error = "no se pudo abrir " + path + ": " + errno_text();
+        return nullptr;
+    }
+    while (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        if (errno == EINTR) {
+            continue;
+        }
+        if (errno != EWOULDBLOCK) {
+            error = "no se pudo bloquear " + path + ": " + errno_text();
+        }
+        ::close(fd);
+        return nullptr;
+    }
+    return std::unique_ptr<FileLock>{new FileLock{fd}};
+}
+
+FileLock::~FileLock() {
+    ::close(static_cast<int>(handle_));
 }
 
 } // namespace chatbot
