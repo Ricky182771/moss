@@ -24,7 +24,7 @@ Versión del protocolo: **2**.
 | `error_field` en `settings.provider.check` | 6.7 | Implementado |
 | `key_status` en cada elemento de `providers` de `settings.provider.get` | 6.7 | Implementado |
 | `settings.search.check` | 6.7 | Implementado |
-| API keys en el llavero: `initialize` puede tardar 45 s; `settings.provider.get` lo intenta otra vez; `note` `"key sin abrir"` | 3, 6.7 | Implementado |
+| API keys en el llavero: `initialize` puede tardar un minuto; `settings.provider.get` lo intenta otra vez; `note` `"key sin abrir"` | 3, 6.7 | Implementado |
 | `help` en `settings.model_params.get`; `check` y `save` aceptan cada número como cadena, y `dirty` en `check` | 6.7 | Implementado |
 | Pensamiento: `reasoning` en `Entry`, evento `conversation.reasoning_delta` | 5, 7 | Implementado |
 | `reasoning_words` en `Entry` y en `conversation.reasoning_delta` | 5, 7 | Implementado |
@@ -129,7 +129,7 @@ cliente                                  servidor
 ```
 
 - Si `protocol_version` no coincide, el servidor responde `-32010 ProtocolMismatch` con `data: {"server": 2}` y el cliente avisa "actualiza la app".
-- **Puede tardar 45 s:** al arrancar se leen las keys, y el sistema puede pedir la contraseña del llavero. Usa un límite de 60 s. Si no se pudo abrir, `ready` es `false` y `problem` lo dice (`No se abrió el llavero del sistema porque se canceló. …`); no es un error.
+- **Puede tardar cerca de un minuto:** al arrancar se leen las keys, y el sistema puede pedir la contraseña del llavero (45 s); pasarlas ahí, una sola vez, toma unos 7 s más. Usa un límite de 90 s. Si no se pudo abrir, `ready` es `false` y `problem` lo dice (`No se abrió el llavero del sistema porque se canceló. …`); no es un error.
 - `ready: false` es el equivalente de la TUI abriendo F2 con `Configura un proveedor para empezar.` (o, si el proveedor de `config.json` no existe, con su error: `Proveedor desconocido en config.json: <id>. Elige uno en F2.` o `El endpoint <id> no existe. Elige un proveedor en F2.`, que es entonces el `problem`; `Session::setup_problem`). La carga usa `allow_missing_key_and_model = true`, como la TUI.
 - `warnings` son los avisos de arranque que la TUI manda a la línea de estado, por ejemplo un system prompt que no es cadena. Los avisos de tema y símbolos son solo de la TUI y no aparecen aquí.
 - `capabilities` dice qué soporta este servidor y no cambia durante la sesión. `search: true`: `chat.send` acepta `search` (que haya key o no lo dice `app.status.has_search_key`).
@@ -369,7 +369,7 @@ Todo es **sin estado**: la GUI tiene su formulario y manda el borrador completo.
 
 Si `config.json` o `credentials.json` no se pueden leer (JSON inválido, permisos abiertos), los `get`, `check`, `save` y `models.list` responden `-32007` con el mensaje.
 
-Un llavero cerrado no es ese error: los `get` responden sin las keys guardadas, y los `save` que llevan una key responden `-32007` sin tocar nada. `settings.provider.get` intenta abrirlo otra vez (a lo más cada 5 s, y puede tardar 45 s); si lo logra, manda antes `settings.changed {section: "provider"}`.
+Un llavero cerrado no es ese error: los `get` responden sin las keys guardadas, y los `save` que llevan una key responden `-32007` sin tocar nada. `settings.provider.get` intenta abrirlo otra vez (a lo más cada 5 s, y puede tardar 45 s, como cualquier `save` con una key); si lo logra, manda antes `settings.changed {section: "provider"}`.
 
 #### Proveedor de IA
 
