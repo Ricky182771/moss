@@ -66,11 +66,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(Strings.colorsLead), findsOneWidget);
 
-    // Da la vuelta: de Proveedor a la última (Telegram).
+    // Da la vuelta: de Proveedor a la última (Búsqueda web).
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await tester.pumpAndSettle();
-    expect(find.text(Strings.telegramLead), findsOneWidget);
+    expect(find.text(Strings.searchLead), findsOneWidget);
   });
 
   testWidgets('Guardar está deshabilitado sin cambios', (tester) async {

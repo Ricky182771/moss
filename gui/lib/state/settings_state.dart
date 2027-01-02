@@ -9,7 +9,7 @@ import '../strings.dart';
 import 'app_state.dart';
 
 /// Las secciones de Configuración, en el orden del menú (las maquetas).
-enum SettingsPage { provider, colors, model, search, telegram }
+enum SettingsPage { provider, colors, model, search }
 
 /// Un guardado de una sección: [order] es su lugar entre todos (el de la F2
 /// de la TUI), [run] lo manda y deja el borrador como lo guardado.
@@ -27,9 +27,6 @@ abstract final class SaveOrder {
   static const gui = 2;
   static const systemPrompt = 3;
   static const search = 4;
-
-  /// Al final, como Addons en la F2 de la TUI.
-  static const telegram = 5;
 }
 
 /// Una sección de Configuración con su borrador. Lo guardado lo da el

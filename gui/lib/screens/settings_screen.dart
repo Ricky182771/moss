@@ -7,7 +7,6 @@ import '../state/model_section.dart';
 import '../state/provider_section.dart';
 import '../state/search_section.dart';
 import '../state/settings_state.dart';
-import '../state/telegram_section.dart';
 import '../strings.dart';
 import '../theme/colors.dart';
 import '../theme/motion.dart';
@@ -20,7 +19,6 @@ import '../widgets/model_panel.dart';
 import '../widgets/provider_panel.dart';
 import '../widgets/search_panel.dart';
 import '../widgets/sidebar.dart' show kSidebarWidth;
-import '../widgets/telegram_panel.dart';
 import '../widgets/toast.dart';
 
 /// Lo que cada sección pone en la pantalla: su título, el texto de abajo y
@@ -45,7 +43,6 @@ Map<SettingsPage, SettingsSection> _sections(AppState app) => {
   SettingsPage.colors: ColorsSection(app),
   SettingsPage.model: ModelSection(app),
   SettingsPage.search: SearchSection(app),
-  SettingsPage.telegram: TelegramSection(app),
 };
 
 SettingsPanel _panel(SettingsPage page, SettingsSection? section) =>
@@ -78,12 +75,6 @@ SettingsPanel _panel(SettingsPage page, SettingsSection? section) =>
         lead: Strings.searchLead,
         body: (_) => SearchPanel(section! as SearchSection),
       ),
-      SettingsPage.telegram => SettingsPanel(
-        menu: Strings.telegramMenu,
-        title: Strings.telegramTitle,
-        lead: Strings.telegramLead,
-        body: (_) => TelegramPanel(section! as TelegramSection),
-      ),
     };
 
 /// DISENO.md → Pantallas → Configuración: menú de secciones a la izquierda,
@@ -112,9 +103,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     _state.ask = (question) => askYesNo(context, question: question);
   }
-
-  TelegramSection get _telegram =>
-      _state.sections[SettingsPage.telegram]! as TelegramSection;
 
   @override
   void didUpdateWidget(SettingsScreen old) {
@@ -224,53 +212,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       padding: const EdgeInsets.fromLTRB(14, 20, 14, 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(child: _menuTop(context)),
-          if (_telegram.supported) _serviceFoot(context),
-        ],
+        children: [Expanded(child: _menuTop(context))],
       ),
-    );
-  }
-
-  /// El estado del servicio de Telegram al pie del menú (maqueta
-  /// `Config-addons`): el `summary` del servidor con su punto.
-  Widget _serviceFoot(BuildContext context) {
-    final c = context.colors;
-    final s = context.styles;
-    final status = _telegram.status;
-    final text = _telegram.statusError ?? status?.summary;
-    return Container(
-      constraints: const BoxConstraints(minHeight: 44),
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: c.border)),
-      ),
-      child: text == null
-          ? null
-          : Semantics(
-              liveRegion: true,
-              child: Row(
-                spacing: 8,
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: serviceDot(c, status),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      Strings.serviceFoot(text),
-                      style: s.note,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-            ),
     );
   }
 
@@ -472,14 +415,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       key: const ValueKey(Strings.saving),
                       style: s.note,
                     ),
-                    _
-                        when _state.page == SettingsPage.telegram &&
-                            _telegram.supported =>
-                      Text(
-                        Strings.telegramBarHint,
-                        key: const ValueKey(Strings.telegramBarHint),
-                        style: s.note,
-                      ),
                     _ => const SizedBox.shrink(),
                   },
                 ),
