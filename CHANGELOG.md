@@ -16,6 +16,13 @@ detalle de cada hito está en `guias/HISTORIAL.md`.
   siempre en ese proyecto. Borrar, publicar o usar `sudo` siempre pregunta. Lo
   que corre sin preguntar va aislado si tienes `bubblewrap`. `!comando` corre
   uno tuyo.
+- **Moss Code guarda cada sesión** después de cada mensaje. Si se va la luz,
+  `moss code --continuar` sigue donde ibas; `/reanudar` lista, abre y borra las
+  de la carpeta. Lo que quedó a medias no se vuelve a correr solo.
+- **Los turnos largos ya no truenan:** la pantalla dice cuánto contexto va, y al
+  llenarse Moss quita resultados viejos y resume lo anterior, sin tocar tu
+  historial. También `/contexto`, `/compact` y la ventana de cada modelo en F2.
+- **`/init`** explora el proyecto y escribe su `AGENTS.md`.
 
 ## 1.0.0
 Primera versión estable de Moss

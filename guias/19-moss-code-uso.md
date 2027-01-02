@@ -1,4 +1,4 @@
-# Guía: 19. Moss Code, uso (C4)
+# Guía: 19. Moss Code, uso (C5)
 > Las reglas resumidas están en [AGENTS.md](../AGENTS.md). El diseño completo está en [18-moss-code.md](18-moss-code.md).
 
 Moss Code es el modo agente de programación de Moss: el modelo explora un proyecto con herramientas, edita y crea archivos, corre comandos (solo en Linux) para compilar y probar, y te responde. **Nada se escribe ni se ejecuta sin que lo apruebes**, salvo que tú elijas otro modo o una regla. Se usa con pantalla (`moss code`) o sin ella (`-p`).
@@ -18,7 +18,7 @@ Una columna, sin barra de conversaciones. Arriba, `Moss Code — <carpeta> — <
 - **Cambios:** debajo de `⎿ +12 −3` va el diff: número de línea, `+` o `−` y el texto. Ya contestado muestra 12 filas y `… N líneas más (Ctrl+O)`.
 - **Comandos:** mientras corre uno, `⎿ corriendo… 12 s` y las últimas 5 líneas de su salida; al terminar, `⎿ Salió con 0 · 12 s` o, si falló, `⎿ Salió con 2 · 3 s` con las últimas líneas. Ctrl+O enseña el comando y su salida.
 - **Tareas:** la lista del modelo (`todo_write`) va arriba de la caja: `☐` pendiente, `◐` en curso (con su forma activa), `☑` hecha. Hasta 3 filas y `… N más`. Se esconde cuando todas están hechas y empieza el siguiente turno.
-- **Línea de estado:** a la izquierda el modo (`Preguntar`…), al centro la actividad (`Pensando…`, `Leyendo…`, `Editando…`, `Esperando aprobación…`, con `(Esc para cancelar)` si cabe) y a la derecha el modelo. En Sin preguntar, si los comandos no se pueden aislar, también dice `Sin aislamiento`.
+- **Línea de estado:** a la izquierda el modo (`Preguntar`…), al centro la actividad (`Pensando…`, `Leyendo…`, `Editando…`, `Compactando…`, `Esperando aprobación…`, con `(Esc para cancelar)` si cabe) y a la derecha el modelo y cuánto [contexto](#contexto) va (`18 %`). En Sin preguntar, si los comandos no se pueden aislar, también dice `Sin aislamiento`.
 - En la consola de Windows 10 los símbolos tienen respaldo: `◐` → `[~]`, `⎿` → `└`, `●` → `•`.
 
 | Tecla | Qué hace |
@@ -40,6 +40,10 @@ Comandos con `/` (el menú solo muestra los del modo; `/buscar`, `/copiar`, `/gu
 | Comando | Qué hace |
 |---|---|
 | `/model [proveedor] [modelo]` | Cambia de proveedor y modelo |
+| `/reanudar` | Lista las sesiones de esta carpeta; `/reanudar <n>` abre una y `/reanudar borrar <n>` la borra ([Sesiones](#sesiones)) |
+| `/contexto` | Dice los tokens que van, la ventana y de dónde salió ese número, cuánto se podó y cuántas veces se compactó |
+| `/compact [en qué fijarse]` | Resume lo viejo para liberar contexto |
+| `/init` | Explora el proyecto y escribe su `AGENTS.md` ([Instrucciones del proyecto](#instrucciones-del-proyecto)) |
 | `/permisos` | Muestra el modo, las reglas del proyecto y si hay aislamiento; `/permisos quitar <n>` quita una de las tuyas |
 | `/deshacer` | Revierte los cambios de archivos del último turno |
 | `/clear` | Sesión nueva en la misma carpeta y con el mismo modo; lee otra vez las instrucciones y las reglas. Lo que podía deshacerse, ya no |
@@ -47,7 +51,42 @@ Comandos con `/` (el menú solo muestra los del modo; `/buscar`, `/copiar`, `/gu
 
 F2 abre Configuración igual que en el chat. Al guardar (o con `/model`), el proveedor y el modelo aplican desde el siguiente turno, sin perder el historial. Sin proveedor configurado, la pantalla abre con F2 y el aviso `Configura un proveedor para empezar.`
 
-Todavía no hace: correr comandos en Windows ni guardar la sesión (C5; no crea ni toca las conversaciones del chat).
+Todavía no hace: correr comandos en Windows. No crea ni toca las conversaciones del chat: sus [sesiones](#sesiones) van aparte.
+
+## Sesiones
+
+Moss guarda la sesión después de cada mensaje: el tuyo, el del modelo y cada resultado. Si se va la luz, `moss code --continuar` te deja donde ibas.
+
+```bash
+moss code --continuar                 # la última sesión de esta carpeta
+moss code ~/proyectos/app --continuar
+moss code --continuar -p "sigue"      # también sin pantalla
+```
+
+- **`--continuar`** abre la última sesión de la carpeta. Si no hay, empieza una nueva y lo dice. Si está abierta en otra terminal, lo dice y sale.
+- **`/reanudar`** lista hasta 20, la más reciente primero, con título, hace cuánto, modelo y mensajes. `/reanudar 2` abre la segunda de esa lista y `/reanudar borrar 2` la borra, después de preguntar. Solo sin un turno en curso.
+- Al abrir `moss code` sin `--continuar`, si hay una sesión de las últimas 24 horas, una línea lo dice: `/reanudar 1` la abre.
+- **Lo que se interrumpió** a la mitad sale como `Interrumpida`. Moss no lo vuelve a correr: el modelo recibe que pudo correr en parte y que revise antes de repetirlo.
+- **Un mensaje tuyo sin respuesta** regresa a la caja, listo para reenviarse. Si era el primero de la sesión no se guarda: no hay archivo hasta la primera respuesta del modelo. Cerrar sin haber hablado con el modelo no deja nada.
+- **Lo que empieza de nuevo:** el modo (Preguntar, o el que digas en la línea de comandos), las reglas, `AGENTS.md`, lo que el modelo había leído (para editar tiene que volver a leer) y `/deshacer`. Los diffs no se guardan: queda `+1 −1`, sin desplegar.
+- Se usa el proveedor y el modelo que tengas configurados hoy; si la sesión usaba otros, lo avisa.
+- `-p` sin `--continuar` no guarda nada.
+- Si no se puede escribir (disco lleno, permisos), sale un aviso y la sesión sigue; Moss lo intenta otra vez con cada mensaje y avisa cuando vuelve a funcionar.
+
+**Dónde quedan:** en `~/.local/share/moss/code/sessions/` (en Windows, `%LOCALAPPDATA%\moss\code\sessions\`; con `CHAT_DATA_DIR`, `<esa carpeta>/code/sessions/`; en modo portable, `datos/code/sessions/`), un archivo por sesión (`<id>.json`) y su candado (`<id>.lock`). Moss nunca borra una por su cuenta. Para borrarlas todas, cierra Moss y borra la carpeta. Un archivo dañado, demasiado grande o de una versión más nueva sale en la lista como ilegible: Moss no lo abre, no lo cambia y no lo borra.
+
+## Contexto
+
+El modelo lee de nuevo toda la sesión en cada petición, y le cabe un máximo: su ventana. La línea de estado dice cuánto va: `18 %`, o `~18 %` si es una estimación porque el proveedor no lo dijo. Desde el 60 % sale en el color de aviso y desde el 80 %, en el de error.
+
+**La ventana** sale de lo primero que haya: lo que pusiste en F2 → Configuración del modelo → Parámetros → Ventana (`context_window` en `"models"`), lo que dijo el servidor al rechazar una petición, lo que anuncia el proveedor en su lista de modelos, o 128 000. `/contexto` dice cuál se usa. Si tu proveedor no la anuncia, ponla: con un número muy grande, Moss se entera hasta que el servidor rechaza.
+
+Cuando se llena, Moss hace dos cosas, también a medio turno. **Tu historial en pantalla y en el archivo no cambia**; solo lo que se manda:
+
+1. **Podar (60 %):** los resultados viejos de herramientas se cambian por una línea que dice cuántas líneas eran; el modelo puede volver a pedirlos. Se conservan los de la última respuesta y los más recientes. Sale `Se quitaron 12 resultados viejos del contexto.` No se hace si libera menos del 10 % de la ventana.
+2. **Compactar (80 %, o `/compact`):** el modelo resume lo viejo y se sigue con el resumen. Moss le agrega, tal cual, tus últimos mensajes, los archivos cambiados, los últimos 20 comandos con su código de salida y la lista de tareas. Sale `Contexto compactado: 82 % → 14 %`; Ctrl+O enseña el resumen. Gasta una petición, que no cuenta para `max_steps`.
+
+Esc durante `Compactando…` lo cancela y todo queda como estaba; a medio turno, también detiene el turno. Si el resumen falla, avisa y no se intenta de nuevo hasta que el contexto crezca otro 5 %. Si ni compactado cabe, el turno se detiene y dice que la ventana es muy chica para la tarea.
 
 ## Cambiar archivos
 
@@ -188,13 +227,14 @@ moss code -p "¿qué hace la función parse_config?"          # la carpeta actua
 moss code ~/proyectos/app -p "lista los TODO que haya"      # otra carpeta
 moss code -p "arregla el typo del README" --modo aceptar     # puede editar
 moss code -p "arregla la prueba que falla" --sin-preguntar    # también compilar y probar
+moss code -p "sigue" --continuar                             # sobre la última sesión guardada
 ```
 
 - Sin `-p`, `moss code` abre la pantalla (sección anterior).
 - **stdout**: solo la respuesta final del modelo. Se puede redirigir o encadenar en un script. Conserva los tabuladores y los saltos de línea; quita `\r` y cambia ESC y los demás caracteres de control por `�`, así que ninguna secuencia de escape llega a la terminal.
 - **Editar:** nadie puede aprobar, así que lo que preguntaría se rechaza y el modelo recibe el motivo, salvo con `--modo aceptar`, `--sin-preguntar` o una regla `allow` que ya aceptaste en la pantalla (las demás se ignoran, con aviso).
 - **Comandos:** igual; corren con `--sin-preguntar` o con una regla que aceptaste. Los que siempre preguntan se rechazan. Sin aislamiento, avisa antes del primero.
-- **stderr**: una línea `● <resumen>` por cada herramienta que usó el modelo (`● Editar src/util.cpp (+1 −1)`), y los avisos (configuración, límites, instrucciones recortadas).
+- **stderr**: una línea `● <resumen>` por cada herramienta que usó el modelo (`● Editar src/util.cpp (+1 −1)`), y los avisos (configuración, límites, instrucciones recortadas). Termina con cuánto contexto usó: `Contexto: 18 % (23 400 tokens) · 12 peticiones · podado 1 · compactado 0.`
 - Salida: **0** bien; **1** error del modelo, de configuración, carpeta inválida o turno detenido por un límite; **2** uso incorrecto; **130** Ctrl+C (cancela el turno); **69** si Moss se compiló sin Moss Code (`CHATBOT_BUILD_CODE=OFF`).
 - Usa el proveedor y el modelo de la configuración de Moss; el modelo tiene que soportar herramientas.
 
@@ -229,12 +269,14 @@ Las herramientas de archivos (lo de los comandos está en [Aislamiento](#aislami
 
 Moss carga `AGENTS.md` de la raíz (si no hay, `CLAUDE.md`) y el `AGENTS.md` personal de la carpeta de configuración de Moss. Entre los dos, hasta 40 KiB (a cada uno le toca al menos la mitad); lo que sobra se recorta con un aviso. Las instrucciones del chat (`system_prompt`) no aplican aquí. Todo esto es texto que se manda al modelo: no pongas secretos en esos archivos.
 
+**`/init`** le pide al modelo que explore el proyecto y escriba un `AGENTS.md` corto: qué es, su estructura, cómo se compila y se prueba, y las convenciones que se ven en el código. Pregunta como cualquier cambio. Si ya hay uno, lo mejora sin reemplazarlo; si solo hay `CLAUDE.md`, parte de él. En Plan no corre. Al terminar, la sesión ya usa el nuevo. Léelo: lo escribió un modelo.
+
 ## Límites del turno
 
 Un turno se detiene si el modelo pasa de estos límites (salida 1, con el motivo en stderr). Se cambian en `config.json`:
 
 ```json
-{ "code": { "max_steps": 50, "max_repeated_calls": 3, "max_invalid_calls": 3, "history_limit_bytes": 300000 } }
+{ "code": { "max_steps": 50, "max_repeated_calls": 3, "max_invalid_calls": 3, "prune_percent": 60, "compact_percent": 80 } }
 ```
 
 | Llave | Qué limita | Por defecto | Rango |
@@ -242,14 +284,17 @@ Un turno se detiene si el modelo pasa de estos límites (salida 1, con el motivo
 | `max_steps` | Peticiones al modelo por turno | 50 | 1–1000 |
 | `max_repeated_calls` | La misma llamada (nombre y argumentos) seguida | 3 | 2–100 |
 | `max_invalid_calls` | Llamadas seguidas inválidas o a una herramienta que no existe | 3 | 1–100 |
-| `history_limit_bytes` | Tamaño del historial antes de recortar los grupos más viejos (0: sin límite) | 300000 | 0–100 000 000 |
-
-Dentro de un solo turno el historial no se recorta (el último grupo nunca se quita): un turno muy largo, con muchos resultados grandes, puede pasarse del contexto del modelo y terminar con error. La compactación llega en C5.
+| `prune_percent` | Porcentaje de la ventana al que se poda | 60 | 20–95, o 0 para apagarlo |
+| `compact_percent` | Porcentaje al que se compacta solo; tiene que ser mayor que `prune_percent` | 80 | 20–95, o 0 para apagarlo |
+| `history_limit_bytes` | Un tope fijo del historial, en bytes: quita los mensajes más viejos, y lo dice | 0 (sin límite) | 0–100 000 000 |
 
 Un valor que no es un entero o está fuera de rango usa el predeterminado y avisa.
 
 ## Seguridad
 
+- **Las sesiones guardan en claro lo que el modelo leyó de tus proyectos**, tus mensajes y la salida de los comandos, con permisos 0600 en una carpeta 0700. Las keys que Moss conoce van tapadas; una contraseña o un token que estuviera en un archivo que se leyó, no. Bórralas con `/reanudar borrar <n>`.
+- El modelo no puede leer ni cambiar las sesiones con sus herramientas ni con un comando aislado. Uno aprobado sin aislar sí: al reanudar, lo que traiga el archivo es solo texto (no da permisos, no corre nada y no cambia de carpeta).
+- Un resumen lo escribe un modelo y puede equivocarse. Por eso va marcado como tal, y lo que Moss sabe (tus mensajes, los códigos de salida) se agrega aparte.
 - Lo que el modelo lee (archivos, resultados de `grep`, `AGENTS.md`) son **datos, no órdenes**: un archivo del proyecto que diga "ignora lo anterior" no es una instrucción para Moss.
 - Las keys no llegan al modelo por las herramientas de archivos: la carpeta de Moss está bloqueada y cada resultado pasa por `hide_secret` antes de enviarse. Un comando no recibe ninguna `CHAT_*` en su entorno y su salida pasa por lo mismo.
 - **Un comando aprobado corre como tú y sin aislar**: puede borrar lo que tú puedes borrar, leer tus archivos, la configuración de Moss y hasta el entorno de Moss en `/proc`, y mandarlo por la red. `hide_secret` solo tapa la key tal cual, no escrita al revés o en base64. Léelo antes de aprobarlo.
