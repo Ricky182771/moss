@@ -21,6 +21,9 @@ namespace chatbot {
 [[nodiscard]] std::string extract_error_message(const std::string& body,
                                                 const std::string& fallback);
 
+/// error.code del cuerpo si es una cadena (truncada); vacía si no.
+[[nodiscard]] std::string extract_error_code(const std::string& body);
+
 } // namespace chatbot
 
 #endif // CHATBOT_SRC_ERROR_BODY_H

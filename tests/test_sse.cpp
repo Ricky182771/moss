@@ -152,6 +152,46 @@ TEST_CASE("decode_openai_chunk: choices vacío (chunk de usage) no aporta texto"
     CHECK_FALSE(delta.value().has_value());
 }
 
+TEST_CASE("decode_openai_chunk: usage en sus cuatro formas, y lo que no es creíble se ignora",
+          "[sse][uso]") {
+    std::optional<chatbot::TokenUsage> usage;
+    const auto feed = [&usage](const std::string& choices, const std::string& value) {
+        const auto result = chatbot::sse::decode_openai_chunk(
+            "{\"choices\":" + choices + ",\"usage\":" + value + "}", nullptr, nullptr, nullptr,
+            nullptr, &usage);
+        REQUIRE(result.is_ok());
+        return result.value();
+    };
+    const std::string text = R"([{"delta":{"content":"a"}}])";
+    CHECK(feed(text, "null") == "a"); // null, junto con el texto, al final y en todos.
+    CHECK_FALSE(usage.has_value());
+    CHECK(feed(text, R"({"prompt_tokens":10,"completion_tokens":1})") == "a");
+    REQUIRE(usage.has_value());
+    CHECK(usage->input == 10);
+    CHECK(usage->output == 1);
+    CHECK_FALSE(usage->cached.has_value());
+    CHECK_FALSE(feed("[]", R"({"prompt_tokens":11,"completion_tokens":2,
+        "prompt_tokens_details":{"cached_tokens":8}})").has_value());
+    CHECK(usage->input == 11);
+    CHECK(usage->cached == 8U);
+
+    for (const char* bad :
+         {"null", "3", "[]", "{}", R"({"prompt_tokens":-1,"completion_tokens":2})",
+          R"({"prompt_tokens":1.5,"completion_tokens":2})",
+          R"({"prompt_tokens":"9","completion_tokens":2})",
+          R"({"prompt_tokens":0,"completion_tokens":0})",
+          R"({"prompt_tokens":18446744073709551615,"completion_tokens":2})",
+          R"({"prompt_tokens":9,"completion_tokens":-2})"}) {
+        INFO(bad);
+        (void)feed("[]", bad);
+        CHECK(usage->input == 11); // Queda el último válido.
+        CHECK(usage->output == 2);
+    }
+    (void)feed("[]", R"({"prompt_tokens":5,"completion_tokens":1,"prompt_cache_hit_tokens":9})");
+    CHECK(usage->input == 5);
+    CHECK_FALSE(usage->cached.has_value()); // Más caché que entrada no es creíble.
+}
+
 TEST_CASE("decode_openai_chunk: content null no aporta texto", "[sse][null]") {
     const chatbot::Result<std::optional<std::string>> delta = decode_openai_chunk(
         R"({"choices":[{"delta":{"role":"assistant","content":null}}]})");

@@ -62,4 +62,15 @@ std::string extract_error_message(const std::string& body, const std::string& fa
     return fallback;
 }
 
+std::string extract_error_code(const std::string& body) {
+    const json document = json::parse(body, nullptr, false);
+    const auto error = document.is_object() ? document.find("error") : document.end();
+    if (error == document.end() || !error->is_object()) {
+        return {};
+    }
+    const auto code = error->find("code");
+    return code != error->end() && code->is_string() ? truncate_message(code->get<std::string>())
+                                                     : std::string{};
+}
+
 } // namespace chatbot

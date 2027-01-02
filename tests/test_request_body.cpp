@@ -13,9 +13,12 @@
 #include <vector>
 
 namespace {
+using chatbot::Message;
+using chatbot::Role;
 using chatbot_test::make_client;
 using chatbot_test::sample_messages;
 using chatbot_test::test_config;
+using chatbot_test::TestHarness;
 } // namespace
 
 TEST_CASE("El cuerpo tiene model, stream false y los mensajes en orden", "[peticion]") {
@@ -455,6 +458,111 @@ TEST_CASE("Validación del historial: un error por regla, con su id", "[peticion
     SECTION("la validación aplica sin herramientas y no manda nada") {
         check_config_error(send_stream({user, assistant_calls("", {call_a})}), "«call_a»");
     }
+}
+
+TEST_CASE("include_usage: stream_options al final, y nada si no se pide", "[peticion][uso]") {
+    TestHarness harness = make_client();
+    const std::string flow =
+        "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n"
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3}}\n\n"
+        "data: [DONE]\n\n";
+    const auto ok = [&flow] { return chatbot::HttpResponse{200, flow, std::nullopt, false, ""}; };
+    const auto send = [&harness](bool usage) {
+        chatbot::RequestOptions options;
+        options.include_usage = usage;
+        return harness.client->complete_stream(
+            sample_messages(), [](const chatbot::StreamDelta&) { return true; }, nullptr, options);
+    };
+    const auto body = [&harness](std::size_t request) {
+        return harness.transport->requests.at(request).body;
+    };
+
+    SECTION("se pide y llega") {
+        harness.transport->responses = {ok()};
+        const auto with = send(true);
+        REQUIRE(with.is_ok());
+        REQUIRE(with.value().usage.has_value());
+        CHECK(with.value().usage->input == 7);
+        CHECK(with.value().usage->output == 3);
+        const auto without = send(false);
+        REQUIRE(without.is_ok());
+        CHECK_FALSE(without.value().usage.has_value());
+        // Quitando la llave, el cuerpo es el mismo.
+        const std::string key = R"(,"stream_options":{"include_usage":true}})";
+        REQUIRE(body(0).ends_with(key));
+        CHECK(body(0).substr(0, body(0).size() - key.size()) + "}" == body(1));
+        chatbot::RequestOptions options;
+        options.include_usage = true;
+        CHECK(harness.client->request_bytes(sample_messages(), options) == body(0).size());
+        CHECK(harness.client->request_bytes({}, options) == 0);
+    }
+    SECTION("el servidor no la acepta: una vez sin ella, y se recuerda") {
+        harness.transport->responses = {
+            {400, R"({"error":{"message":"Unknown field: stream_options"}})", std::nullopt, false, ""},
+            ok()};
+        REQUIRE(send(true).is_ok());
+        REQUIRE(harness.transport->requests.size() == 2);
+        CHECK(body(0).find("stream_options") != std::string::npos);
+        CHECK(body(1).find("stream_options") == std::string::npos);
+        CHECK(harness.sleeper->sleeps.empty());
+        REQUIRE(send(true).is_ok());
+        REQUIRE(harness.transport->requests.size() == 3);
+        CHECK(body(2) == body(1));
+    }
+    SECTION("complete_trimmed no recorta el historial por esto") {
+        harness.transport->responses = {
+            {400, R"({"error":{"message":"stream_options is not supported"}})", std::nullopt, false, ""},
+            ok()};
+        std::vector<Message> history;
+        for (int i = 0; i < 6; ++i) {
+            history.push_back(Message{Role::User, std::string(100, 'u')});
+            history.push_back(Message{Role::Assistant, std::string(100, 'a')});
+        }
+        history.push_back(Message{Role::User, "fin"});
+        chatbot::RequestOptions options;
+        options.include_usage = true;
+        const auto done = chatbot::complete_trimmed(
+            *harness.client, history, 0, [](const chatbot::StreamDelta&) { return true; }, nullptr,
+            options);
+        REQUIRE(done.result.is_ok());
+        CHECK(done.dropped == 0);
+        CHECK(harness.transport->requests.size() == 2);
+    }
+    SECTION("otro 400 no se repite, y trae el código del servidor") {
+        harness.transport->responses = {
+            {400, R"({"error":{"message":"bad","code":"context_length_exceeded"}})", std::nullopt,
+             false, ""}};
+        const auto result = send(true);
+        REQUIRE(result.is_error());
+        CHECK(result.error().code == "context_length_exceeded");
+        CHECK(harness.transport->requests.size() == 1);
+    }
+}
+
+TEST_CASE("find_context_window: las llaves que dicen la ventana en /models", "[peticion][uso]") {
+    TestHarness harness = make_client(); // modelo-de-prueba
+    const auto find = [&harness](const std::string& body, int status = 200) {
+        harness.transport->responses = {{status, body, std::nullopt, false, ""}};
+        return harness.client->find_context_window();
+    };
+    const auto model = [](const std::string& fields) {
+        return R"({"data":[{"id":"otro","context_length":4096},{"id":"modelo-de-prueba",)" + fields +
+               "}]}";
+    };
+    CHECK(find(model(R"("context_length":131072,"max_model_len":9000)")) == 131072U);
+    CHECK(find(model(R"("max_model_len":32768)")) == 32768U);
+    CHECK(find(model(R"("top_provider":{"context_length":65536})")) == 65536U);
+    CHECK(find(model(R"("context_length":null,"top_provider":{"context_length":65536})")) == 65536U);
+    CHECK(find(R"({"data":[{"id":"models/modelo-de-prueba","context_length":8192}]})") == 8192U);
+    for (const std::string& bad :
+         {model(R"("owned_by":"x")"), model(R"("context_length":12)"),
+          model(R"("context_length":-4096)"), model(R"("context_length":"131072")"),
+          model(R"("top_provider":3)"), std::string{R"({"data":[3,{"id":4}]})"},
+          std::string{R"({"data":{}})"}, std::string{"[]"}, std::string{"basura"}}) {
+        INFO(bad);
+        CHECK_FALSE(find(bad).has_value());
+    }
+    CHECK_FALSE(find("{}", 401).has_value());
 }
 
 TEST_CASE("complete_trimmed pasa las opciones a la petición", "[peticion][herramientas]") {

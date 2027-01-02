@@ -181,6 +181,44 @@ std::vector<ToolCallChunk> tool_call_chunks(const json& delta) {
     return chunks;
 }
 
+/// Más tokens que esto en una petición no es creíble.
+constexpr std::uint64_t kMaxUsageTokens = 100'000'000;
+
+/// object[key] si es un entero creíble.
+std::optional<std::size_t> token_count(const json& object, const char* key) {
+    const auto it = object.find(key);
+    if (it == object.end() || !it->is_number_unsigned() ||
+        it->get<std::uint64_t>() > kMaxUsageTokens) {
+        return std::nullopt;
+    }
+    return static_cast<std::size_t>(it->get<std::uint64_t>());
+}
+
+/// document.usage. nullopt si falta, es null o no es creíble (una entrada de 0 tokens tampoco:
+/// hay servidores que mandan ceros hasta el último chunk).
+std::optional<TokenUsage> decode_usage(const json& document) {
+    const auto usage = document.find("usage");
+    if (usage == document.end() || !usage->is_object()) {
+        return std::nullopt;
+    }
+    const std::optional<std::size_t> input = token_count(*usage, "prompt_tokens");
+    const std::optional<std::size_t> output = token_count(*usage, "completion_tokens");
+    if (!input || *input == 0 || !output) {
+        return std::nullopt;
+    }
+    TokenUsage out{*input, *output, token_count(*usage, "prompt_cache_hit_tokens")}; // DeepSeek.
+    if (const auto details = usage->find("prompt_tokens_details");
+        details != usage->end() && details->is_object()) {
+        if (const std::optional<std::size_t> cached = token_count(*details, "cached_tokens")) {
+            out.cached = cached;
+        }
+    }
+    if (out.cached.value_or(0) > out.input) {
+        out.cached.reset();
+    }
+    return out;
+}
+
 } // namespace
 
 void Parser::feed(std::string_view raw) {
@@ -231,7 +269,8 @@ Result<std::optional<std::string>> decode_openai_chunk(const std::string& data,
                                                        std::string* finish_reason,
                                                        std::string* reasoning,
                                                        ReasoningKey* reasoning_key,
-                                                       std::vector<ToolCallChunk>* tool_calls) {
+                                                       std::vector<ToolCallChunk>* tool_calls,
+                                                       std::optional<TokenUsage>* usage) {
     if (reasoning != nullptr) {
         reasoning->clear();
     }
@@ -258,7 +297,14 @@ Result<std::optional<std::string>> decode_openai_chunk(const std::string& data,
         return ChatError{classify_stream_error(*error_it), 0,
                          extract_error_message(
                              data, "El servidor reportó un error dentro del flujo."),
-                         std::nullopt};
+                         std::nullopt, extract_error_code(data)};
+    }
+
+    // Antes de choices: el chunk que trae usage suele venir con la lista vacía.
+    if (usage != nullptr) {
+        if (const std::optional<TokenUsage> found = decode_usage(document)) {
+            *usage = found;
+        }
     }
 
     const auto choices_it = document.find("choices");

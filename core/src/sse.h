@@ -1,6 +1,7 @@
 #ifndef CHATBOT_SRC_SSE_H
 #define CHATBOT_SRC_SSE_H
 
+#include "chatbot/completion_info.h"
 #include "chatbot/error.h"
 #include "chatbot/result.h"
 #include "chatbot/types.h"
@@ -79,10 +80,12 @@ struct ToolCallChunk {
 /// delta.tool_calls (vacío si no hay). Como con el pensamiento, lo que tiene
 /// tipo equivocado se ignora sin error: tool_calls que no es arreglo, un
 /// elemento que no es objeto o un campo del pedazo.
+/// Si usage no es nulo y el chunk trae un "usage" válido (también con choices vacío), se escribe
+/// ahí; si falta, es null o trae números negativos, absurdos o no enteros, no se toca.
 [[nodiscard]] Result<std::optional<std::string>> decode_openai_chunk(
     const std::string& data, std::string* finish_reason = nullptr,
     std::string* reasoning = nullptr, ReasoningKey* reasoning_key = nullptr,
-    std::vector<ToolCallChunk>* tool_calls = nullptr);
+    std::vector<ToolCallChunk>* tool_calls = nullptr, std::optional<TokenUsage>* usage = nullptr);
 
 } // namespace sse
 } // namespace chatbot

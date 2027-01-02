@@ -6,6 +6,7 @@
 #include "config_internal.h"
 #include "error_body.h"
 #include "chatbot/hide_secret.h"
+#include "chatbot/model_params.h"
 #include "model_params_internal.h"
 #include "redirect.h"
 #include "sse.h"
@@ -18,6 +19,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <ctime>
 #include <exception>
 #include <fstream>
@@ -169,6 +171,9 @@ Result<std::string> build_request_body(const Config& config,
         body["tools"] = std::move(tools);
         body["tool_choice"] = "auto";
     }
+    if (stream && options.include_usage) {
+        body["stream_options"] = {{"include_usage", true}};
+    }
     // replace: los bytes UTF-8 inválidos se sustituyen por U+FFFD en lugar de
     // lanzar type_error 316 (las excepciones no cruzan la API pública).
     return body.dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace);
@@ -223,6 +228,46 @@ Result<std::vector<std::string>> parse_models_response(const std::string& body) 
     }
 }
 
+/// La ventana de contexto de model en una respuesta de GET /models; nullopt si no está, no la dice
+/// o no es creíble.
+std::optional<std::size_t> parse_context_window(const std::string& body, std::string_view model) {
+    constexpr std::string_view kPrefix = "models/";
+    const auto bare = [&](std::string_view id) {
+        return id.starts_with(kPrefix) ? id.substr(kPrefix.size()) : id;
+    };
+    const auto window = [](const json& object, const char* key) -> std::optional<std::size_t> {
+        const auto value = object.find(key);
+        if (value == object.end() || !value->is_number_unsigned()) {
+            return std::nullopt;
+        }
+        const auto tokens = value->get<std::uint64_t>();
+        return tokens >= kMinContextWindow && tokens <= kMaxContextWindow
+                   ? std::optional{static_cast<std::size_t>(tokens)}
+                   : std::nullopt;
+    };
+    const json document = json::parse(body, nullptr, false);
+    const auto data = document.is_object() ? document.find("data") : document.end();
+    if (data == document.end() || !data->is_array()) {
+        return std::nullopt;
+    }
+    for (const json& item : *data) {
+        const auto id = item.is_object() ? item.find("id") : item.end();
+        if (id == item.end() || !id->is_string() ||
+            bare(id->get_ref<const std::string&>()) != bare(model)) {
+            continue;
+        }
+        for (const char* key : {"context_length", "max_model_len"}) {
+            if (const std::optional<std::size_t> found = window(item, key)) {
+                return found;
+            }
+        }
+        const auto provider = item.find("top_provider");
+        return provider != item.end() && provider->is_object() ? window(*provider, "context_length")
+                                                               : std::nullopt;
+    }
+    return std::nullopt;
+}
+
 /// Interpreta el valor crudo de Retry-After como segundos enteros, con el
 /// tope decidido. Nullopt si no es un entero válido.
 std::optional<std::chrono::seconds> parse_retry_after(const std::optional<std::string>& raw) {
@@ -266,6 +311,7 @@ ChatError map_http_error(int status, const std::string& body) {
     error.message = extract_error_message(
         body, "El servidor respondió con el estado HTTP " + std::to_string(status) + ".");
 
+    error.code = extract_error_code(body);
     error.kind = kind_for_http_status(status);
     return error;
 }
@@ -460,6 +506,13 @@ void append_debug_dump(const Config& config, int attempt, const HttpResponse& re
     append_debug_dump(config, attempt, response.status, response.body, {}, {});
 }
 
+/// true si el servidor rechazó la petición por stream_options.
+bool rejects_usage(const Result<CompletionInfo>& result) {
+    return result.is_error() && result.error().kind == ErrorKind::InvalidRequest &&
+           (result.error().message.find("stream_options") != std::string::npos ||
+            result.error().message.find("include_usage") != std::string::npos);
+}
+
 /// Resultado de un intento de streaming ya consumido.
 struct StreamAttemptOutcome {
     Result<CompletionInfo> result{CompletionInfo{}}; ///< Éxito o error final de la petición.
@@ -474,11 +527,13 @@ struct StreamAttemptOutcome {
 /// consumen como flujo: el cuerpo se acumula en la respuesta y se mapea al
 /// final, igual que en complete(). with_tools: la petición mandó
 /// herramientas; si no, los tool_calls del servidor se ignoran. messages:
-/// lo enviado, para que un id generado no choque con los suyos.
+/// lo enviado, para que un id generado no choque con los suyos. with_usage:
+/// leer el uso de tokens.
 StreamAttemptOutcome run_stream_attempt(const Config& config, int attempt,
                                         const HttpRequest& request, Transport& transport,
                                         const StreamDeltaCallback& on_delta,
-                                        const std::vector<Message>& messages, bool with_tools) {
+                                        const std::vector<Message>& messages, bool with_tools,
+                                        bool with_usage) {
     StreamAttemptOutcome outcome;
 
     sse::Parser parser;
@@ -488,6 +543,7 @@ StreamAttemptOutcome run_stream_attempt(const Config& config, int attempt,
     std::optional<ReasoningKey> reasoning_key; ///< Llave del primer pensamiento.
     std::vector<sse::ToolCallChunk> tool_chunks; ///< Pedazos de llamada del chunk en curso.
     ToolCallAccumulator calls;
+    std::optional<TokenUsage> usage;
     bool done = false;    ///< Se recibió data: [DONE].
     bool aborted = false; ///< Cuerpo inválido a mitad del flujo.
     std::optional<ChatError> abort_error;
@@ -545,7 +601,7 @@ StreamAttemptOutcome run_stream_attempt(const Config& config, int attempt,
             // Sin herramientas no se piden los pedazos: el chat no cambia.
             const Result<std::optional<std::string>> delta = sse::decode_openai_chunk(
                 event.value().data, &finish_reason, &reasoning, &chunk_key,
-                with_tools ? &tool_chunks : nullptr);
+                with_tools ? &tool_chunks : nullptr, with_usage ? &usage : nullptr);
             if (delta.is_error()) {
                 abort_error = delta.error();
                 aborted = true;
@@ -638,7 +694,7 @@ StreamAttemptOutcome run_stream_attempt(const Config& config, int attempt,
     // Con [DONE], o sin él pero con el flujo completo y limpio: éxito. Solo
     // aquí salen las llamadas: con error o cancelación se descartan.
     outcome.result = CompletionInfo{finish_reason, calls.finish(messages),
-                                    reasoning_key.value_or(ReasoningKey::ReasoningContent)};
+                                    reasoning_key.value_or(ReasoningKey::ReasoningContent), usage};
     return outcome;
 }
 
@@ -687,7 +743,13 @@ Result<std::string> ChatClient::complete(const std::vector<Message>& messages,
     return parse_success_response(response.value());
 }
 
-Result<std::vector<std::string>> ChatClient::list_models(const CancelToken* cancel) {
+std::size_t ChatClient::request_bytes(const std::vector<Message>& messages,
+                                      const RequestOptions& options) const {
+    const Result<std::string> body = build_request_body(config_, messages, true, options);
+    return body.is_ok() ? body.value().size() : 0;
+}
+
+Result<std::string> ChatClient::fetch_models(const CancelToken* cancel) {
     // Sin modelo: la lista sirve justo para elegirlo.
     if (const std::optional<ChatError> config_error = validate_connection(config_)) {
         return *config_error;
@@ -699,11 +761,20 @@ Result<std::vector<std::string>> ChatClient::list_models(const CancelToken* canc
     request.timeout = std::chrono::milliseconds(config_.timeout_seconds);
     request.cancel = cancel;
 
-    const Result<std::string> response = send_with_retries(request, cancel);
+    return send_with_retries(request, cancel);
+}
+
+Result<std::vector<std::string>> ChatClient::list_models(const CancelToken* cancel) {
+    const Result<std::string> response = fetch_models(cancel);
     if (response.is_error()) {
         return Result<std::vector<std::string>>{response.error()};
     }
     return parse_models_response(response.value());
+}
+
+std::optional<std::size_t> ChatClient::find_context_window(const CancelToken* cancel) {
+    const Result<std::string> response = fetch_models(cancel);
+    return response.is_ok() ? parse_context_window(response.value(), config_.model) : std::nullopt;
 }
 
 Result<std::string> ChatClient::send_with_retries(const HttpRequest& request,
@@ -761,7 +832,9 @@ Result<CompletionInfo> ChatClient::complete_stream(const std::vector<Message>& m
         return *config_error;
     }
 
-    const Result<std::string> body = build_request_body(config_, messages, true, options);
+    RequestOptions sent = options;
+    sent.include_usage = options.include_usage && !usage_rejected_;
+    const Result<std::string> body = build_request_body(config_, messages, true, sent);
     if (body.is_error()) {
         return Result<CompletionInfo>{body.error()};
     }
@@ -778,10 +851,20 @@ Result<CompletionInfo> ChatClient::complete_stream(const std::vector<Message>& m
             return cancelled_error();
         }
         StreamAttemptOutcome outcome = run_stream_attempt(config_, attempt, request, *transport_,
-                                                          on_delta, messages,
-                                                          !options.tools.empty());
+                                                          on_delta, messages, !sent.tools.empty(),
+                                                          sent.include_usage);
         if (is_cancelled(cancel)) {
             return cancelled_error(); // Igual que en complete(): la cancelación gana.
+        }
+
+        // Antes de que alguien lo tome por un problema de tamaño y recorte el historial. No cuenta
+        // como reintento.
+        if (sent.include_usage && !outcome.delivered_any && rejects_usage(outcome.result)) {
+            usage_rejected_ = true;
+            sent.include_usage = false;
+            request.body = build_request_body(config_, messages, true, sent).value();
+            --attempt;
+            continue;
         }
 
         const bool can_retry = attempt < kMaxRetries &&
