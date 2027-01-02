@@ -141,6 +141,17 @@ std::optional<ParsedCommand> parse_block_command(std::string_view input,
             args.empty() ? ParsedCommand::Type::Context : ParsedCommand::Type::ContextUsage;
         return command;
     }
+    if (name == kResumeCommand) {
+        const bool remove = args.size() == 2 && args[0] == "borrar";
+        command.type = remove ? ParsedCommand::Type::ResumeDelete : ParsedCommand::Type::Resume;
+        if (remove || args.size() == 1) {
+            command.block = block_number(args.back());
+        }
+        if (!args.empty() && !command.block.has_value()) {
+            command.type = ParsedCommand::Type::ResumeUsage;
+        }
+        return command;
+    }
     if (name == kPermissionsCommand) {
         command.type = ParsedCommand::Type::Permissions;
         if (args.size() == 2 && args[0] == "quitar") {

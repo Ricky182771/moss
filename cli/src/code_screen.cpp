@@ -126,6 +126,7 @@ CodeScreen::CodeScreen(CodeScreenContext context)
 
 void CodeScreen::start(const std::string& warning) {
     flash_ = warning;
+    finished(mode_.take_unsent()); // --continuar.
     if (!mode_.configured()) {
         // Como el chat: F2 abierto con el aviso (y el de la apariencia, si hay).
         const std::string notice =
@@ -177,6 +178,7 @@ void CodeScreen::send() {
     if (outcome.clear) {
         input_area_->set_text("");
     }
+    finished(mode_.take_unsent()); // /reanudar: el mensaje que se quedó sin respuesta.
     scroll_.to_bottom();
 }
 
@@ -344,7 +346,7 @@ bool CodeScreen::question_event(ftxui::Event event) {
     }
     const ApprovalKey key =
         approval_key(escape, event.is_character() ? event.character() : std::string{});
-    if (key == ApprovalKey::No && question.kind != CodeQuestion::Kind::Trust) {
+    if (key == ApprovalKey::No && !question.yes_no()) {
         start_reason();
     } else if (key != ApprovalKey::Ignore) {
         mode_.answer(key);

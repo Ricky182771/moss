@@ -14,6 +14,8 @@
 #include "chatbot/providers.h"
 #include "chatbot/utf8.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -143,28 +145,37 @@ std::string visible(std::string_view text) {
     return out;
 }
 
+/// El comando de una llamada a bash guardada.
+std::string command_of(const std::string& arguments) {
+    const nlohmann::json parsed = nlohmann::json::parse(arguments, nullptr, false);
+    const auto command = parsed.is_object() ? parsed.find("command") : parsed.end();
+    return command != parsed.end() && command->is_string() ? command->get<std::string>()
+                                                           : std::string{};
+}
+
 /// La salida de una herramienta para la pantalla: el aviso de read, que el modelo lee en inglés,
 /// en español.
-std::string shown_output(const code::ToolCallInfo& call, const code::ToolResult& result) {
-    if (!result.command.empty()) {
-        return "$ " + result.command + "\n" + result.text;
-    }
+std::string shown_output(std::string_view tool, const std::string& text, bool is_error) {
     constexpr std::string_view kShowing = "\n(Showing lines ";
-    const std::size_t at = result.text.rfind(kShowing);
-    if (call.name != "read" || result.is_error() || at == std::string::npos ||
-        !result.text.ends_with(".)")) {
-        return result.text;
+    const std::size_t at = text.rfind(kShowing);
+    if (tool != "read" || is_error || at == std::string::npos || !text.ends_with(".)")) {
+        return text;
     }
     // "1-125 of 654. Use offset=126 to continue.)"
-    std::string range = result.text.substr(at + kShowing.size());
+    std::string range = text.substr(at + kShowing.size());
     range.resize(std::min(range.size(), range.find(". ")));
     const std::size_t dash = range.find('-');
     const std::size_t of = range.find(" of ");
     if (dash == std::string::npos || of == std::string::npos || dash > of) {
-        return result.text;
+        return text;
     }
-    return result.text.substr(0, at) + "\n(Líneas " + range.substr(0, dash) + "–" +
+    return text.substr(0, at) + "\n(Líneas " + range.substr(0, dash) + "–" +
            range.substr(dash + 1, of - dash - 1) + " de " + range.substr(of + 4) + ")";
+}
+
+std::string shown_output(const code::ToolCallInfo& call, const code::ToolResult& result) {
+    return result.command.empty() ? shown_output(call.name, result.text, result.is_error())
+                                  : "$ " + result.command + "\n" + result.text;
 }
 
 SubmitOutcome outcome(SubmitOutcome::Type type, std::string status = {}, bool clear = false) {
@@ -361,6 +372,21 @@ std::string code_activity(code::LoopState state, std::string_view tool) {
 
 namespace {
 
+/// "hace 2 h".
+std::string ago(std::int64_t seconds) {
+    const std::int64_t minutes = seconds / 60;
+    if (minutes < 1) {
+        return "hace un momento";
+    }
+    if (minutes < 60) {
+        return "hace " + std::to_string(minutes) + " min";
+    }
+    if (minutes < 48 * 60) {
+        return "hace " + std::to_string(minutes / 60) + " h";
+    }
+    return "hace " + std::to_string(minutes / (24 * 60)) + " días";
+}
+
 /// 23400 → "23 400".
 std::string grouped(std::size_t number) {
     std::string text = std::to_string(number);
@@ -443,6 +469,37 @@ std::optional<std::string> code_trust_file(const CodePaths& paths) {
         return std::nullopt;
     }
     return utf8_of(path_of(*folder) / "code" / "trust.json");
+}
+
+std::optional<std::string> code_sessions_dir(const CodePaths& paths) {
+    const std::optional<std::string> trust = code_trust_file(paths);
+    return trust ? std::optional{utf8_of(path_of(*trust).parent_path() / "sessions")}
+                 : std::nullopt;
+}
+
+Result<std::optional<code::OpenedSession>> open_last_session(const code::ProjectRoot& root,
+                                                             const CodePaths& paths) {
+    using Opened = std::optional<code::OpenedSession>;
+    const code::SessionStore store{code_sessions_dir(paths).value_or(std::string{})};
+    const std::string folder = utf8_of(root.path());
+    const std::vector<code::SessionSummary> found = store.list(folder, 1);
+    if (found.empty() || !found.front().problem.empty()) {
+        return Opened{};
+    }
+    const Result<code::OpenedSession> opened = store.open(found.front().id, folder);
+    return opened.is_error() ? Result<Opened>{opened.error()} : Result<Opened>{opened.value()};
+}
+
+std::string resumed_notice(const code::StoredSession& session, std::int64_t elapsed,
+                           const Config& config) {
+    std::string text = "Sesión reanudada, de " + ago(elapsed) +
+                       ". Los archivos pudieron cambiar: el modelo los lee otra vez antes de "
+                       "editar. /deshacer empieza vacío.";
+    if (session.provider != config.provider || session.model != config.model) {
+        text += "\nEsta sesión usaba " + session.provider + " · " + session.model +
+                "; ahora se usa " + config.provider + " · " + config.model + ".";
+    }
+    return md::sanitize(text); // Trae texto del archivo.
 }
 
 CodeRules load_code_rules(const code::ProjectRoot& root, const CodePaths& paths) {
@@ -589,20 +646,25 @@ CodeModeEnvironment app_code_mode_environment() {
 // --- CodeMode ---
 
 CodeMode::CodeMode(CodeModeEnvironment environment, Config initial, CodeProject project,
-                   Post post, OnFinished on_finished)
+                   Post post, OnFinished on_finished,
+                   std::optional<code::OpenedSession> resumed)
     : env_(std::move(environment)), project_(std::move(project)), post_(std::move(post)),
       on_finished_(std::move(on_finished)),
       // Nunca envía: su OnFinished no llega.
       session_(env_.session, std::move(initial), post_, [](Session::Finished) {}),
       shown_provider_(session_.config().provider), shown_model_(session_.model()) {
-    rules_ = load_code_rules(project_.root, code_paths(env_));
-    code_ = make_code_session(project_.mode);
-    add_startup_entries();
+    const bool fresh = !resumed;
+    restart(project_.mode, std::move(resumed));
+    if (fresh) {
+        add_recent_session();
+    }
 }
 
 CodeMode::~CodeMode() = default;
 
-std::unique_ptr<code::CodeSession> CodeMode::make_code_session(code::PermissionMode mode) {
+std::unique_ptr<code::CodeSession>
+CodeMode::make_code_session(code::PermissionMode mode,
+                            std::optional<code::OpenedSession> resumed) {
     const Config& config = session_.config();
     std::unique_ptr<ChatClient> client;
     if (session_.configured()) {
@@ -623,6 +685,8 @@ std::unique_ptr<code::CodeSession> CodeMode::make_code_session(code::PermissionM
             .home = env_.home,
             .model = model_info(config, env_.find_window),
             .trust_file = code_trust_file(code_paths(env_)).value_or(std::string{}),
+            .sessions_dir = code_sessions_dir(code_paths(env_)).value_or(std::string{}),
+            .resumed = std::move(resumed),
         },
         post_, observer());
 }
@@ -747,6 +811,17 @@ void CodeMode::answer(ApprovalKey key, const std::string& reason) {
         return;
     }
     const CodeQuestion::Kind kind = question_->kind;
+    if (kind == CodeQuestion::Kind::Delete) {
+        question_.reset();
+        if (key != ApprovalKey::Yes) {
+            add_entry(EntryKind::Notice, "No se borró la sesión.");
+            return;
+        }
+        const std::optional<std::string> problem =
+            sessions().remove(deleting_, utf8_of(project_.root.path()));
+        add_entry(EntryKind::Notice, problem ? md::sanitize(*problem) : "Sesión borrada.");
+        return;
+    }
     if (kind == CodeQuestion::Kind::Trust) {
         question_.reset();
         if (key != ApprovalKey::Yes) {
@@ -1199,6 +1274,21 @@ SubmitOutcome CodeMode::submit(const std::string& text) {
     case Type::UndoUsage:
         result = status(kUndoUsage);
         break;
+    case Type::Resume:
+    case Type::ResumeDelete:
+        if (busy()) {
+            result = status(kWaitOrCancel);
+        } else if (command.block) {
+            result = resume_command(*command.block, command.type == Type::ResumeDelete);
+        } else {
+            close_answer();
+            add_entry(EntryKind::Notice, sessions_text());
+            result = outcome(SubmitOutcome::Type::Done, {}, true);
+        }
+        break;
+    case Type::ResumeUsage:
+        result = status(kResumeUsage);
+        break;
     case Type::Context:
         close_answer();
         add_entry(EntryKind::Notice, context_text());
@@ -1266,7 +1356,11 @@ bool CodeMode::clear() {
     if (busy()) {
         return false;
     }
-    const code::PermissionMode mode = code_->mode();
+    restart(code_->mode(), std::nullopt);
+    return true;
+}
+
+void CodeMode::restart(code::PermissionMode mode, std::optional<code::OpenedSession> resumed) {
     code_.reset(); // Primero: su hilo de trabajo y sus avisos.
     question_.reset();
     rules_ = load_code_rules(project_.root, code_paths(env_));
@@ -1279,9 +1373,174 @@ bool CodeMode::clear() {
     user_entry_.reset();
     user_command_.reset();
     turn_start_ = 0;
-    code_ = make_code_session(mode);
+    unsent_.reset();
+    resumed_notice_.clear();
+    if (resumed) {
+        const code::ResumedSession& loaded = resumed->resumed;
+        if (!loaded.unsent.empty()) {
+            unsent_ = loaded.unsent;
+        }
+        resumed_notice_ = resumed_notice(loaded.session, now() - loaded.session.updated_at,
+                                         session_.config());
+    }
+    const bool with_record = resumed.has_value();
+    code_ = make_code_session(mode, std::move(resumed));
+    add_session_entries(with_record);
+}
+
+void CodeMode::add_session_entries(bool resumed) {
     add_startup_entries();
-    return true;
+    if (resumed) {
+        add_record_entries();
+        add_entry(EntryKind::Notice, resumed_notice_);
+        tasks_ = task_items(code_->todos());
+    }
+}
+
+void CodeMode::add_compaction(const code::Compaction& compaction) {
+    Entry entry;
+    entry.kind = EntryKind::Tool;
+    entry.tool.state = ToolState::Done;
+    entry.tool.summary = "Contexto compactado: " + std::to_string(compaction.before) + " % → " +
+                         std::to_string(compaction.after) + " %";
+    entry.tool.output = compaction.summary.text;
+    entries_.push_back(std::move(entry));
+}
+
+void CodeMode::add_record_entries() {
+    const code::SessionRecord& record = code_->record();
+    const code::ToolRegistry registry = code_registry();
+    auto compaction = code_->compactions().begin();
+    const auto add_compactions = [&](std::size_t at) {
+        for (; compaction != code_->compactions().end() && compaction->at <= at; ++compaction) {
+            add_compaction(*compaction);
+        }
+    };
+    std::map<std::string, std::size_t> lines; // Id de la llamada → su entrada.
+    for (std::size_t at = 1; at < record.messages.size(); ++at) {
+        add_compactions(at);
+        const Message& message = record.messages[at];
+        const code::MessageNote& note = record.notes[at];
+        if (message.role == Role::User) {
+            add_entry(EntryKind::User, note.shown.empty() ? message.content : note.shown);
+            continue;
+        }
+        if (message.role == Role::Tool) {
+            const auto found = lines.find(message.tool_call_id);
+            if (found == lines.end()) {
+                continue;
+            }
+            ToolLine& line = entries_[found->second].tool;
+            line.state = note.error ? ToolState::Failed : ToolState::Done;
+            line.result = note.shown;
+            line.output = line.output.empty()
+                              ? shown_output(line.tasks ? "todo_write" : "read", message.content,
+                                             note.error)
+                              : line.output + message.content;
+            continue;
+        }
+        if (!message.content.empty() || !message.reasoning.empty()) {
+            add_entry(EntryKind::Assistant, message.content);
+            entries_.back().reasoning = message.reasoning;
+        }
+        for (const ToolCall& call : message.tool_calls) {
+            Entry entry;
+            entry.kind = EntryKind::Tool;
+            entry.tool.summary = registry.summarize(call.name, call.arguments);
+            if (entry.tool.summary.empty()) {
+                entry.tool.summary = call.name;
+            }
+            entry.tool.tasks = call.name == "todo_write";
+            if (call.name == "bash") {
+                entry.tool.command = true;
+                entry.tool.output = "$ " + command_of(call.arguments) + "\n";
+            }
+            if (entry.tool.tasks && !entries_.empty() && entries_.back().tool.tasks) {
+                entries_.pop_back(); // Como en vivo: queda la última lista.
+            }
+            entries_.push_back(std::move(entry));
+            lines[call.id] = entries_.size() - 1;
+        }
+    }
+    add_compactions(record.messages.size());
+}
+
+code::SessionStore CodeMode::sessions() const {
+    return code::SessionStore{code_sessions_dir(code_paths(env_)).value_or(std::string{})};
+}
+
+std::int64_t CodeMode::now() const {
+    const std::function<std::time_t()>& clock = project_.prompt_options.now;
+    return static_cast<std::int64_t>(clock ? clock() : std::time(nullptr));
+}
+
+void CodeMode::add_recent_session() {
+    std::vector<code::SessionSummary> found = sessions().list(utf8_of(project_.root.path()), 1);
+    constexpr std::int64_t kDay = 24 * 60 * 60;
+    if (found.empty() || !found.front().problem.empty() ||
+        now() - found.front().updated_at > kDay) {
+        return;
+    }
+    add_entry(EntryKind::Notice,
+              md::sanitize("Hay una sesión de " + ago(now() - found.front().updated_at) + ": «" +
+                           found.front().title + "». /reanudar 1 la abre."));
+    listed_ = std::move(found);
+}
+
+std::string CodeMode::sessions_text() {
+    listed_ = sessions().list(utf8_of(project_.root.path()));
+    if (listed_.empty()) {
+        return "No hay sesiones guardadas de esta carpeta.";
+    }
+    std::string text = "Sesiones de esta carpeta:";
+    int number = 0;
+    for (const code::SessionSummary& session : listed_) {
+        text += "\n  " + std::to_string(++number) + ". " + session.title;
+        if (!session.problem.empty()) {
+            text += " · ilegible: " + session.problem;
+            continue;
+        }
+        text += " · " + ago(now() - session.updated_at) + " · " + session.model + " · " +
+                std::to_string(session.messages) +
+                (session.messages == 1 ? " mensaje" : " mensajes") +
+                (session.id == code_->id() ? " · es esta" : "");
+    }
+    return md::sanitize(text + "\n/reanudar <número> la abre; /reanudar borrar <número> la borra.");
+}
+
+SubmitOutcome CodeMode::resume_command(int number, bool remove) {
+    const auto status = [](std::string message) {
+        return outcome(SubmitOutcome::Type::Status, std::move(message));
+    };
+    if (number < 1 || static_cast<std::size_t>(number) > listed_.size()) {
+        return status("No hay una sesión con ese número: /reanudar enseña la lista.");
+    }
+    const code::SessionSummary chosen = listed_[static_cast<std::size_t>(number) - 1];
+    if (chosen.id == code_->id()) {
+        return status(remove ? "Es la sesión en la que estás; /clear empieza otra."
+                             : "Ya estás en esa sesión.");
+    }
+    if (remove) {
+        if (!chosen.problem.empty()) {
+            return status("Moss no borra lo que no entiende; bórrala a mano: " +
+                          md::sanitize(chosen.title));
+        }
+        close_answer();
+        deleting_ = chosen.id;
+        open_question({.kind = CodeQuestion::Kind::Delete,
+                       .subject = {},
+                       .text = "¿Borrar la sesión «" + md::sanitize(chosen.title) + "»? (s/n)",
+                       .options = {},
+                       .always = false});
+        return outcome(SubmitOutcome::Type::Done, {}, true);
+    }
+    Result<code::OpenedSession> opened =
+        sessions().open(chosen.id, utf8_of(project_.root.path()));
+    if (opened.is_error()) {
+        return status(md::sanitize(opened.error().message));
+    }
+    restart(project_.mode, opened.value());
+    return outcome(SubmitOutcome::Type::Done, {}, true);
 }
 
 CodeStatus CodeMode::status() const {
@@ -1377,9 +1636,23 @@ OpenedCodeMode open_code_mode(const CommandLine& line, CodeMode::Post post,
             return {nullptr, std::move(incomplete)};
         }
     }
-    return {std::make_unique<CodeMode>(std::move(environment), config.value(), std::move(project),
-                                       std::move(post), std::move(on_finished)),
-            std::nullopt};
+    std::optional<code::OpenedSession> resumed;
+    if (line.resume) {
+        const Result<std::optional<code::OpenedSession>> last =
+            open_last_session(project.root, code_paths(environment));
+        if (last.is_error()) {
+            return {nullptr, last.error()};
+        }
+        resumed = last.value();
+    }
+    const bool missing = line.resume && !resumed;
+    auto mode = std::make_unique<CodeMode>(std::move(environment), config.value(),
+                                           std::move(project), std::move(post),
+                                           std::move(on_finished), std::move(resumed));
+    if (missing) {
+        mode->add_notice(std::string{kNoSessions});
+    }
+    return {std::move(mode), std::nullopt};
 }
 
 } // namespace chatbot::cli

@@ -172,6 +172,31 @@ int run_code(const CommandLine& line, CodeEnvironment& environment) {
     observer.on_notice = [&err](const std::string& notice) { err << one_line(notice) << '\n'; };
     observer.on_turn_end = [&outcome](const code::TurnOutcome& end) { outcome = end; };
 
+    std::optional<code::OpenedSession> resumed;
+    if (line.resume) {
+        const Result<std::optional<code::OpenedSession>> last =
+            open_last_session(project.value().root, paths);
+        if (last.is_error()) {
+            print_error(err, last.error());
+            return kExitCodeError;
+        }
+        resumed = last.value();
+        if (resumed) {
+            const std::time_t now = environment.now ? environment.now() : std::time(nullptr);
+            err << resumed_notice(resumed->resumed.session,
+                                  static_cast<std::int64_t>(now) -
+                                      resumed->resumed.session.updated_at,
+                                  config)
+                << '\n';
+            if (!resumed->resumed.unsent.empty()) {
+                err << "Tu último mensaje se había quedado sin respuesta y no se manda: «"
+                    << one_line(resumed->resumed.unsent) << "»\n";
+            }
+        } else {
+            err << kNoSessions << '\n';
+        }
+    }
+
     code::CodeSessionEnvironment session_environment{
         .root = project.value().root,
         .client = environment.make_client(config),
@@ -186,6 +211,10 @@ int run_code(const CommandLine& line, CodeEnvironment& environment) {
         .sandbox = project.value().sandbox,
         .home = paths.home,
         .model = model_info(config, environment.find_window),
+        // Sin --continuar no se guarda nada.
+        .sessions_dir = line.resume ? code_sessions_dir(paths).value_or(std::string{})
+                                    : std::string{},
+        .resumed = std::move(resumed),
     };
     code::CodeSession session{std::move(session_environment),
                               [&queue](code::CodeSession::Task task) { queue.post(std::move(task)); },

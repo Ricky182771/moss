@@ -992,3 +992,159 @@ TEST_CASE("CodeMode: el plan queda arriba de su línea", "[code_mode][plan]") {
     CHECK(plan[2].tool.summary == "Leer b.txt");
     CHECK(plan[2].tool.state == ToolState::Done);
 }
+
+// --- Guardar y reanudar ---
+
+namespace {
+
+std::vector<std::string> texts_of(const std::vector<Entry>& entries, EntryKind kind) {
+    std::vector<std::string> texts;
+    for (const Entry& entry : entries) {
+        if (entry.kind == kind) {
+            texts.push_back(kind == EntryKind::Tool ? entry.tool.summary + " | " + entry.tool.result
+                                                    : entry.text);
+        }
+    }
+    return texts;
+}
+
+bool has_notice(const std::vector<Entry>& entries, const std::string& part) {
+    const std::vector<std::string> notices = texts_of(entries, EntryKind::Notice);
+    return std::any_of(notices.begin(), notices.end(), [&part](const std::string& text) {
+        return text.find(part) != std::string::npos;
+    });
+}
+
+} // namespace
+
+TEST_CASE("CodeMode: /reanudar abre la sesión con lo que había en pantalla",
+          "[code_mode][sesiones]") {
+    using Type = chatbot::cli::SubmitOutcome::Type;
+    Harness h;
+    h.initial_mode = chatbot::code::PermissionMode::Ask;
+    h.fakes.responses = {
+        calls({{"read", R"({"path":"a.txt"})"}}, "Voy."),
+        calls({{"todo_write",
+                R"({"todos":[{"content":"uno","active_form":"haciendo","status":"in_progress"}]})"}}),
+        calls({{"edit", R"({"path":"a.txt","old_string":"alfa","new_string":"omega"})"},
+               {"read", R"({"path":"no-existe.txt"})"}}),
+        answer("Cambiado.")};
+    h.start();
+    CHECK_FALSE(has_notice(h.entries(), "/reanudar 1"));
+    h.mode->next_mode(); // Aceptar ediciones.
+    h.run_turn("cambia alfa");
+    const std::vector<std::string> tools = texts_of(h.entries(), EntryKind::Tool);
+    REQUIRE(tools.size() == 4);
+    CHECK(h.mode->submit("/reanudar 1").type == Type::Status); // Sin lista a la vista.
+
+    // /clear la deja guardada y empieza otra; la lista la enseña.
+    REQUIRE(h.mode->submit("/clear").type == Type::Done);
+    CHECK_FALSE(has_notice(h.entries(), "Hay una sesión")); // El usuario acaba de salir de ella.
+    REQUIRE(h.mode->submit("/reanudar").type == Type::Done);
+    const std::string list = h.entries().back().text;
+    INFO(list);
+    CHECK(list.find("1. cambia alfa · hace un momento · ") != std::string::npos);
+    CHECK(list.find(" · 5 mensajes") != std::string::npos);
+    CHECK(h.mode->submit("/reanudar 2").type == Type::Status);
+
+    const chatbot::cli::SubmitOutcome opened = h.mode->submit("/reanudar 1");
+    INFO(opened.status);
+    REQUIRE(opened.type == Type::Done);
+    CHECK(texts_of(h.entries(), EntryKind::User) == std::vector<std::string>{"cambia alfa"});
+    CHECK(texts_of(h.entries(), EntryKind::Assistant) ==
+          std::vector<std::string>{"Voy.", "Cambiado."});
+    CHECK(texts_of(h.entries(), EntryKind::Tool) == tools);
+    for (const Entry& entry : h.entries()) {
+        CHECK(entry.tool.diff == nullptr); // No se guardó.
+    }
+    REQUIRE(h.mode->tasks().size() == 1);
+    CHECK(has_notice(h.entries(), "Sesión reanudada, de hace un momento."));
+    CHECK(h.mode->status().mode == "Preguntar"); // Nunca se recupera el modo.
+    CHECK_FALSE(h.mode->status().context.empty());
+    CHECK_FALSE(h.mode->take_unsent().has_value());
+    CHECK(h.mode->submit("/reanudar 1").status == "Ya estás en esa sesión.");
+    CHECK(h.mode->submit("/deshacer").status == "No hay cambios que deshacer.");
+
+    // Para editar hay que volver a leer.
+    h.fakes.chat->responses = {
+        calls({{"edit", R"({"path":"a.txt","old_string":"omega","new_string":"alfa"})"}}),
+        answer("No pude.")};
+    h.run_turn("otra vez");
+    CHECK(h.mode->history().back().content == "No pude.");
+    CHECK(h.mode->history()[h.mode->history().size() - 2].content.find("Read the file first") !=
+          std::string::npos);
+}
+
+TEST_CASE("CodeMode: al abrir se ofrece la sesión reciente, y borrar pregunta",
+          "[code_mode][sesiones]") {
+    using chatbot::cli::ApprovalKey;
+    using Type = chatbot::cli::SubmitOutcome::Type;
+    Harness h;
+    h.fakes.responses = {answer("Hola.")};
+    h.start();
+    h.run_turn("primera");
+    REQUIRE(h.mode->submit("/clear").type == Type::Done);
+    h.run_turn("segunda");
+    h.mode.reset();
+
+    h.start();
+    REQUIRE(has_notice(h.entries(), "Hay una sesión de hace un momento: «"));
+    REQUIRE(h.mode->submit("/reanudar").type == Type::Done);
+    const std::string before = h.entries().back().text;
+    CHECK(before.find("2. ") != std::string::npos);
+
+    REQUIRE(h.mode->submit("/reanudar borrar 1").type == Type::Done);
+    REQUIRE(h.mode->question().has_value());
+    CHECK(h.mode->question()->yes_no());
+    CHECK(h.mode->question()->text.ends_with("»? (s/n)"));
+    h.mode->answer(ApprovalKey::No);
+    CHECK_FALSE(h.mode->question().has_value());
+    CHECK(h.entries().back().text == "No se borró la sesión.");
+    REQUIRE(h.mode->submit("/reanudar borrar 1").type == Type::Done);
+    h.mode->answer(ApprovalKey::Cancel);
+    CHECK(h.entries().back().text == "No se borró la sesión.");
+
+    REQUIRE(h.mode->submit("/reanudar borrar 1").type == Type::Done);
+    h.mode->answer(ApprovalKey::Yes);
+    CHECK(h.entries().back().text == "Sesión borrada.");
+    // Los números siguen siendo los de la lista que se enseñó.
+    CHECK(h.mode->submit("/reanudar 1").status.find("ya no existe") != std::string::npos);
+    REQUIRE(h.mode->submit("/reanudar 2").type == Type::Done);
+    CHECK(h.mode->submit("/reanudar borrar 2").type == Type::Status); // Es la abierta.
+
+    for (const char* bad : {"/reanudar x", "/reanudar borrar", "/reanudar borrar x", "/reanudar 1 2"}) {
+        INFO(bad);
+        CHECK(h.mode->submit(bad).status == chatbot::cli::kResumeUsage);
+    }
+}
+
+TEST_CASE("open_last_session: la última de la carpeta, o que está abierta", "[code_mode][sesiones]") {
+    Harness h;
+    h.fakes.responses = {answer("Hola.")};
+    h.start();
+    const chatbot::cli::CodePaths paths = chatbot::cli::code_paths(h.environment());
+    const auto last = [&] {
+        const auto opened = chatbot::cli::open_code_project(
+            utf8(h.project), paths, [] { return std::time_t{1700000000}; });
+        REQUIRE(opened.is_ok());
+        return chatbot::cli::open_last_session(opened.value().root, paths);
+    };
+    REQUIRE(last().is_ok());
+    CHECK_FALSE(last().value().has_value());
+    h.run_turn("hola");
+    REQUIRE(last().is_error());
+    CHECK(last().error().message == "Esa sesión está abierta en otra terminal.");
+    h.mode.reset();
+    const auto opened = last();
+    REQUIRE(opened.is_ok());
+    REQUIRE(opened.value().has_value());
+    CHECK(opened.value()->resumed.session.title == "hola");
+
+    chatbot::Config other = chatbot_test::test_config();
+    other.model = "otro-modelo";
+    const std::string notice =
+        chatbot::cli::resumed_notice(opened.value()->resumed.session, 3 * 3600, other);
+    CHECK(notice.starts_with("Sesión reanudada, de hace 3 h."));
+    CHECK(notice.find("ahora se usa") != std::string::npos);
+    CHECK(notice.find("otro-modelo") != std::string::npos);
+}

@@ -73,6 +73,7 @@ TEST_CASE("Los argumentos del registro coinciden con los avisos de uso", "[comma
     CHECK(usage("/copiar") == chatbot::cli::kCopyUsage);
     CHECK(usage("/guardar") == chatbot::cli::kSaveUsage);
     CHECK(usage("/model") == chatbot::cli::kModelUsage);
+    CHECK(usage("/reanudar") == chatbot::cli::kResumeUsage);
     for (const char* name : {"/exportar", "/clear", "/contexto", "/ayuda"}) {
         const CommandInfo* command = chatbot::cli::find_command(name);
         REQUIRE(command != nullptr);
@@ -205,7 +206,8 @@ TEST_CASE("Los comandos de cada modo, en el orden del registro", "[commands]") {
     CHECK(names_in(CommandMode::Chat) ==
           std::vector<std::string_view>{"/buscar", "/copiar", "/guardar", "/exportar", "/model"});
     CHECK(names_in(CommandMode::Code) ==
-          std::vector<std::string_view>{"/model", "/clear", "/permisos", "/deshacer", "/contexto",
+          std::vector<std::string_view>{"/model", "/clear", "/reanudar", "/permisos", "/deshacer",
+                                        "/contexto",
                                         "/ayuda"});
     CHECK(chatbot::cli::command_in_mode(CommandMode::Both, CommandMode::Chat));
     CHECK(chatbot::cli::command_in_mode(CommandMode::Both, CommandMode::Code));

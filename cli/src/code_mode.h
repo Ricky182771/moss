@@ -10,6 +10,7 @@
 
 #include "chatbot/code/code_limits.h"
 #include "chatbot/code/code_session.h"
+#include "chatbot/code/session_store.h"
 #include "chatbot/code/project_root.h"
 #include "chatbot/code/system_prompt.h"
 #include "chatbot/config.h"
@@ -17,12 +18,14 @@
 #include "chatbot/result.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <ctime>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <string_view>
 #include <vector>
 
@@ -85,6 +88,20 @@ struct CodeRules {
 /// Dónde se recuerda la confianza: code/trust.json en la carpeta de datos de Moss (app_data_dir)
 /// o, si CHAT_DATA_DIR la cambió, en esa. nullopt si no hay ninguna.
 [[nodiscard]] std::optional<std::string> code_trust_file(const CodePaths& paths);
+
+/// Dónde se guardan las sesiones: code/sessions, junto a trust.json. nullopt si no hay carpeta.
+[[nodiscard]] std::optional<std::string> code_sessions_dir(const CodePaths& paths);
+
+/// Lo de --continuar: la última sesión de root, o vacía si no hay ninguna. Error si está abierta en
+/// otra terminal.
+[[nodiscard]] Result<std::optional<code::OpenedSession>>
+open_last_session(const code::ProjectRoot& root, const CodePaths& paths);
+/// Lo que dice --continuar cuando no hay ninguna.
+inline constexpr std::string_view kNoSessions =
+    "No hay sesiones guardadas de esta carpeta: empieza una nueva.";
+/// Lo que se avisa al reanudar session, guardada hace elapsed segundos.
+[[nodiscard]] std::string resumed_notice(const code::StoredSession& session, std::int64_t elapsed,
+                                         const Config& config);
 
 /// Las filas de change para dibujarlo: cada línea sin secrets (hide_secret) y con los controles y
 /// los caracteres de dirección a la vista ("\x1B", "\u202E"): lo que se aprueba es lo que se ve.
@@ -152,6 +169,7 @@ struct CodeQuestion {
         Plan,   ///< ¿Empezar con este plan?
         Command, ///< ¿Ejecutar este comando? always dice si [t] vale.
         Tool,   ///< Otra herramienta.
+        Delete, ///< ¿Borrar esta sesión? Solo sí o no.
     };
     Kind kind = Kind::Change;
     std::size_t number = 0; ///< Distinto en cada pregunta (ApprovalGuard).
@@ -160,6 +178,9 @@ struct CodeQuestion {
     std::vector<std::string> options; ///< "[s] Sí"…
     std::string warning{}; ///< Por qué hay que leerlo con cuidado; puede ir vacío.
     bool always = true;    ///< Si [t] es una respuesta.
+
+    /// true si un "no" no lleva motivo: no se le contesta al modelo.
+    [[nodiscard]] bool yes_no() const { return kind == Kind::Trust || kind == Kind::Delete; }
 };
 
 /// "Moss Code — <carpeta> — <modelo>", la carpeta con "~" (display_path con home, que en
@@ -213,8 +234,9 @@ public:
     /// initial: la de load_startup_config (puede faltar la key o el modelo: entonces la
     /// CodeSession queda sin cliente y configured() es false). Crea la CodeSession (corre git
     /// hasta 3 s, pendiente de C1) y las entradas de arranque.
+    /// resumed: la sesión que sigue (--continuar).
     CodeMode(CodeModeEnvironment environment, Config initial, CodeProject project, Post post,
-             OnFinished on_finished = {});
+             OnFinished on_finished = {}, std::optional<code::OpenedSession> resumed = {});
     ~CodeMode();
 
     CodeMode(const CodeMode&) = delete;
@@ -265,6 +287,12 @@ public:
     /// reglas leídas otra vez y las entradas de arranque. false con un turno en curso. Nunca desde un aviso del
     /// observador de la CodeSession (la destruye): la pantalla lo llama desde la caja.
     bool clear();
+    /// Un aviso más en la pantalla.
+    void add_notice(std::string text) { add_entry(EntryKind::Notice, std::move(text)); }
+    /// El mensaje sin respuesta de la sesión que se acaba de reanudar, para la caja; una sola vez.
+    [[nodiscard]] std::optional<std::string> take_unsent() {
+        return std::exchange(unsent_, std::nullopt);
+    }
 
     // --- Pantalla ---
     [[nodiscard]] const std::vector<Entry>& entries() const { return entries_; }
@@ -285,7 +313,21 @@ public:
     [[nodiscard]] const code::CodeSystemPrompt& instructions() const;
 
 private:
-    [[nodiscard]] std::unique_ptr<code::CodeSession> make_code_session(code::PermissionMode mode);
+    [[nodiscard]] std::unique_ptr<code::CodeSession>
+    make_code_session(code::PermissionMode mode, std::optional<code::OpenedSession> resumed);
+    /// Cierra la sesión y abre otra, nueva o guardada, con todo leído otra vez.
+    void restart(code::PermissionMode mode, std::optional<code::OpenedSession> resumed);
+    /// Las entradas de la sesión que abre: las de arranque y lo que ya había pasado.
+    void add_session_entries(bool resumed);
+    void add_record_entries();
+    void add_compaction(const code::Compaction& compaction);
+    /// "Hay una sesión de hace 2 h": la última de esta carpeta, si es de las últimas 24 horas.
+    void add_recent_session();
+    [[nodiscard]] code::SessionStore sessions() const;
+    [[nodiscard]] std::int64_t now() const;
+    [[nodiscard]] std::string sessions_text();
+    /// /reanudar <number> y /reanudar borrar <number>.
+    [[nodiscard]] SubmitOutcome resume_command(int number, bool remove);
     [[nodiscard]] code::CodeObserver observer();
     void add_startup_entries();
     void add_entry(EntryKind kind, std::string text);
@@ -320,6 +362,11 @@ private:
     std::vector<Entry> entries_;
     std::vector<TaskItem> tasks_;
     CodeRules rules_;
+    std::vector<code::SessionSummary> listed_; ///< La última lista que se enseñó.
+    std::string deleting_;                     ///< La sesión de la pregunta Delete.
+    std::optional<std::string> unsent_;
+    /// Para el aviso de la sesión que se reanuda, que sale después de sus entradas.
+    std::string resumed_notice_;
     std::optional<CodeQuestion> question_;
     std::size_t questions_ = 0; ///< Cuántas se han abierto.
     code::LoopState state_ = code::LoopState::Idle;
