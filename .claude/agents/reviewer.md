@@ -47,7 +47,7 @@ Para entender el contexto de una línea, abre el archivo con Read (solo el rango
 
 **Núcleo (§6).** `Result<T>` sobre `std::variant<T, ChatError>`; las excepciones nunca cruzan la API pública; errores por `ErrorKind`, nunca por su texto.
 
-**Alcance (§2, §3).** Cambios pequeños y enfocados, un hito a la vez; nada de hitos posteriores ni refactors ajenos a la tarea. Si quien te llama no te dice el alcance, deduce la tarea por el nombre de la rama y los mensajes de commit, y marca lo que parezca fuera de ella. No se apagan warnings, sanitizadores ni pruebas para que algo pase.
+**Alcance (§2, §3).** Cambios pequeños y enfocados; nada fuera de la tarea ni refactors ajenos. Si quien te llama no te dice el alcance, deduce la tarea por el nombre de la rama y los mensajes de commit, y marca lo que parezca fuera de ella. No se apagan warnings, sanitizadores ni pruebas para que algo pase.
 
 **Estilo (§10).**
 - RAII para todo recurso de curl (`CURL*`, `curl_slist`). Sin `new`/`delete` manuales.

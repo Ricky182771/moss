@@ -1,76 +1,136 @@
 # Guía: 7. Configuración
-> Las reglas resumidas están en [AGENTS.md](../AGENTS.md).
+> Las reglas resumidas están en [AGENTS.md](../AGENTS.md). Para quien usa Moss: [configurar.md](configurar.md).
+
+Las reglas exactas: qué se acepta, qué pasa si algo viene mal y por qué.
+
 ## 7. Configuración
 
 Precedencia: **variables de entorno > archivo de configuración > valores por defecto.**
 
 | Dato | Variable | Archivo | Por defecto |
 |------|----------|---------|-------------|
-| Proveedor (id de la tabla o `custom:<id>` de un endpoint) | — | `provider` | ninguno |
+| Proveedor (id de la tabla o `custom:<id>`) | — | `provider` | ninguno |
 | Endpoints personalizados | — | `endpoints` | ninguno |
-| API key | `CHAT_API_KEY` | **nunca en `config.json`**; en `credentials.json`, por proveedor | ninguno (error `Config` si falta, salvo en host local) |
-| URL base | `CHAT_BASE_URL` | `base_url` (con un endpoint, la suya de `endpoints`) | `https://integrate.api.nvidia.com/v1` |
-| Modelo | `CHAT_MODEL` | `model` | **ninguno** (error `Config` con mensaje claro si falta) |
+| API key | `CHAT_API_KEY` | **nunca en `config.json`**; en `credentials.json`, por proveedor | ninguno (error `Config`, salvo en host local) |
+| URL base | `CHAT_BASE_URL` | `base_url` (con un endpoint, la suya) | `https://integrate.api.nvidia.com/v1` |
+| Modelo | `CHAT_MODEL` | `model` | **ninguno** (error `Config`) |
 | Timeout (s): total en `complete`, por inactividad en `complete_stream` | `CHAT_TIMEOUT` | `timeout_seconds` | 120 |
-| Límite del historial que se envía, en bytes UTF-8 de los `content` (aproximadamente caracteres); `0` = sin límite | `CHAT_HISTORY_LIMIT` | `history_limit` | 32000 |
-| Instrucciones de sistema (`""` = sin mensaje de sistema) | — | `system_prompt` | `kDefaultSystemPrompt` (`chatbot/system_prompt.h`) |
-| Ajustes del modelo, por proveedor y modelo (`ModelParams`, `chatbot/model_params.h`) | — | `models` | ninguno: todo en Predeterminado (no se manda nada) |
-| Archivo de volcado de depuración | `CHAT_DEBUG_SSE` | **nunca** | ninguno (sin volcado) |
-| Registro de teclas de diagnóstico (la lee `cli/`, no `Config`; de un carácter solo la longitud, nunca el texto) | `CHAT_DEBUG_KEYS` | **nunca** | ninguno (sin registro) |
-| Carpeta de conversaciones guardadas (la lee `cli/`, no `Config`) | `CHAT_DATA_DIR` | **nunca** | `$XDG_DATA_HOME/moss/conversations` si `XDG_DATA_HOME` es ruta absoluta; si no, `~/.local/share/moss/conversations`. Windows: `%LOCALAPPDATA%\moss\conversations` (`FOLDERID_LocalAppData`; si falla, la variable `LOCALAPPDATA`) |
-| Carpeta de `/guardar` y `/exportar` (la lee `cli/`, no `Config`; se le agrega `moss/`) | `CHAT_DOWNLOAD_DIR` | **nunca** | `XDG_DOWNLOAD_DIR` de `$XDG_CONFIG_HOME/user-dirs.dirs` (o `~/.config/user-dirs.dirs`, con `$HOME` expandido) si existe; en Termux, `~/storage/downloads` si existe; `~/Descargas` o `~/Downloads`, la que exista; si no, `$HOME`. Windows: la carpeta Descargas (`FOLDERID_Downloads`); si falla, `%USERPROFILE%` |
+| Límite del historial que se envía, en bytes UTF-8 de los `content`; `0` = sin límite | `CHAT_HISTORY_LIMIT` | `history_limit` | 32000 |
+| Instrucciones de sistema (`""` = sin mensaje de sistema) | — | `system_prompt` | `kDefaultSystemPrompt` |
+| Ajustes por proveedor y modelo | — | `models` | ninguno: no se manda nada |
+| Apariencia de la TUI | — | `appearance` | ver abajo |
+| Ajustes de la GUI (Moss no los interpreta) | — | `gui` | ninguno |
+| Moss Code | — | `code` | ver abajo |
+| Key de búsqueda (Tavily) | `CHAT_SEARCH_API_KEY` | `credentials.json`, llave `search:tavily` | ninguno |
+| Volcado de respuestas | `CHAT_DEBUG_SSE` | **nunca** | sin volcado |
+| Registro de teclas | `CHAT_DEBUG_KEYS` | **nunca** | sin registro |
+| Carpeta de conversaciones | `CHAT_DATA_DIR` | **nunca** | `$XDG_DATA_HOME/moss/conversations` (solo ruta absoluta) o `~/.local/share/moss/conversations`. Windows: `%LOCALAPPDATA%\moss\conversations` |
+| Carpeta de `/guardar` y `/exportar` (se le agrega `moss/`) | `CHAT_DOWNLOAD_DIR` | **nunca** | ver [uso.md](uso.md#copiar-guardar-y-exportar) |
 
-- Archivo: `$XDG_CONFIG_HOME/moss/config.json`, o `~/.config/moss/config.json` si no existe esa variable (en modo portable, `datos/config.json` junto al ejecutable). En Windows, `%APPDATA%\moss\config.json` (`FOLDERID_RoamingAppData`; si falla, la variable `APPDATA`). Que el archivo no exista no es un error.
-- **Modo portable** (todas las plataformas): si junto al ejecutable hay un archivo `moss.portable` (`kPortableMarker`; puede estar vacío, no se lee), `config.json` y `credentials.json` van a `<carpeta del ejecutable>/datos/` y las conversaciones a `datos/conversations/`; las descargas no cambian. Las `CHAT_*` siguen ganando (`CHAT_DATA_DIR` sobre `datos/conversations`, `CHAT_API_KEY` sobre `credentials.json`); el modo portable gana sobre `XDG_*`, `HOME`, `APPDATA` y `LOCALAPPDATA`. `portable_data_dir(executable_dir, marker_exists, os)` es pura; los resolvedores (`build_config_path`, `build_windows_config_path`, `resolve_data_dir`, `resolve_windows_data_dir`) reciben su resultado. `process_portable_data_dir()` revisa el marcador una sola vez por proceso (static local constante). Al arrancar, `main` llama a `prepare_portable_data_dir` antes de cargar la configuración: crea `datos/` (0700 si es nueva) y escribe y borra `.prueba-escritura`; si falla, error `Config` por `stderr` con la ruta y la causa, y sale con 1. **Nunca** se cae en silencio a la carpeta del usuario. F2 → "Proveedor de IA" muestra al pie, atenuada, `Modo portable: datos en <ruta>` (`SettingsScreen::set_portable_dir`). La key queda en texto plano junto al ejecutable: [configurar.md](configurar.md#modo-portable) lo dice y recomienda una key por PC con tope diario.
-- **Errores de arranque con doble clic:** si `main` sale con error y `console_closes_on_exit()`, escribe `Presiona Enter para cerrar esta ventana.` y espera con `std::cin.get()` (no `getline`: sin `ENABLE_PROCESSED_INPUT` Enter no llega como `"\r\n"`). Desde una shell, o sin consola, no espera.
-- **Windows:** las variables `CHAT_*` siguen teniendo prioridad, pero se ignoran `HOME` y `XDG_*` (MSYS2 define `HOME` y la configuración quedaría partida según la shell). Los resolvedores son funciones puras que reciben los valores (`build_windows_config_path`, `resolve_windows_data_dir`, `resolve_windows_download_dir`) y se prueban también en Linux; solo `known_folder` lee la carpeta de Windows. Los avisos de carpeta faltante (`missing_config_dir_message`, `no_download_dir_message`) dicen qué faltó en cada sistema.
-- **Sin modelo por defecto a propósito:** los modelos de NIM se retiran con el tiempo y un nombre fijo en el código acabaría roto.
-- **La key:** primero `CHAT_API_KEY`; si no está, `credentials.json` (junto a `config.json`) con la clave del `provider` del archivo de configuración; si no, ninguna. Formato: `{ "version": 1, "keys": { "nvidia": "...", "custom:omniroute": "..." } }`: la llave es el proveedor (`credentials_key(provider)`), también la de un endpoint, `custom:<id>`; cambiar su URL o su nombre no pierde la key. Carpeta en 0700 y archivo en 0600, con escritura atómica; si el grupo u otros tienen algún permiso, no se lee y se devuelve error `Config` ("corre chmod 600 <ruta>"). En Windows no hay revisión de permisos (`check_secret_file`): `stat` de MinGW reporta bits de grupo y otros y el archivo siempre saldría "con permisos demasiado abiertos"; lo protege la ACL del perfil del usuario (`%APPDATA%`) y el mensaje "chmod 600" nunca aparece. DPAPI queda para W3. **Por qué cambió** (antes la key solo venía del entorno): la pantalla de configuración necesita guardar la key sin que el usuario edite su shell; un archivo aparte, nunca `config.json`, la deja fuera de lo que se comparte o versiona.
-- `save_config_file` escribe `provider`, `base_url` (con los de la tabla, siempre; con un endpoint la quita), `model` y `endpoints` (sin endpoints, quita la llave) en `config.json`, conserva las demás claves y su orden, y escribe de forma atómica; nunca escribe la key. `load_config_file_values` los lee sin entorno para la pantalla de configuración (con un endpoint, `base_url` es la suya; los endpoints inválidos no vienen).
-- **Endpoints personalizados** (`chatbot/providers.h`): `"endpoints": [{"id": "omniroute", "name": "OmniRoute", "base_url": "https://mi-gateway.example/v1"}, …]`, un arreglo para conservar el orden de la pantalla (llave opcional; ausente = ninguno), a lo más `kMaxEndpoints` (20). El proveedor de un endpoint es **`custom:<id>`** en `config.json`, el RPC y `credentials.json`.
-  - `id`: `[a-z0-9][a-z0-9-]{0,31}`, único y distinto de los ids de la tabla y de `custom` (`valid_endpoint_id`). Lo genera `make_endpoint_id` del nombre al crear el endpoint (minúsculas, sin acentos de Latin-1, lo demás a `-`, sin `-` repetidos ni en los extremos; si choca, `-2`, `-3`…; si queda vacío, `endpoint`) y **no cambia nunca**.
-  - `name`: de 1 a 40 puntos de código, UTF-8 válido, sin controles (C0, DEL ni C1) y único sin distinguir mayúsculas (ASCII y Latin-1; `endpoint_name_problem`, `same_endpoint_name`). Se edita en F2.
-  - `base_url`: `validate_base_url`, con el aviso de `base_url_hint` si no tiene ruta. Se edita en F2. Con `CHAT_BASE_URL` definida no se edita, y no se puede agregar un endpoint (`Con CHAT_BASE_URL definida no se puede agregar un endpoint.`): quedaría sin URL propia.
-  - **Al cargar** (`load_config` y `load_config_file_values`, con el mismo lector): una entrada que no es objeto, a la que le falta un campo o lo trae de otro tipo, con id inválido o repetido, nombre inválido o repetido, URL inválida, o que pasa de 20, se descarta con un aviso de arranque en `Config::warnings` (`Se ignoró un endpoint de config.json: <motivo>.`, que `Session` agrega a `startup_warnings`) y las demás sirven. Al guardar desde F2 o el RPC, las descartadas ya no se escriben.
-  - Con `"provider": "custom:<id>"`, `load_config` toma la URL del endpoint (la `base_url` de primer nivel ni se lee) y la key de `custom:<id>`; `CHAT_BASE_URL` sigue ganando. Si ese id no está, `Config::provider_error` = `El endpoint <id> no existe. Elige un proveedor en F2.`.
-  - **Proveedor que no existe** (cualquier id que no está en `providers()` ni es un `custom:<id>` guardado, también el `"custom"` de antes de los endpoints): `Config::provider_error` = `Proveedor desconocido en config.json: <id>. Elige uno en F2.`; la `base_url` de primer nivel no se lee. Con `provider_error`, `validate_config` falla (la app queda sin configurar: la TUI abre F2 con ese texto, `Session::setup_problem`, y `moss-rpc` lo da como `problem`). Pedir la lista de modelos de otro proveedor (F2 → Actualizar, `models.list`, el selector de `/model`) sí funciona: `ProviderSettings::request_config` deja `provider_error` vacío, porque el proveedor del formulario ya es válido. Sin migración: un endpoint de antes se vuelve a dar de alta a mano.
-  - **En F2**, cambiar de proveedor en la lista descarta lo que no se guardó del endpoint (nombre, URL y key escritos): al regresar se ve lo guardado. No hay una "última URL escrita" como la de antes.
-  - **Borrar** (`Session::delete_endpoint`): quita la entrada y su key `custom:<id>`; nunca el endpoint en uso (`Cambia de proveedor antes de borrar este endpoint.`).
-- **Apariencia:** `"appearance": {"theme": "<id>", "background": "theme" | "terminal", "symbols": "auto" | "unicode" | "simple"}` en `config.json` (sin variable de entorno). `load_appearance_values`/`save_appearance` del núcleo solo leen y escriben las cadenas (conservando las demás llaves; una cadena vacía no se escribe, así con `NO_COLOR` solo se guardan los símbolos); `cli/` las interpreta con `resolve_appearance(AppearanceValues, detected, warning)`: un id, fondo o modo de símbolos desconocido usa el valor por defecto (símbolos: Automático) con un aviso en la línea de estado. Los símbolos se eligen también con `NO_COLOR`.
-- **Key de búsqueda web (Tavily):** `CHAT_SEARCH_API_KEY` (entorno) tiene precedencia; si no, `credentials.json` con la llave `"search:tavily"` (`kSearchCredentialsKey`), con el mismo archivo, permisos, escritura atómica y validación de forma (`plausible_key`) que la del modelo. **Nunca** en `config.json`. `load_search_api_key(env, credentials_path) -> Result<std::string>`: vacía si no hay archivo o llave; permisos abiertos o JSON inválido → error `Config`. Sin key, `/buscar` no se envía: aviso "Configura la key de búsqueda en Configuración (F2) → Búsqueda web" y el texto se queda en la caja. La pantalla de configuración la edita en la categoría "Búsqueda web" (enmascarada con `mask_key`, bloqueada por `CHAT_SEARCH_API_KEY`).
-- **Instrucciones de sistema:** `"system_prompt"` de `config.json`, una cadena y global (todas las conversaciones, también las que se cargan; no se guarda por conversación). Llave ausente: `kDefaultSystemPrompt`; `""`: sin mensaje de sistema; otro tipo: el predeterminado con un aviso en la línea de estado. `load_system_prompt_value`/`save_system_prompt` del núcleo solo leen y escriben la cadena (otro tipo → error `Config`; `nullopt` borra la llave, conservando las demás); el núcleo también la interpreta y la valida (`chatbot/system_prompt.h`: máximo 8000 bytes, UTF-8 válido, sin controles salvo `\n` y `\t`; aviso si mide `history_limit` o más) y `cli/` lo usa al arrancar y al guardar. Al guardar se aplica a la conversación abierta con `Conversation::set_system_prompt` (desde el siguiente mensaje). Sin variable de entorno.
-- **Ajustes del modelo** (`chatbot/model_params.h`, M2): `"models"` en `config.json`, anidado por proveedor y luego por modelo, para no necesitar un separador que choque con los ids de modelo (traen `/` y `:`). El proveedor es el mismo id que en `"provider"` y en `credentials.json` (uno de la tabla o `custom:<id>`):
+**Sin modelo por defecto, a propósito:** los proveedores los retiran, y un nombre fijo en el código acabaría roto.
 
-  ```jsonc
-  "models": {
-    "nvidia": {"z-ai/glm5": {"reasoning": "high", "temperature": 0.6, "top_p": 0.95,
-                             "extra": {"chat_template_kwargs": {"clear_thinking": false}}}},
-    "custom:omniroute": {"qwen3": {"temperature": 0.2}}
-  }
-  ```
+### Dónde están los archivos
 
-  - **Lo que no se toca no se manda.** Cada campo empieza en Predeterminado del modelo: su llave no se guarda ni aparece en el cuerpo. Nunca hay valores por defecto inventados (en OpenAI, los GPT-5 de razonamiento solo aceptan `temperature` 1; la capa compatible de Anthropic ignora `reasoning_effort`).
-  - Campos y rangos (`model_param_limits`, la única tabla): `reasoning` (`off` | `low` | `medium` | `high`), `temperature` 0 a 2 (en `anthropic`, 0 a 1), `top_p` mayor que 0 y hasta 1, `top_k` entero 1 a 1000, `max_tokens` entero 1 a 1 000 000 (en `openai` se manda como `max_completion_tokens`), `frequency_penalty` y `presence_penalty` −2 a 2, `seed` entero 0 a 2147483647, `context_window` entero 1024 a 10 000 000 (solo Moss Code; nunca se manda y el RPC no la expone, pero la conserva al guardar), y `extra` (objeto). Los números son números JSON (en los enteros, sin decimales).
-  - **Al cargar** (`load_model_params`, que usan `load_config` y `resolve_bot_model`): solo los del modelo efectivo (`provider` y `model`, ya con `CHAT_MODEL`). Un valor de otro tipo o fuera de rango queda en Predeterminado con el aviso de arranque `Ajustes de <modelo>: <campo> no es válido; se usa el predeterminado.` en `Config::warnings` (también un `max_tokens` de Anthropic que no pasa del presupuesto); una llave que no es de la tabla, `Ajustes de <modelo>: se ignoró «<campo>», que no es un ajuste.`; un proveedor o modelo que no es objeto, `Ajustes de <modelo>: no son un objeto; se usan los predeterminados.`; un `"models"` que no es objeto se ignora completo (`Se ignoró "models" de config.json: no es un objeto.`). `Session` pasa los avisos por `md::sanitize`: traen texto del archivo.
-  - **Al guardar** (`save_model_params`, el mismo escritor de `save_config_file`): solo lo que no es Predeterminado; un modelo sin nada se quita, un proveedor sin modelos también, y `"models"` vacío desaparece. Si `"models"` o el proveedor no son objetos, no se toca nada (error `Config`). Los demás escritores conservan `"models"`. `extra` se guarda como objeto (compacto) y F2 lo muestra con sangría (`format_extra`).
-  - **Borrar un endpoint** (`Session::delete_endpoint`) borra también `"models"` → `custom:<id>` (`remove_provider_params`, al último): un endpoint nuevo con el mismo id no los hereda.
-  - `CHAT_MODEL` cambia el modelo efectivo: los ajustes que se usan y se editan son los de ese modelo. `save_provider` y `switch_model` vuelven a cargar la configuración, así que al cambiar de modelo (F2 o `/model`) se usan solos los del modelo nuevo.
-  - **Razonamiento por proveedor** (`reasoning_fields`, la única tabla, con una prueba por fila; `reasoning_style` da `effort`, `toggle` o `budget` para la GUI):
+- `$XDG_CONFIG_HOME/moss/` o `~/.config/moss/`; en Windows, `%APPDATA%\moss\`. Que `config.json` no exista no es un error.
+- Windows ignora `HOME` y `XDG_*`: MSYS2 define `HOME` y la configuración quedaría partida según la shell.
+- Los resolvedores (`build_config_path`, `resolve_data_dir` y sus pares de Windows) son funciones puras que reciben los valores: las reglas de Windows también se prueban en Linux.
 
-    | Proveedor | Bajo / Medio / Alto | Apagado | Confirmado |
-    |---|---|---|---|
-    | `openai`, `gemini` | `"reasoning_effort": "low"` / `"medium"` / `"high"` | `"reasoning_effort": "none"` | Gemini: **confirmado (31 oct 2026)** que acepta `reasoning_effort` en Alto; lo demás, sin probar. Por la capa compatible, Gemini **no devuelve el texto del pensamiento**: aun con `extra_body.google.thinking_config.include_thoughts: true` solo llega `delta.extra_content.google.thought_signature` (un token opaco, que se ignora). OpenAI, sin probar |
-    | `openrouter` | `"reasoning": {"effort": …}` | `"reasoning": {"effort": "none"}` | Sin probar (según su documentación, el pensamiento llega en `delta.reasoning`) |
-    | `nvidia` | `"chat_template_kwargs": {"enable_thinking": true}` (los tres niveles mandan lo mismo) | `"chat_template_kwargs": {"enable_thinking": false}` | **Confirmado (31 oct 2026)**, encender y apagar, con Nemotron: el pensamiento llega en `delta.reasoning_content`; con Predeterminado ya razona (13–15 fragmentos), con Alto igual, con Apagado 0 fragmentos |
-    | `anthropic` | `"thinking": {"type": "enabled", "budget_tokens": 1024 / 4096 / 16384}` | no se manda nada | Sin probar |
-    | los demás de la tabla y los `custom:<id>` | `"reasoning_effort": …` | `"reasoning_effort": "none"` | OpenAI por un endpoint propio: **confirmado (31 oct 2026)** que acepta `reasoning_effort` en Alto (OpenAI no devuelve el pensamiento en Chat Completions); lo demás, sin probar |
+### Modo portable
 
-    En Anthropic, `budget_tokens` debe ser menor que el máximo de salida: con "Máx. tokens" en Predeterminado se manda `max_tokens` = presupuesto + 4096; un máximo que no pasa del presupuesto es error de validación (`Con el razonamiento <nivel>, el máximo de salida debe pasar de <presupuesto> tokens.`). **No se adivina** el formato de un modelo: para lo que la tabla no cubre (modelos de NIM con `thinking` en vez de `enable_thinking`) está el JSON avanzado.
-  - **JSON avanzado** (`extra`): un objeto JSON de 8 KiB como máximo (`kMaxExtraBytes`, medido sobre el texto escrito), en UTF-8 válido, que se mezcla **al final** del cuerpo con JSON Merge Patch (RFC 7386, `merge_patch` de nlohmann): sus llaves ganan, los objetos se mezclan por dentro (`chat_template_kwargs`, `reasoning`) y `null` borra una llave que puso el formulario. Un error de sintaxis dice línea y columna; un número que no cabe en un double es error. Llaves que pone Moss, con error al validar: `model`, `messages`, `stream`, `stream_options`, `tools` y `tool_choice` (`«<llave>» la pone Moss; no se puede cambiar desde el JSON avanzado.`).
-  - **Vista previa** (`request_preview`): el cuerpo exacto que se mandaría (el mismo `request_json`, sangría de 2, `stream: true` como la app) con `messages` cambiado por `"[…N mensajes…]"`; la key va en la cabecera y nunca aparece. `Session::check_model_params` la da con el historial de la conversación abierta (con el mensaje de sistema) más el siguiente mensaje.
-  - `Session::save_model_params`: `kWaitOrCancel` con una respuesta en curso; si no, valida, escribe y aplica sin reiniciar desde el siguiente mensaje (reconstruye el cliente), con el aviso `Ajustes de <modelo> guardados: valen desde el siguiente mensaje.`. Restaurar todo deja el modelo sin ajustes. Las instrucciones del sistema no cambian: siguen globales en `"system_prompt"`.
-  - Si el servidor responde 400 o 422 y la petición llevó algún ajuste, `Session` agrega al error `Puede ser un ajuste de <modelo>: revísalo en Configuración del modelo.` (sin reintentos automáticos).
-- **Moss Code:** `config.json` → `"code"`: los límites (`load_code_limits`, también `prune_percent` y `compact_percent`: 20 a 95, 0 los apaga) y `"sandbox"` (`load_sandbox_settings`: `mode` `"auto"` | `"always"` | `"off"`, `network`, `writable`, `hidden`). Moss solo la lee. Un `mode` que no se entiende es `auto`, nunca `off`; nada de `.moss/` la cambia. Las sesiones van en `<carpeta de datos>/code/sessions/` (`code_sessions_dir`, junto a `trust.json`), versión 1, 0600 en carpeta 0700, todo por `hide_secret`; un archivo ilegible o de otra versión se lista y nunca se sobrescribe ni se borra.
-- **Conversaciones guardadas:** un archivo `<id>.json` por conversación (esquema versión 1; `id` = `AAAAMMDD-HHMMSS-xxxxxx`), con la carpeta en 0700 y los archivos en 0600. No se guarda el mensaje de sistema (al cargar se anteponen las instrucciones de sistema vigentes, salvo que estén vacías); cada respuesta guarda su `model` y su `finish_reason`. `messages` son pares `user` → `assistant` alternados: empieza en `user`, termina en `assistant` y tiene al menos un par; si no (dos `user` o dos `assistant` seguidos, empezar en `assistant`, terminar en `user`, lista vacía o un rol que no sea `user` ni `assistant`, incluido `system`), el archivo es ilegible: `load` da el error en español ("hay dos mensajes del usuario seguidos", "el último mensaje del usuario no tiene respuesta"...) y `list` lo marca. Así un archivo editado a mano nunca manda dos `User` seguidos ni un segundo `System`. Un mensaje de usuario hecho con `/buscar` guarda el texto escrito y la llave opcional `"search": {"query", "date": "AAAA-MM-DD", "results": [{"title", "url", "content", "published_date"}]}` con el content ya recortado; al cargar se reconstruye el bloque con `format_search_context` (fecha de `date`, o de `created_at` si falta; nonce nuevo) y las fuentes. Una respuesta del asistente guarda su pensamiento en la llave opcional `"reasoning"` (cadena; sin pensamiento no se escribe; `null` o ausente = sin pensamiento; en un mensaje del usuario se ignora), con un tope de 256 KiB (`kMaxStoredReasoningBytes`): si pasa, se recorta sin partir UTF-8 y termina en `\n\n[…pensamiento recortado]`, todo dentro del tope. El lector ignora llaves desconocidas, así que sigue siendo la versión 1 (las versiones viejas ignoran `"reasoning"`); una `"search"` mal formada hace ilegible el archivo, pero un resultado cuya `url` no pasa `is_web_url` (por ejemplo `javascript:` o `file:`) solo se descarta, igual que en `TavilySearch` (si no queda ninguno, no hay entrada "Fuentes"). Se guarda solo tras cada par usuario/asistente terminado, con escritura atómica (`write_file_atomic`: `.tmp` + `fsync` + `rename` + `fsync` del directorio; en Windows, `MoveFileExW`); la carpeta se crea en 0700 si falta, y si ya existía (`CHAT_DATA_DIR`) no se tocan sus permisos. Un archivo ilegible o de una versión desconocida se lista pero nunca se sobrescribe ni se borra.
-- `CHAT_DEBUG_SSE=/ruta/archivo` (`Config::debug_sse_path`): `ChatClient` agrega al archivo, por cada intento de `complete` y de `complete_stream`, fecha y hora, modelo, número de intento, estado HTTP y el cuerpo crudo de la respuesta, más una línea separadora. Nunca escribe cabeceras, la key ni el cuerpo de la petición. Si no se puede abrir o escribir, se ignora en silencio. El archivo contiene la conversación: solo para diagnosticar.
+Con un archivo `moss.portable` junto al ejecutable (no se lee, puede estar vacío), `config.json` y `credentials.json` van a `datos/` y las conversaciones a `datos/conversations/`. Las descargas no cambian. Gana sobre `XDG_*`, `HOME`, `APPDATA` y `LOCALAPPDATA`, no sobre `CHAT_*`.
 
+El marcador se revisa una vez por proceso. Al arrancar, `prepare_portable_data_dir` crea `datos/` (0700) y prueba que se pueda escribir; si falla, error `Config` antes de abrir la pantalla. **Nunca** se cae en silencio a la carpeta del usuario: confundiría a quien cree estar en modo portable.
+
+### Errores de arranque con doble clic
+
+Si `main` sale con error y la consola se va a cerrar (`console_closes_on_exit`), escribe `Presiona Enter para cerrar esta ventana.` y espera con `std::cin.get()`, no `getline`: sin `ENABLE_PROCESSED_INPUT`, Enter no llega como `"\r\n"`.
+
+### `credentials.json`
+
+```json
+{ "version": 1, "keys": { "nvidia": "...", "custom:omniroute": "...", "search:tavily": "..." } }
+```
+
+- Un archivo aparte, nunca `config.json`: la key queda fuera de lo que se comparte o versiona.
+- Carpeta 0700 y archivo 0600, con escritura atómica. Si el grupo u otros tienen algún permiso, no se lee y da error `Config` ("corre chmod 600 <ruta>").
+- En Windows no se revisan permisos: `stat` de MinGW reporta bits de grupo y otros, y el archivo siempre saldría abierto. Lo protege la ACL del perfil.
+- Al guardar se revisa la forma (`plausible_key`), para no guardar un nombre de variable ni una key cortada.
+- Las llaves que Moss no conoce se conservan, y Moss Code tapa todas las del archivo.
+
+### `config.json`
+
+Todos los escritores conservan las llaves ajenas y su orden, y escriben de forma atómica. Ninguno escribe la key.
+
+### Endpoints personalizados
+
+`"endpoints": [{"id", "name", "base_url"}, …]`: un arreglo, para conservar el orden de la pantalla; 20 como máximo. El proveedor es `custom:<id>` en `config.json`, en `credentials.json` y en el RPC.
+
+- `id`: `[a-z0-9][a-z0-9-]{0,31}`, único y distinto de los de la tabla y de `custom`. Sale del nombre al crearlo (`make_endpoint_id`) y **no cambia nunca**: por eso cambiar el nombre o la URL no pierde la key.
+- `name`: de 1 a 40 puntos de código, sin controles y único sin distinguir mayúsculas.
+- `base_url`: `validate_base_url`. Con `CHAT_BASE_URL` definida no se edita ni se puede agregar un endpoint: quedaría sin URL propia.
+- **Al cargar,** una entrada inválida o de más se descarta con un aviso y las demás sirven. Al guardar, las descartadas ya no se escriben.
+- **Un proveedor que no existe** (también el `"custom"` viejo, sin migración) deja `Config::provider_error`: la TUI abre F2 con ese texto y `moss-rpc` lo da como `problem`. La `base_url` de primer nivel no se usa. Pedir la lista de modelos de otro proveedor sí funciona: `ProviderSettings::request_config` limpia ese error, porque el del formulario ya es válido.
+- **Borrar** quita la entrada, su key y sus ajustes en `"models"`, para que uno nuevo con el mismo id no los herede. Nunca el que está en uso.
+
+### Apariencia
+
+`"appearance": {"theme", "background": "theme" | "terminal", "symbols": "auto" | "unicode" | "simple"}`. El núcleo solo lee y escribe las cadenas; `cli/` las interpreta, y un valor desconocido usa el predeterminado con aviso. Con `NO_COLOR` solo se guardan los símbolos.
+
+### Instrucciones de sistema
+
+`"system_prompt"` es global: no se guarda por conversación. Llave ausente, el predeterminado; `""`, sin mensaje de sistema; otro tipo, el predeterminado con aviso. Máximo 8000 bytes, UTF-8 válido, sin controles salvo `\n` y `\t`. Avisa si mide `history_limit` o más. Al guardar vale desde el siguiente mensaje de la conversación abierta.
+
+### Ajustes del modelo
+
+`"models"` va anidado por proveedor y luego por modelo, para no necesitar un separador que choque con los ids (traen `/` y `:`):
+
+```jsonc
+"models": {
+  "nvidia": {"z-ai/glm5": {"reasoning": "high", "temperature": 0.6, "top_p": 0.95,
+                           "extra": {"chat_template_kwargs": {"clear_thinking": false}}}},
+  "custom:omniroute": {"qwen3": {"temperature": 0.2}}
+}
+```
+
+- **Lo que no se toca no se manda ni se guarda.** Nunca hay valores inventados: en OpenAI, los GPT-5 de razonamiento solo aceptan `temperature` 1.
+- Campos y rangos (`model_param_limits`, la única tabla): `reasoning` (`off` | `low` | `medium` | `high`), `temperature` 0 a 2 (en `anthropic`, 0 a 1), `top_p` mayor que 0 y hasta 1, `top_k` 1 a 1000, `max_tokens` 1 a 1 000 000 (en `openai` se manda como `max_completion_tokens`), `frequency_penalty` y `presence_penalty` −2 a 2, `seed` 0 a 2147483647, `context_window` 1024 a 10 000 000 (solo Moss Code; nunca se manda, y el RPC la conserva sin enseñarla) y `extra` (objeto).
+- **Al cargar,** solo los del modelo en uso (ya con `CHAT_MODEL`). Un valor inválido queda en Predeterminado con aviso, y una llave desconocida se ignora con aviso. Los avisos pasan por `md::sanitize`: traen texto del archivo.
+- **Al guardar,** un modelo sin ajustes se quita, y también un proveedor sin modelos. Si `"models"` o el proveedor no son objetos, no se toca nada (error `Config`).
+- **Razonamiento por proveedor** (`reasoning_fields`, la única tabla, con una prueba por fila). No se adivina el formato de un modelo: para lo que no cubre está el JSON avanzado.
+
+  | Proveedor | Bajo / Medio / Alto | Apagado | Comprobado (31 oct 2026) |
+  |---|---|---|---|
+  | `openai`, `gemini` | `"reasoning_effort": "low"` / `"medium"` / `"high"` | `"reasoning_effort": "none"` | Gemini acepta Alto, pero no devuelve el texto del pensamiento (solo un `thought_signature`, que se ignora) |
+  | `openrouter` | `"reasoning": {"effort": …}` | `"reasoning": {"effort": "none"}` | Sin probar |
+  | `nvidia` | `"chat_template_kwargs": {"enable_thinking": true}` (los tres niveles) | `{"enable_thinking": false}` | Encender y apagar, con Nemotron. Con Predeterminado ya razona |
+  | `anthropic` | `"thinking": {"type": "enabled", "budget_tokens": 1024 / 4096 / 16384}` | no se manda nada | Sin probar |
+  | los demás y `custom:<id>` | `"reasoning_effort": …` | `"reasoning_effort": "none"` | OpenAI por un endpoint propio acepta Alto |
+
+  En Anthropic, `budget_tokens` debe ser menor que el máximo de salida: en Predeterminado se manda presupuesto + 4096, y un máximo que no pasa del presupuesto es error de validación.
+- **JSON avanzado** (`extra`): hasta 8 KiB, mezclado **al final** del cuerpo con JSON Merge Patch (RFC 7386). `model`, `messages`, `stream`, `stream_options`, `tools` y `tool_choice` las pone Moss: cambiarlas es error al validar.
+- **Vista previa** (`request_preview`): el mismo `request_json` que se manda, con `messages` resumido. La key va en la cabecera y nunca aparece.
+- Un 400 o 422 en una petición con ajustes agrega al error que puede ser un ajuste, sin reintentar.
+
+### Moss Code
+
+`"code"`: los límites (`load_code_limits`) y `"sandbox"` (`load_sandbox_settings`). Moss solo la lee, y nada de `.moss/` la cambia. Un `mode` que no se entiende es `auto`, nunca `off`. Llaves y rangos: [19-moss-code-uso.md](19-moss-code-uso.md#límites-del-turno).
+
+### Conversaciones guardadas
+
+Un archivo `<id>.json` por conversación (versión 1, `id` = `AAAAMMDD-HHMMSS-xxxxxx`), 0600 en una carpeta 0700. Si la carpeta ya existía (`CHAT_DATA_DIR`), sus permisos no se tocan.
+
+- `messages` son pares `user` → `assistant` completos, al menos uno, y nunca `system`. Otra cosa hace ilegible el archivo: así uno editado a mano no manda dos `User` seguidos ni un segundo `System`.
+- Se guarda solo tras cada par terminado. Cada respuesta lleva su `model` y su `finish_reason`.
+- Al cargar se anteponen las instrucciones de sistema vigentes.
+- **`"search"`** (opcional, en el `user`): consulta, fecha y resultados ya recortados. Al cargar se rehace el bloque con la fecha guardada y un nonce nuevo. Un resultado cuya `url` no pasa `is_web_url` se descarta.
+- **`"reasoning"`** (opcional, en el `assistant`): hasta 256 KiB; si pasa, se recorta sin partir UTF-8 y lo dice.
+- Las llaves desconocidas se ignoran: por eso agregar una opcional no cambia la versión.
+- Un archivo ilegible o de versión desconocida se lista, y nunca se sobrescribe ni se borra.
+
+Las sesiones de Moss Code van en `<carpeta de datos>/code/sessions/`, con las mismas reglas: [18-moss-code.md](18-moss-code.md#7-sesiones-y-contexto).
+
+### Diagnóstico
+
+- `CHAT_DEBUG_SSE`: por cada intento, fecha, modelo, estado HTTP y cuerpo crudo de la respuesta. Nunca cabeceras, la key ni la petición.
+- `CHAT_DEBUG_KEYS`: de un carácter, solo la longitud, nunca el texto: por ahí pasa la API key.
+- Si no se puede escribir, Moss sigue sin avisar.

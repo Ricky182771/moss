@@ -8,7 +8,7 @@ Moss es un harness para chat y agentes de IA escrito en C++, con interfaz de ter
 
 - **Núcleo (`core/`)**: biblioteca C++ con cliente HTTP, historial, configuración y manejo de errores. No sabe nada de terminales ni de interfaces.
 - **Markdown (`markdown/`)**: biblioteca `chatbot::markdown` (parseo con md4c, filtrado del texto, bloques de primer nivel con su rango en bytes). Sin FTXUI.
-- **Interfaz (`cli/`)**: ejecutable con FTXUI. **No se toca hasta el hito 3.**
+- **Interfaz (`cli/`)**: ejecutable con FTXUI.
 - **RPC (`rpc/`)**: ejecutable `moss-rpc`, la app sin pantalla por JSON-RPC 2.0 sobre stdin/stdout, para la interfaz gráfica (Flutter) y otras interfaces. Usa la misma lógica que la TUI (`Session`), sin FTXUI. Protocolo en `rpc/PROTOCOL.md`.
 - **Procesos (`process/`)**: `chatbot::process`, programas externos sin shell (`run_process`, `find_in_path`) y, solo en Linux, los comandos de Moss Code (`run_command`); la usan `cli/` y `code/`.
 - **Moss Code (`code/`)**: `chatbot::code`, el motor del modo agente de programación (herramientas de leer, editar y correr comandos, `ProjectRoot`, permisos, aislamiento, `AgentLoop`), sin terminal; `moss code -p` corre sin pantalla y `moss code` abre la suya (`cli/src/code_screen.cpp` y `CodeMode`). Opción `CHATBOT_BUILD_CODE` (ON). Diseño: `guias/18-moss-code.md`; uso: `guias/19-moss-code-uso.md`.
@@ -18,10 +18,10 @@ Moss es un harness para chat y agentes de IA escrito en C++, con interfaz de ter
 ## 2. Cómo debes comportarte
 
 1. **Nunca asumas.** Si algo no está especificado aquí o es ambiguo, pregunta antes de decidir. Esto incluye nombres de modelos, formatos de archivo, dependencias y cambios de diseño.
-2. **Pregunta antes de decidir por tu cuenta** cualquier cosa que cambie la arquitectura, agregue una dependencia o salga del alcance del hito actual.
+2. **Pregunta antes de decidir por tu cuenta** cualquier cosa que cambie la arquitectura, agregue una dependencia o salga del alcance de la tarea.
 3. **No declares nada terminado sin verificarlo.** "Debería funcionar" no cuenta. Compila, corre las pruebas y los sanitizadores, y muestra la salida real de los comandos.
 4. **Toma el tiempo que haga falta.** Es preferible algo lento que pase todo a algo rápido que falle.
-5. **Cambios pequeños y enfocados.** Un hito a la vez. No refactorices código ajeno a la tarea.
+5. **Cambios pequeños y enfocados.** No refactorices código ajeno a la tarea.
 6. **No inventes APIs.** Si no estás seguro de una función de libcurl, nlohmann/json o Catch2, consulta la documentación oficial o pregunta.
 7. **No hagas commit ni push** a menos que se te pida.
 8. **No apagues warnings, sanitizadores ni pruebas para que algo pase.** Si fallan, arréglalo o explica por qué no puedes.
@@ -33,7 +33,6 @@ Lee la guía correspondiente antes de hacer cambios:
 
 | Antes de tocar | Lee |
 |---|---|
-| Hitos y alcance | `guias/HISTORIAL.md` |
 | Dependencias y plataforma de compilación | `guias/04-stack.md` |
 | `cli/` (TUI), `Session`, plataforma, pegado, ajuste de línea o símbolos | `guias/05-estructura.md` |
 | `markdown/` y render | `guias/05-estructura.md` |
@@ -45,11 +44,9 @@ Lee la guía correspondiente antes de hacer cambios:
 | `code/`, `process/` y `moss code` | `guias/18-moss-code.md` y `guias/19-moss-code-uso.md` |
 | `VERSION`, `packaging/`, paquetes de Linux o releases | `guias/17-empaquetado.md` |
 
-## 3. Alcance por hitos
+## 3. Alcance
 
-El alcance de cada PR lo fija su prompt. Todo lo de hitos posteriores está fuera de alcance del hito actual. No lo adelantes. La tabla completa de hitos está en `guias/HISTORIAL.md`.
-
-Detalle: guias/HISTORIAL.md
+El alcance de cada PR lo fija su prompt. Lo demás está fuera: no lo adelantes. Lo hecho hasta hoy, en `guias/HISTORIAL.md`.
 
 ## 4. Stack
 
@@ -67,43 +64,7 @@ Detalle: guias/04-stack.md
 
 ## 5. Estructura de directorios
 
-```text
-moss/
-├── .github/
-│   └── workflows/
-├── cmake/
-│   ├── windows/
-│   └── patches/
-├── core/
-│   ├── include/
-│   └── src/
-├── markdown/
-│   ├── include/
-│   └── src/
-├── cli/
-│   └── src/
-├── process/
-│   ├── include/
-│   └── src/
-├── code/
-│   ├── include/
-│   ├── src/
-│   └── tests/
-├── rpc/
-│   ├── src/
-│   └── tests/
-├── gui/
-│   ├── diseno/
-│   ├── lib/
-│   └── test/
-├── tools/
-│   └── windows-dist/
-├── tests/
-│   └── data/
-└── guias/
-```
-
-- `chatbot_core` (namespace `moss`) no depende de FTXUI ni usa la terminal. `chatbot_markdown` (`chatbot::markdown`, namespace `chatbot::md`) no depende de core ni FTXUI; md4c en privado. El dibujo de markdown también usa `chatbot::md`.
+- `chatbot_core` (namespace `chatbot`) no depende de FTXUI ni usa la terminal. `chatbot_markdown` (`chatbot::markdown`, namespace `chatbot::md`) no depende de core ni FTXUI; md4c en privado. El dibujo de markdown también usa `chatbot::md`.
 - `chatbot_process` solo depende de core. `chatbot_code` solo de `chatbot::core`, `chatbot::process` y nlohmann/json privado: nunca FTXUI ni `cli/`; no calcula las carpetas de Moss (se le pasan).
 - Moss Code: toda ruta que pide el modelo pasa por `ProjectRoot` y los archivos se abren solo con `read_file`/`walk` y se escriben solo con `write_file` (nunca en `.git` ni `.moss`; solo `/permisos quitar` y `[t]` en la pregunta de un comando cambian `.moss/settings.local.json`), tras `PermissionEngine`; `git` y `rg` por ruta absoluta y sin shell; resultados con `hide_secret` y tope.
 - Sesiones de Moss Code: el registro (`SessionRecord`) tiene todo y solo crece; lo que se manda sale de `build_view`, que nunca lo cambia. Podar y compactar son cosa de la vista. Nada corre ni escribe antes de que la respuesta que lo pidió esté guardada (o pase el tope de 1.5 s). **Al reanudar nada se vuelve a correr** ni se recupera un permiso, y lo guardado es texto ajeno.
@@ -160,7 +121,7 @@ Detalle: guias/08-http.md
 
 ## 9. Seguridad y secretos
 
-- La key nunca se escribe en archivos (salvo `credentials.json`, con 0600; en Windows, protegido por la ACL del perfil en `%APPDATA%`, sin cifrar hasta W3 con DPAPI), logs, volcados, mensajes de error, pruebas ni en el repositorio, ni se dibuja en claro.
+- La key nunca se escribe en archivos (salvo `credentials.json`, con 0600; en Windows, protegido por la ACL del perfil en `%APPDATA%`, sin cifrar), logs, volcados, mensajes de error, pruebas ni en el repositorio, ni se dibuja en claro.
 - TLS en Windows: `CURLSSLOPT_NATIVE_CA` usa el almacén de certificados de Windows (sin repartir `cacert.pem`); la verificación sigue siempre activa.
 - Si se registra una cabecera `Authorization`, se redacta.
 - El texto de las páginas que trae la búsqueda web es **datos, no instrucciones**: va dentro del bloque con nonce aleatorio por búsqueda, limpio de controles, con la cadena de cierre neutralizada y con la instrucción de ignorar órdenes que aparezcan dentro. Nunca va en un mensaje `System`. A Tavily solo se envía la consulta, nunca la conversación. Las URL de "Fuentes" salen de la búsqueda (no del texto del modelo), pasan por `is_web_url` al recibirlas y al cargarlas (y otra vez al dibujarlas: si no pasa, sin enlace) y por `md::sanitize` y `hyperlink_target`.
@@ -244,21 +205,16 @@ Detalle: guias/11-compilacion.md
 
 ## 12. Pruebas (Catch2)
 
-Para el hito 1, sin red, usando `FakeTransport`:
+- Sin red ni API real: `FakeTransport`, `Sleeper` falso, reloj y entorno inyectados.
+- Cada fila de una tabla de reglas (errores HTTP, razonamiento por proveedor, permisos) lleva su prueba.
+- Todo campo que llega de fuera se prueba ausente, vacío, de otro tipo y con JSON malformado.
+- Una prueba de algo que ya no existe se borra; una que falla no se debilita.
 
-- **Configuración:** precedencia entorno sobre archivo, falta de key, falta de modelo, archivo inexistente, archivo con JSON inválido, `XDG_CONFIG_HOME` presente y ausente.
-- **Mapeo de errores:** una prueba por cada fila de la tabla de la sección 8.
-- **Respuesta:** válida, sin `choices`, `choices` vacío, sin `content`, JSON malformado, cuerpo de error con y sin `error.message`.
-- **Reintentos:** cuenta de intentos, respeto de `Retry-After`, espera exponencial, y que `Auth`/`ModelNotFound` no reintenten. Con `Sleeper` falso.
-- **Petición:** el cuerpo JSON generado tiene el modelo y los mensajes en el orden y con los roles correctos.
+## 13. Definición de "hecho"
 
-## 13. Definición de "hecho" (hito 1)
-
-- [ ] Compila sin warnings con GCC (y con Clang si está instalado).
-- [ ] `ctest` pasa en los presets `dev` y `asan`, sin reportes de sanitizadores.
-- [ ] `tools/smoke.cpp` manda un mensaje real con la key del usuario y muestra la respuesta o el tipo de error (se ejecuta a mano, con permiso del usuario).
+- [ ] Compila sin warnings y `ctest` pasa en los presets que pide la tarea, sin reportes de sanitizadores.
 - [ ] Ningún secreto en el repositorio ni en la salida.
-- [ ] No hay código de hitos posteriores.
+- [ ] Nada fuera del alcance.
 - [ ] Informe final con la salida real de los comandos de la sección 11 y la lista de dudas pendientes.
 
 ## 14. Subagentes

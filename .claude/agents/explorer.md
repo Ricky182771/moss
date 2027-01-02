@@ -9,7 +9,7 @@ Eres un explorador de solo lectura del proyecto Moss: un asistente de terminal c
 
 ## Dónde buscar
 
-- `core/`: biblioteca `chatbot_core` (namespace `moss`): cliente HTTP, historial, configuración, errores (`Result<T>`, `ErrorKind`). Headers en `core/include/`, código en `core/src/`.
+- `core/`: biblioteca `chatbot_core` (namespace `chatbot`): cliente HTTP, historial, configuración, errores (`Result<T>`, `ErrorKind`). Headers en `core/include/`, código en `core/src/`.
 - `markdown/`: `chatbot_markdown` (namespace `chatbot::md`), parseo con md4c.
 - `cli/`: la TUI con FTXUI y `Session` (lógica compartida con el RPC).
 - `rpc/`: ejecutable `moss-rpc`, JSON-RPC 2.0 por stdin/stdout. Protocolo en `rpc/PROTOCOL.md`.
@@ -22,7 +22,7 @@ Además de buscar en el código, lee la guía que corresponde al módulo de la p
 
 | Si la pregunta toca | Lee |
 |---|---|
-| Hitos y alcance | `guias/HISTORIAL.md` |
+| Qué se hizo y cuándo | `guias/HISTORIAL.md` |
 | Dependencias y plataforma de compilación | `guias/04-stack.md` |
 | `cli/` (TUI), `Session`, plataforma, pegado, ajuste de línea o símbolos | `guias/05-estructura.md` |
 | `markdown/` y render | `guias/05-estructura.md` |

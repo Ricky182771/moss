@@ -29,7 +29,7 @@ Presets (con su preset de build y de test del mismo nombre):
 
 - `dev`: Debug con warnings.
 - `asan`: Debug con AddressSanitizer + UndefinedBehaviorSanitizer. Un error de UBSan detiene el programa (`-fno-sanitize-recover=undefined`): la prueba falla, no solo lo imprime.
-- `tsan`: Debug con ThreadSanitizer (desde el hito 3: la interfaz usa un hilo de trabajo).
+- `tsan`: Debug con ThreadSanitizer (la interfaz usa hilos de trabajo).
 - `release`: Release (`-O3 -DNDEBUG`, el valor de CMake) con los mismos warnings y `-Werror`. Es la build para usar Moss a diario (`./build/release/cli/moss`): con conversaciones largas o al cambiar el tamaño de la terminal responde varias veces más rápido que la de desarrollo. Sus pruebas también deben pasar. Con `NDEBUG` no hay `assert`: ninguna prueba debe depender de ellos.
 - Cada preset compila en `build/<preset>/` y se usa igual que `dev`, cambiando el nombre.
 - **Moss Code** (`CHATBOT_BUILD_CODE`, `ON` por defecto, también en Windows): compila `code/` (`chatbot_code`) y sus pruebas (`chatbot_code_tests`). Con `-DCHATBOT_BUILD_CODE=OFF`, `code/` no se compila y `moss code` sale con 69 ("Moss Code no está incluido en esta compilación."); lo demás sigue igual. `chatbot_process` se compila siempre. Las pruebas de `grep` corren sus dos implementaciones (`rg` y la búsqueda propia) si hay `rg` en el `PATH` (la CI de Linux instala ripgrep) y la de `rg` se salta con `SKIP` si no. La CI también compila `dev` sin Moss Code, con `CHATBOT_BUILD_CODE=OFF`.

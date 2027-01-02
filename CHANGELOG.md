@@ -1,9 +1,8 @@
 # Cambios
 
-
 Cada versión, con lo que trae para quien la instala. De aquí salen las notas
 del GitHub Release (`tools/release-notes.sh`, `guias/17-empaquetado.md`). El
-detalle de cada hito está en `guias/HISTORIAL.md`.
+orden en que se hizo todo está en `guias/HISTORIAL.md`.
 
 ## Sin publicar
 

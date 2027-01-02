@@ -54,7 +54,7 @@ Al terminar la respuesta (o con Reducir animaciones) `ArrivingText` se apaga sin
 
 ## Avisos de `/copiar`, `/exportar` y `/model`
 
-Los agrega el servidor al historial (`Session::report`, `PROTOCOL.md` §6.5) y llegan como entrada `notice`, igual que en la TUI. Decidido en G2: se quedan así. Los botones (Exportar del encabezado y del menú `⋯`, Copiar del bloque) usan el aviso corto.
+Los agrega el servidor al historial (`Session::report`, `PROTOCOL.md` §6.5) y llegan como entrada `notice`, igual que en la TUI. Se quedan así. Los botones (Exportar del encabezado y del menú `⋯`, Copiar del bloque) usan el aviso corto.
 
 ## Cómo agregar una pantalla
 
@@ -99,7 +99,7 @@ Los agrega el servidor al historial (`Session::report`, `PROTOCOL.md` §6.5) y l
 
 Una acción que no espera a Guardar (como Borrar endpoint) va dentro de `owner.quietly(...)` para que su `settings.changed` no cuente como de afuera.
 
-## La ventana y el sistema (G6)
+## La ventana y el sistema
 
 **El canal `moss/window`** (`widgets/window_channel.dart`, `StandardMethodCodec`; en `gui/windows/runner/flutter_window.cpp` y `gui/linux/runner/my_application.cc`). `WindowChannel` vive en el `builder` de `PrefsApp`, debajo del tema. Si falta el canal o un método, la app sigue.
 
