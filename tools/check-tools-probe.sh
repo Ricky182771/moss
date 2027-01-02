@@ -36,7 +36,7 @@ cleanup() {
 trap cleanup EXIT
 
 export HOME=$work/home XDG_CONFIG_HOME=$work/config XDG_DATA_HOME=$work/data \
-    XDG_STATE_HOME=$work/state XDG_CACHE_HOME=$work/cache
+    XDG_STATE_HOME=$work/state XDG_CACHE_HOME=$work/cache CHAT_KEY_STORE=file
 mkdir -p "$HOME"
 
 run_one() {

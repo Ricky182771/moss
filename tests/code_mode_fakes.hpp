@@ -11,6 +11,8 @@
 #include "session_fakes.hpp"
 #include "temp_dir.hpp"
 
+#include "plain_credentials.hpp"
+
 #include "chatbot/child_process.h"
 #include "chatbot/credentials.h"
 
@@ -195,7 +197,7 @@ struct CodeModeHarness {
     void save_nvidia() const {
         chatbot::Credentials credentials;
         credentials.keys["nvidia"] = kNvidiaKey;
-        REQUIRE_FALSE(chatbot::save_credentials(fakes.credentials_path(), credentials).has_value());
+        REQUIRE_FALSE(chatbot_test::save_credentials(fakes.credentials_path(), credentials).has_value());
         REQUIRE_FALSE(chatbot::save_config_file(fakes.config_path(),
                                                 {"nvidia", "https://integrate.api.nvidia.com/v1",
                                                  "m1"})

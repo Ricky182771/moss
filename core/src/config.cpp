@@ -461,6 +461,9 @@ std::optional<ChatError> validate_connection(const Config& config) {
         return error;
     }
     if (config.api_key.empty() && !is_local_base_url(config.base_url)) {
+        if (!config.key_problem.empty()) {
+            return ChatError{ErrorKind::Config, 0, config.key_problem, std::nullopt};
+        }
         return ChatError{
             ErrorKind::Config, 0,
             "Falta la API key: defínela en la variable de entorno CHAT_API_KEY o guárdala en "
@@ -559,15 +562,26 @@ Result<Config> load_config(const ConfigOptions& options) {
             credentials_path =
                 (std::filesystem::path{*config_path}.parent_path() / "credentials.json").string();
         }
-        if (credentials_path.has_value()) {
-            Result<Credentials> credentials = load_credentials(*credentials_path);
-            if (credentials.is_error()) {
-                return credentials.error();
+        std::optional<KeyStore> only_file;
+        KeyStore* keys = options.keys;
+        if (keys == nullptr && credentials_path.has_value()) {
+            keys = &only_file.emplace(*credentials_path, KeyVault{});
+        }
+        if (keys != nullptr) {
+            const Result<StoredKeys> stored = keys->load();
+            if (stored.is_error()) {
+                return stored.error();
             }
-            const auto key = credentials.value().keys.find(
-                credentials_key(config.provider));
-            if (key != credentials.value().keys.end()) {
+            const std::string name = credentials_key(config.provider);
+            const auto key = stored.value().credentials.keys.find(name);
+            if (key != stored.value().credentials.keys.end()) {
                 config.api_key = key->second;
+            } else if (stored.value().hides(name)) {
+                if (is_local_base_url(config.base_url)) {
+                    config.warnings.push_back(stored.value().message); // Ahí la key es opcional.
+                } else {
+                    config.key_problem = stored.value().message;
+                }
             }
         }
     }
@@ -973,24 +987,23 @@ std::optional<ChatError> remove_provider_params(const std::string& path,
     });
 }
 
-Result<std::string> load_search_api_key(const EnvLookup& env,
-                                        const std::string& credentials_path) {
+Result<std::string> load_search_api_key(const EnvLookup& env, KeyStore& keys) {
     const std::string_view env_key = env("CHAT_SEARCH_API_KEY");
     if (!env_key.empty()) {
         return std::string{env_key};
     }
 
-    const Result<Credentials> credentials = load_credentials(credentials_path);
-    if (credentials.is_error()) {
-        // Propagar el error, excepto si el archivo no existe (eso no es un error).
-        // load_credentials devuelve error Config solo si el archivo existe con
-        // permisos incorrectos o JSON inválido.
-        return credentials.error();
+    const Result<StoredKeys> stored = keys.load();
+    if (stored.is_error()) {
+        return stored.error();
     }
 
-    const auto it = credentials.value().keys.find(std::string{kSearchCredentialsKey});
-    if (it != credentials.value().keys.end()) {
+    const auto it = stored.value().credentials.keys.find(std::string{kSearchCredentialsKey});
+    if (it != stored.value().credentials.keys.end()) {
         return it->second;
+    }
+    if (stored.value().hides(kSearchCredentialsKey)) {
+        return ChatError{ErrorKind::Config, 0, stored.value().message, std::nullopt};
     }
 
     return std::string{};  // No configurada (cadena vacía).

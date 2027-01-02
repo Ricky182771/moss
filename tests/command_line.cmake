@@ -28,7 +28,7 @@ endfunction()
 function(run program path)
     execute_process(
         COMMAND "${CMAKE_COMMAND}" -E env "PATH=${path}" --unset=XDG_CONFIG_HOME
-            "HOME=${WORK}/home" "${program}" ${ARGN}
+            "HOME=${WORK}/home" CHAT_KEY_STORE=file "${program}" ${ARGN}
         RESULT_VARIABLE result
         OUTPUT_VARIABLE output
         ERROR_VARIABLE error)

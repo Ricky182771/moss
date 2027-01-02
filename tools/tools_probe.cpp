@@ -14,7 +14,9 @@
 #include "chatbot/config.h"
 #include "chatbot/curl_transport.h"
 #include "chatbot/error.h"
+#include "chatbot/key_store.h"
 #include "chatbot/result.h"
+#include "chatbot/system_key_vault.h"
 #include "chatbot/types.h"
 
 #include <algorithm>
@@ -24,6 +26,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -306,6 +309,12 @@ int main(int argc, char* argv[]) {
 
     cb::ConfigOptions options;
     options.allow_missing_key_and_model = true;
+    // Como la app, pero sin migrar: aquí solo se lee.
+    std::optional<cb::KeyStore> keys;
+    if (const std::optional<std::string> path = cb::default_credentials_path()) {
+        keys.emplace(*path, cb::system_key_vault());
+        options.keys = &*keys;
+    }
     const cb::Result<cb::Config> loaded = cb::load_config(options);
     if (loaded.is_error()) {
         print_error(loaded.error());

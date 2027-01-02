@@ -13,6 +13,9 @@
 #include "debug_log.h"
 #include "downloads.h"
 #include "models_loader.h"
+#include "fake_key_vault.hpp"
+#include "plain_credentials.hpp"
+
 #include "chatbot/providers.h"
 #include "search_settings.h"
 #include "session.h"
@@ -1325,7 +1328,7 @@ TEST_CASE("RPC: settings.provider.get da el key_status de cada proveedor", "[rpc
     SECTION("guardada, sin key y local") {
         chatbot::Credentials credentials;
         credentials.keys["gemini"] = kModelKey;
-        REQUIRE_FALSE(chatbot::save_credentials(rpc.credentials_path(), credentials));
+        REQUIRE_FALSE(chatbot_test::save_credentials(rpc.credentials_path(), credentials));
         rpc.config = rpc.load();
         rpc.initialize();
         rpc.call(2, "settings.provider.get");
@@ -1610,6 +1613,43 @@ TEST_CASE("RPC: guardar exactamente default_text borra la llave de config.json",
     CHECK(only(rpc)["result"]["mode"] == "default");
 }
 
+TEST_CASE("RPC: abrir la configuración intenta otra vez el llavero, sin repetir el diálogo",
+          "[rpc][settings][keys]") {
+    Rpc rpc;
+    chatbot::Credentials credentials;
+    credentials.keys["nvidia"] = kModelKey;
+    REQUIRE_FALSE(chatbot_test::save_credentials(rpc.credentials_path(), credentials));
+    REQUIRE_FALSE(chatbot::save_config_file(
+        rpc.config_path(), {"nvidia", "https://integrate.api.nvidia.com/v1", "m1"}));
+    const auto keyring = std::make_shared<chatbot_test::FakeKeyring>();
+    REQUIRE_FALSE(chatbot::KeyStore(rpc.credentials_path(), {keyring, nullptr}).migrate().empty());
+    rpc.keys = std::make_shared<chatbot::KeyStore>(rpc.credentials_path(), // Otro arranque.
+                                                   chatbot::KeyVault{keyring, nullptr});
+    keyring->problem = chatbot::KeyProblem::Cancelled;
+    rpc.config = rpc.load();
+    rpc.start();
+    rpc.call(1, "initialize", {{"protocol_version", 2}});
+    const Json started = only(rpc)["result"];
+    CHECK(started["ready"] == false);
+    CHECK(started["problem"].get<std::string>().find("se canceló") != std::string::npos);
+
+    keyring->lookups = 0;
+    rpc.call(2, "settings.provider.get");
+    rpc.call(3, "settings.provider.get"); // La pantalla pide varias cosas seguidas.
+    CHECK(keyring->lookups == 1);
+    CHECK(rpc.take().size() == 2);
+
+    keyring->problem = chatbot::KeyProblem::None;
+    rpc.now += chatbot::rpc::kKeysRetryPause;
+    rpc.call(4, "settings.provider.get");
+    const std::vector<Json> out = rpc.take();
+    REQUIRE(out.size() == 2);
+    CHECK(out[0]["method"] == "settings.changed");
+    CHECK(out[1]["result"].dump().find(kModelKey) == std::string::npos);
+    rpc.call(5, "app.status");
+    CHECK(only(rpc)["result"]["ready"] == true);
+}
+
 TEST_CASE("RPC: settings.search.*", "[rpc][settings]") {
     Rpc rpc;
     SECTION("get y save") {
@@ -1742,7 +1782,7 @@ void save_two_keys(Rpc& rpc) {
     chatbot::Credentials credentials;
     credentials.keys["nvidia"] = kModelKey;
     credentials.keys["openai"] = kOpenAiKey;
-    REQUIRE_FALSE(chatbot::save_credentials(rpc.credentials_path(), credentials).has_value());
+    REQUIRE_FALSE(chatbot_test::save_credentials(rpc.credentials_path(), credentials).has_value());
     REQUIRE_FALSE(chatbot::save_config_file(rpc.config_path(),
                                             {"nvidia", "https://integrate.api.nvidia.com/v1", "m1"})
                       .has_value());
@@ -1917,7 +1957,7 @@ TEST_CASE("RPC: models.list con un proveedor desconocido en config.json",
     Rpc rpc;
     chatbot::Credentials credentials;
     credentials.keys["nvidia"] = kModelKey;
-    REQUIRE_FALSE(chatbot::save_credentials(rpc.credentials_path(), credentials).has_value());
+    REQUIRE_FALSE(chatbot_test::save_credentials(rpc.credentials_path(), credentials).has_value());
     rpc.config = rpc.load_with_provider(provider);
     const auto urls = std::make_shared<std::vector<std::string>>();
     rpc.models_transport = [urls] {
@@ -1968,7 +2008,7 @@ TEST_CASE("RPC: endpoints en get, save, switch y settings.endpoint.delete",
     std::vector<Json> got = rpc.take();
     REQUIRE_FALSE(got.empty());
     CHECK(got[0]["result"].dump() == R"({"ready":true,"provider":"custom:falso-a"})");
-    CHECK(chatbot::load_credentials(rpc.credentials_path()).value().keys.at("custom:falso-a") ==
+    CHECK(chatbot_test::load_credentials(rpc.credentials_path()).value().keys.at("custom:falso-a") ==
           kEndpointKey);
     rpc.call(3, "settings.provider.save",
              {{"draft", draft("custom:", "Falso B", "http://localhost:8001/v1", "m-b")}});

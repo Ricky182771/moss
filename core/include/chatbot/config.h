@@ -1,6 +1,7 @@
 #ifndef CHATBOT_CONFIG_H
 #define CHATBOT_CONFIG_H
 
+#include "chatbot/key_store.h"
 #include "chatbot/model_params.h"
 #include "chatbot/platform.h"
 #include "chatbot/providers.h"
@@ -33,6 +34,10 @@ struct Config {
     /// providers() ni es un endpoint guardado), o vacío. La app queda sin
     /// configurar: validate_config lo devuelve como error Config.
     std::string provider_error;
+    /// Por qué no se pudo leer la key guardada del proveedor (StoredKeys::message), o vacío si
+    /// la hay, no hace falta o nunca la hubo. validate_config lo devuelve en vez de "Falta la
+    /// API key".
+    std::string key_problem{};
     /// Avisos de arranque al leer config.json (endpoints que se ignoraron).
     std::vector<std::string> warnings;
     std::string model;    ///< Sin valor por defecto a propósito (sección 7).
@@ -69,6 +74,8 @@ struct ConfigOptions {
     /// sí se aplica). Lo usa la interfaz para arrancar y abrir la pantalla de
     /// configuración; quien llama revisa después con validate_config.
     bool allow_missing_key_and_model = false;
+    /// Las keys guardadas. Por defecto, solo el archivo de credentials_path, sin llavero.
+    KeyStore* keys = nullptr;
 };
 
 /// Nombre de la app en sus carpetas (config, datos, descargas) y en
@@ -153,11 +160,9 @@ inline constexpr std::string_view kPortableMarker = "moss.portable";
 inline constexpr std::string_view kSearchCredentialsKey = "search:tavily";
 
 /// Carga la key de búsqueda web con precedencia: CHAT_SEARCH_API_KEY (entorno)
-/// > credentials.json["search:tavily"]. Devuelve cadena vacía si no está
-/// configurada (credentials.json no existe o no tiene la llave). Propaga errores
-/// de load_credentials (permisos abiertos, JSON inválido) como error Config.
-[[nodiscard]] Result<std::string> load_search_api_key(const EnvLookup& env,
-                                                       const std::string& credentials_path);
+/// > keys["search:tavily"]. Devuelve cadena vacía si no está configurada. Error
+/// Config si no se pudo leer (permisos abiertos, JSON inválido, llavero cerrado).
+[[nodiscard]] Result<std::string> load_search_api_key(const EnvLookup& env, KeyStore& keys);
 
 /// Valores que la pantalla de configuración guarda en config.json.
 struct ConfigFileValues {

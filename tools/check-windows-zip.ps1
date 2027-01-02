@@ -38,6 +38,7 @@ $env:PATH = "$env:windir\System32;$env:windir"
 foreach ($name in 'CHAT_API_KEY', 'CHAT_BASE_URL', 'CHAT_MODEL', 'CHAT_DATA_DIR', 'CHAT_DOWNLOAD_DIR') {
     Remove-Item "env:$name" -ErrorAction Ignore
 }
+$env:CHAT_KEY_STORE = 'file'
 $datos = Join-Path $dir 'datos'
 
 # 1. Recursos de versión.

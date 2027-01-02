@@ -71,6 +71,14 @@ TEST_CASE("run_process: los argumentos van tal cual, sin shell", "[process]") {
     CHECK(result.out == "a b|$HOME|*|'q'|");
 }
 
+TEST_CASE("run_process: no hereda descriptores, como el de D-Bus", "[process]") {
+    const int leaked = ::fcntl(STDERR_FILENO, F_DUPFD, 50); // Sin O_CLOEXEC.
+    REQUIRE(leaked >= 50);
+    const ProcessResult result = run_process({"ls", "/proc/self/fd"});
+    ::close(leaked);
+    CHECK(result.out == "0\n1\n2\n3\n"); // El 3 es la carpeta que lista ls.
+}
+
 TEST_CASE("run_process: el texto llega por stdin", "[process]") {
     ProcessOptions options;
     const std::string big(300 * 1024, 'x'); // Más que el búfer de un pipe.

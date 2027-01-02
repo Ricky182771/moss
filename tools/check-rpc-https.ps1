@@ -60,6 +60,7 @@ try {
     $env:CHAT_BASE_URL = "https://localhost:$port/v1"
     $env:CHAT_API_KEY = 'ci-sin-key-real'
     $env:CHAT_MODEL = 'fake'
+    $env:CHAT_KEY_STORE = 'file'
 
     $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $work 'moss-rpc.exe'))
     $info.WorkingDirectory = $work

@@ -24,6 +24,7 @@ Versión del protocolo: **2**.
 | `error_field` en `settings.provider.check` | 6.7 | Implementado |
 | `key_status` en cada elemento de `providers` de `settings.provider.get` | 6.7 | Implementado |
 | `settings.search.check` | 6.7 | Implementado |
+| API keys en el llavero: `initialize` puede tardar un minuto; `settings.provider.get` lo intenta otra vez; `note` `"key sin abrir"` | 3, 6.7 | Implementado |
 | `help` en `settings.model_params.get`; `check` y `save` aceptan cada número como cadena, y `dirty` en `check` | 6.7 | Implementado |
 | Pensamiento: `reasoning` en `Entry`, evento `conversation.reasoning_delta` | 5, 7 | Implementado |
 | `reasoning_words` en `Entry` y en `conversation.reasoning_delta` | 5, 7 | Implementado |
@@ -128,6 +129,7 @@ cliente                                  servidor
 ```
 
 - Si `protocol_version` no coincide, el servidor responde `-32010 ProtocolMismatch` con `data: {"server": 2}` y el cliente avisa "actualiza la app".
+- **Puede tardar cerca de un minuto:** al arrancar se leen las keys, y el sistema puede pedir la contraseña del llavero (45 s); pasarlas ahí, una sola vez, toma unos 7 s más. Usa un límite de 90 s. Si no se pudo abrir, `ready` es `false` y `problem` lo dice (`No se abrió el llavero del sistema porque se canceló. …`); no es un error.
 - `ready: false` es el equivalente de la TUI abriendo F2 con `Configura un proveedor para empezar.` (o, si el proveedor de `config.json` no existe, con su error: `Proveedor desconocido en config.json: <id>. Elige uno en F2.` o `El endpoint <id> no existe. Elige un proveedor en F2.`, que es entonces el `problem`; `Session::setup_problem`). La carga usa `allow_missing_key_and_model = true`, como la TUI.
 - `warnings` son los avisos de arranque que la TUI manda a la línea de estado, por ejemplo un system prompt que no es cadena. Los avisos de tema y símbolos son solo de la TUI y no aparecen aquí.
 - `capabilities` dice qué soporta este servidor y no cambia durante la sesión. `search: true`: `chat.send` acepta `search` (que haya key o no lo dice `app.status.has_search_key`).
@@ -241,7 +243,7 @@ Notación: `→` parámetros, `←` resultado. `?` = opcional.
 **`app.status`** `→ {}` `← {ready, problem, busy, conversation, env_locks, has_search_key}`
 - `conversation`: handle de la conversación abierta.
 - `env_locks`: las variables `CHAT_*` que fijan algo de la configuración y están definidas, por nombre (`["CHAT_MODEL"]`), nunca su valor: `CHAT_API_KEY`, `CHAT_BASE_URL`, `CHAT_MODEL`, `CHAT_TIMEOUT`, `CHAT_HISTORY_LIMIT`, `CHAT_SEARCH_API_KEY`, `CHAT_DATA_DIR` y `CHAT_DOWNLOAD_DIR`.
-- `has_search_key`: hay key de búsqueda (`CHAT_SEARCH_API_KEY` o `credentials.json`); sin ella, `chat.send` con `search` responde `-32005`.
+- `has_search_key`: hay key de búsqueda (`CHAT_SEARCH_API_KEY` o guardada, aunque el llavero no se haya abierto todavía); sin ella, `chat.send` con `search` responde `-32005`.
 
 **`shutdown`** `→ {}` `← {}` · **`exit`** (notificación)
 
@@ -297,7 +299,7 @@ Siempre hay exactamente una conversación abierta, igual que en la TUI: al arran
 **`chat.send`** `→ {conversation, text, search?}` `← {accepted: true}`
 - `text` se manda tal cual: **no** se interpretan comandos (para eso está `commands.run`).
 - `search` (cadena) hace lo mismo que `/buscar <consulta>`: `text` es lo que se muestra y se guarda, y `search` es la consulta. Para que se vea igual que en la TUI, la GUI manda `text: "/buscar <consulta>"`.
-- Errores inmediatos, en este orden: `-32004 NotConfigured` (`data.message`: el `problem` de `app.status`, normalmente `Configura un proveedor para empezar.`), `-32002 Busy` (respuesta en curso), `-32005` con `data.message` `El mensaje está vacío.` si el texto queda vacío al recortarlo o `search` solo tiene espacios, y `-32005` con el texto de la TUI si falta la key de búsqueda (`Configura la key de búsqueda en Configuración (F2) → Búsqueda web`).
+- Errores inmediatos, en este orden: `-32004 NotConfigured` (`data.message`: el `problem` de `app.status`, normalmente `Configura un proveedor para empezar.`), `-32002 Busy` (respuesta en curso), `-32005` con `data.message` `El mensaje está vacío.` si el texto queda vacío al recortarlo o `search` solo tiene espacios, y `-32005` con el texto de la TUI si falta la key de búsqueda (`Configura la key de búsqueda en Configuración (F2) → Búsqueda web`) o no se pudo abrir el llavero.
 - Si se acepta, siguen los eventos de la sección 7 y siempre termina con un solo `chat.finished`.
 
 **`chat.cancel`** `→ {conversation}` `← {cancelled: bool}`
@@ -367,6 +369,8 @@ Todo es **sin estado**: la GUI tiene su formulario y manda el borrador completo.
 
 Si `config.json` o `credentials.json` no se pueden leer (JSON inválido, permisos abiertos), los `get`, `check`, `save` y `models.list` responden `-32007` con el mensaje.
 
+Un llavero cerrado no es ese error: los `get` responden sin las keys guardadas, y los `save` que llevan una key responden `-32007` sin tocar nada. `settings.provider.get` intenta abrirlo otra vez (a lo más cada 5 s, y puede tardar 45 s, como cualquier `save` con una key); si lo logra, manda antes `settings.changed {section: "provider"}`.
+
 #### Proveedor de IA
 
 **`settings.provider.get`** `→ {}` `←`
@@ -385,7 +389,7 @@ Si `config.json` o `credentials.json` no se pueden leer (JSON inválido, permiso
  "key_status":"(definido por CHAT_API_KEY) …abcd"}             // key_status(), enmascarado
 ```
 
-`providers` es la lista de `Session::provider_choices()` (la de F2 y del selector de `/model` en la TUI, `ProviderSettings::provider_list` sin la fila de agregar): la tabla de `providers()` en orden (`kind: "builtin"`) y después los endpoints de `config.json` en su orden (`kind: "endpoint"`, con su `id` `custom:<id>`, su `name` y su `base_url`; `needs_key` es false si la URL es local). `key_saved` si hay key en `credentials.json` para ese proveedor (la llave es el id); `selectable` si `/model` puede pasar a él (key guardada, `CHAT_API_KEY` o servidor local); `note` es `""` o `"sin key"`. `key_status` es el estado enmascarado de la key de ese proveedor (`ProviderSettings::key_status`, con `mask_key`): `guardada: …abcd`, `(definido por CHAT_API_KEY) …abcd` o `null` si no tiene (un servidor local sin key también da `null`). Nunca devuelve una key.
+`providers` es la lista de `Session::provider_choices()` (la de F2 y del selector de `/model` en la TUI, `ProviderSettings::provider_list` sin la fila de agregar): la tabla de `providers()` en orden (`kind: "builtin"`) y después los endpoints de `config.json` en su orden (`kind: "endpoint"`, con su `id` `custom:<id>`, su `name` y su `base_url`; `needs_key` es false si la URL es local). `key_saved` si hay una key guardada y legible para ese proveedor (la llave es el id); `selectable` si `/model` puede pasar a él (key guardada, `CHAT_API_KEY` o servidor local); `note` es `""`, `"sin key"` o `"key sin abrir"` (hay una guardada, pero el llavero no abrió). `key_status` es el estado enmascarado de la key de ese proveedor (`ProviderSettings::key_status`, con `mask_key`): `guardada: …abcd`, `(definido por CHAT_API_KEY) …abcd` o `null` si no tiene (un servidor local sin key también da `null`). Nunca devuelve una key.
 
 **Endpoints** (`config.json` → `"endpoints"`, guía 7): cada uno con un `id` fijo (`[a-z0-9][a-z0-9-]{0,31}`, que nunca cambia), `name` (1 a 40 caracteres, único sin distinguir mayúsculas) y `base_url`; a lo más 20. Su proveedor es `custom:<id>` en todos lados (también la llave de su key en `credentials.json`). El id lo genera el servidor del nombre al crearlo (`make_endpoint_id`).
 
@@ -413,12 +417,12 @@ Si `config.json` o `credentials.json` no se pueden leer (JSON inválido, permiso
 ```
 
 **`settings.provider.save`** `→ {draft}` `← {ready, provider}`
-- `Session::save_provider`: escribe `credentials.json` (si hubo key) y `config.json`, y reconstruye `ChatClient` y `RequestRunner`. La conversación abierta no cambia y recibe el aviso `Ahora se usa … de ….` En un endpoint, actualiza su entrada de `endpoints` (o la agrega al final, con el id generado) y lo deja en uso; su key va a `custom:<id>`.
+- `Session::save_provider`: guarda la key (si hubo; en el llavero o en `credentials.json`, guía 7) y `config.json`, y reconstruye `ChatClient` y `RequestRunner`. La conversación abierta no cambia y recibe el aviso `Ahora se usa … de ….` En un endpoint, actualiza su entrada de `endpoints` (o la agrega al final, con el id generado) y lo deja en uso; su key va a `custom:<id>`.
 - `ready`: si quedó configurado (el `ready` de `initialize`). `provider`: el id con que quedó guardado (`custom:<id>` con el id generado, si era nuevo).
 - Errores, en este orden: `-32602` (borrador), `-32002` (respuesta en curso), `-32005` con el error de `validate()` en `data.message`, `-32007` si falla la escritura.
 
 **`settings.endpoint.delete`** `→ {id}` `← {}`
-- `Session::delete_endpoint`: quita el endpoint (`custom:<id>` o el id solo) de `endpoints` en `config.json` y su key `custom:<id>` de `credentials.json`. Después, `settings.changed {section: "provider"}`. El aviso de la TUI (`Se borró el endpoint <nombre>.`) no va al historial.
+- `Session::delete_endpoint`: quita el endpoint (`custom:<id>` o el id solo) de `endpoints` en `config.json` y su key `custom:<id>`. Si el llavero no abre, no borra nada y responde el error. Después, `settings.changed {section: "provider"}`. El aviso de la TUI (`Se borró el endpoint <nombre>.`) no va al historial.
 - Errores: `-32602` (falta `id` o no es cadena); `-32005` con `data.message`: `Cambia de proveedor antes de borrar este endpoint.` (el que está en uso) o `Ese endpoint ya no existe.`; `-32002` con una respuesta en curso; `-32007` si no se puede leer o escribir la configuración.
 
 **`settings.provider.switch`** `→ {provider?, model}` `← {ready}`
@@ -517,7 +521,7 @@ Si la petición llevó algún ajuste y el servidor responde 400 o 422, el error 
 - La misma validación que `save`, con los mismos textos, sin guardar nada: `error` es `null` si se puede guardar. Una key mal escrita no se repite en la respuesta. Funciona con una respuesta en curso, como los demás `check`. `-32007` si no se pueden leer las credenciales.
 
 **`settings.search.save`** `→ {api_key}` `← {saved: true}`
-- `Session::save_search_key`: `credentials.json` con `search:tavily` y reemplaza el `SearchProvider` (el runner ya acepta el cambio en caliente). Desde ahí `app.status.has_search_key` es `true`. El aviso de F2 va al historial.
+- `Session::save_search_key`: guarda `search:tavily` con las demás keys y reemplaza el `SearchProvider` (el runner ya acepta el cambio en caliente). Desde ahí `app.status.has_search_key` es `true`. El aviso de F2 va al historial.
 - Errores, en este orden: `-32002` (respuesta en curso); `-32005` si `CHAT_SEARCH_API_KEY` la fija (`La key de búsqueda está definida por CHAT_SEARCH_API_KEY; no se puede cambiar aquí.`), si `validate()` la rechaza (el texto de F2) o si viene vacía (`Escribe la key de búsqueda.`); `-32007` si falla la escritura.
 
 #### Preferencias de la GUI

@@ -2,6 +2,8 @@
 // key opcional en local, GET /models, credentials.json y guardado de
 // config.json conservando llaves.
 
+#include "plain_credentials.hpp"
+
 #include "chatbot/cancel_token.h"
 #include "chatbot/chat_client.h"
 #include "chatbot/config.h"
@@ -179,20 +181,20 @@ TEST_CASE("credentials.json: ida y vuelta, permisos 0600 y carpeta 0700", "[prov
     chatbot::Credentials credentials;
     credentials.keys[chatbot::credentials_key("nvidia")] = kSecret;
     credentials.keys[chatbot::credentials_key("custom:lab")] = "otra";
-    REQUIRE_FALSE(chatbot::save_credentials(path.string(), credentials).has_value());
+    REQUIRE_FALSE(chatbot_test::save_credentials(path.string(), credentials).has_value());
 #ifndef _WIN32
     CHECK(mode_of(path) == 0600);
     CHECK(mode_of(path.parent_path()) == 0700);
 #endif
 
-    const auto loaded = chatbot::load_credentials(path.string());
+    const auto loaded = chatbot_test::load_credentials(path.string());
     REQUIRE(loaded.is_ok());
     CHECK(loaded.value().keys.at("nvidia") == kSecret);
     CHECK(loaded.value().keys.at("custom:lab") == "otra");
     CHECK(chatbot::credentials_key("custom:lab") == "custom:lab"); // La llave es el proveedor.
 
     // Sin archivo: sin keys, sin error.
-    const auto missing = chatbot::load_credentials((dir.path() / "no-existe.json").string());
+    const auto missing = chatbot_test::load_credentials((dir.path() / "no-existe.json").string());
     REQUIRE(missing.is_ok());
     CHECK(missing.value().keys.empty());
 }
@@ -204,7 +206,7 @@ TEST_CASE("credentials.json con permisos abiertos no se lee", "[proveedor][crede
     for (const mode_t mode : {mode_t{0640}, mode_t{0604}, mode_t{0660}, mode_t{0644}}) {
         INFO(std::oct << mode);
         write(path, std::string{R"({"version":1,"keys":{"nvidia":")"} + kSecret + "\"}}", mode);
-        const auto loaded = chatbot::load_credentials(path.string());
+        const auto loaded = chatbot_test::load_credentials(path.string());
         REQUIRE(loaded.is_error());
         CHECK(loaded.error().kind == ErrorKind::Config);
         CHECK(loaded.error().message ==
@@ -213,7 +215,7 @@ TEST_CASE("credentials.json con permisos abiertos no se lee", "[proveedor][crede
         CHECK(loaded.error().message.find(kSecret) == std::string::npos);
     }
     ::chmod(path.c_str(), 0600);
-    CHECK(chatbot::load_credentials(path.string()).is_ok());
+    CHECK(chatbot_test::load_credentials(path.string()).is_ok());
 
 }
 #endif
@@ -225,7 +227,7 @@ TEST_CASE("credentials.json en Windows se lee sin chmod", "[proveedor][credencia
     const ScopedTempDir dir;
     const std::filesystem::path path = dir.path() / "credentials.json";
     std::ofstream{path} << std::string{R"({"version":1,"keys":{"nvidia":")"} + kSecret + "\"}}";
-    const auto loaded = chatbot::load_credentials(path.string());
+    const auto loaded = chatbot_test::load_credentials(path.string());
     if (chatbot::current_os() == chatbot::Os::Windows) {
         REQUIRE(loaded.is_ok());
         CHECK(loaded.value().keys.at("nvidia") == kSecret);
@@ -239,7 +241,7 @@ TEST_CASE("credentials.json con JSON inválido: error sin citar el contenido",
     const ScopedTempDir dir;
     const std::filesystem::path path = dir.path() / "credentials.json";
     write(path, std::string{"{ \"keys\": \""} + kSecret, 0600);
-    const auto broken = chatbot::load_credentials(path.string());
+    const auto broken = chatbot_test::load_credentials(path.string());
     REQUIRE(broken.is_error());
     CHECK(broken.error().message.find(kSecret) == std::string::npos);
 }
@@ -253,7 +255,7 @@ TEST_CASE("load_config: CHAT_API_KEY gana; si no, la key del proveedor", "[prove
     chatbot::Credentials credentials;
     credentials.keys["nvidia"] = kSecret;
     credentials.keys["openai"] = "de-otro-proveedor";
-    REQUIRE_FALSE(chatbot::save_credentials((config.parent_path() / "credentials.json").string(),
+    REQUIRE_FALSE(chatbot_test::save_credentials((config.parent_path() / "credentials.json").string(),
                                             credentials)
                       .has_value());
 
@@ -274,7 +276,7 @@ TEST_CASE("load_config: CHAT_API_KEY gana; si no, la key del proveedor", "[prove
           R"("endpoints":[{"id":"lab","name":"Lab","base_url":"https://mi-servidor/v1"}]})",
           0644);
     credentials.keys["custom:lab"] = "de-mi-servidor";
-    REQUIRE_FALSE(chatbot::save_credentials((config.parent_path() / "credentials.json").string(),
+    REQUIRE_FALSE(chatbot_test::save_credentials((config.parent_path() / "credentials.json").string(),
                                             credentials)
                       .has_value());
     FakeEnv empty;
@@ -299,7 +301,7 @@ TEST_CASE("save_config_file conserva llaves y nunca escribe la key", "[proveedor
           0640);
     chatbot::Credentials credentials;
     credentials.keys["openai"] = kSecret;
-    REQUIRE_FALSE(chatbot::save_credentials((config.parent_path() / "credentials.json").string(),
+    REQUIRE_FALSE(chatbot_test::save_credentials((config.parent_path() / "credentials.json").string(),
                                             credentials)
                       .has_value());
     REQUIRE_FALSE(chatbot::save_config_file(
@@ -518,7 +520,7 @@ TEST_CASE("load_config: endpoints válidos, su URL y su key", "[proveedor][endpo
     chatbot::Credentials credentials;
     credentials.keys["custom:lab"] = "key-del-lab";
     credentials.keys["custom:omniroute"] = "key-de-omniroute";
-    REQUIRE_FALSE(chatbot::save_credentials((config.parent_path() / "credentials.json").string(),
+    REQUIRE_FALSE(chatbot_test::save_credentials((config.parent_path() / "credentials.json").string(),
                                             credentials)
                       .has_value());
     FakeEnv env;

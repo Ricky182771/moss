@@ -428,6 +428,7 @@ constexpr std::string_view kDeletes = "borra de forma recursiva o forzada";
 constexpr std::string_view kRunsMore = "puede borrar archivos o correr otros comandos";
 constexpr std::string_view kRemote = "actúa en otra máquina o publica";
 constexpr std::string_view kDownloaded = "corre código bajado de internet";
+constexpr std::string_view kKeyring = "lee o cambia las contraseñas guardadas en el llavero";
 constexpr std::string_view kSystem = "cambia el sistema o muchas cosas a la vez";
 constexpr std::string_view kContainers = "usa contenedores, que se saltan el aislamiento";
 constexpr std::string_view kEscapes = "deja un proceso fuera del control de Moss";
@@ -449,6 +450,7 @@ constexpr auto kAlwaysAsk = std::to_array<AlwaysAsk>({
     {"loginctl", kSystem},        {"machinectl", kSystem},      {"busctl", kSystem},
     {"gdbus", kSystem},           {"dbus-send", kSystem},       {"crontab", kSystem},
     {"at", kSystem},              {"batch", kSystem},           {"kill", kSystem},
+    {"secret-tool", kKeyring},    {"kwallet-query", kKeyring},
     {"killall", kSystem},         {"killall5", kSystem},        {"pkill", kSystem},
     {"shutdown", kSystem},        {"reboot", kSystem},          {"poweroff", kSystem},
     {"halt", kSystem},            {"telinit", kSystem},         {"setsid", kEscapes},

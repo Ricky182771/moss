@@ -4,7 +4,8 @@
 #
 # Uso: tools/acceptance.sh <moss> [modelo…]
 #
-# Usa tu configuración y tu key de Moss, sin cambiarlas: cada modelo va por CHAT_MODEL. Sin modelos,
+# Usa tu configuración y tus keys de Moss, como si abrieras Moss: puede abrir tu llavero y, si están
+# en claro, pasarlas ahí. No es para la CI. Cada modelo va por CHAT_MODEL. Sin modelos,
 # el que tengas configurado. Gasta peticiones de verdad. Corre en copias de /tmp y con
 # --sin-preguntar, así que conviene tener bubblewrap; lo que compila el modelo también se comprueba
 # aislado si lo hay. Sale con 0 solo si todos los modelos aprueban todo.

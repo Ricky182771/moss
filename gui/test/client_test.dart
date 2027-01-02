@@ -99,14 +99,16 @@ void main() {
     expect(const RpcError(code: -1, message: 'x').displayMessage, 'x');
   });
 
-  testWidgets('initialize sin respuesta: kill a los 10 s', (tester) async {
+  testWidgets('initialize sin respuesta: kill al llegar al límite', (
+    tester,
+  ) async {
     final server = FakeServer(handlers: {'initialize': (_) => noReply});
     Object? error;
     server.client().initialize().catchError((Object e) {
       error = e;
       return <String, dynamic>{};
     });
-    await tester.pump(const Duration(milliseconds: 9900));
+    await tester.pump(kInitializeTimeout - const Duration(milliseconds: 100));
     expect((server.killed, error), (false, null));
     await tester.pump(const Duration(milliseconds: 200));
     expect(server.killed, isTrue);

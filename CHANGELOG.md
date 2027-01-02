@@ -6,6 +6,16 @@ orden en que se hizo todo está en `guias/HISTORIAL.md`.
 
 ## Sin publicar
 
+- **Tus API keys ya no quedan en claro en el disco:** en Linux van al llavero
+  del sistema y en Windows se cifran con tu cuenta. Las que tenías se pasan
+  solas la primera vez que abres Moss. Sin llavero todo sigue como antes, y
+  Moss te lo dice al guardar una key. `CHAT_KEY_STORE=file` lo desactiva.
+- **Si llevas Moss en una memoria USB**, la key ya no viaja con ella: queda
+  cifrada en la primera computadora donde abras esta versión, y las demás te la
+  piden otra vez. Tenla a la mano antes de actualizar.
+- Si regresas a una versión anterior de Moss, dirá que `credentials.json` "no
+  es un archivo de credenciales de la versión 1" y no lo tocará. Abre antes
+  esta versión con `CHAT_KEY_STORE=file` para regresarlas al archivo.
 - **Se quitaron el bot de Telegram y los addons**, de la terminal, la ventana y
   los paquetes. Tu configuración sigue abriendo igual. Si tenías el bot como
   servicio, apágalo antes de actualizar:

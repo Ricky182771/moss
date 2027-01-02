@@ -42,6 +42,7 @@ struct CodeEnvironment {
     /// Secretos del entorno (CHAT_SEARCH_API_KEY): se suman a la key del
     /// modelo y a las de credentials.json para taparlos en lo que va al modelo. Nunca se imprimen.
     std::vector<std::string> env_secrets;
+    std::shared_ptr<KeyStore> keys{}; ///< process_key_store(). Por defecto, solo el archivo.
     std::function<std::unique_ptr<ChatClient>(const Config&)> make_client;
     /// true cuando el usuario pidió interrumpir (Ctrl+C). Se consulta desde el hilo principal.
     std::function<bool()> interrupted;

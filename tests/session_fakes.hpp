@@ -16,6 +16,7 @@
 
 #include "chatbot/chat_client.h"
 #include "chatbot/config.h"
+#include "chatbot/key_store.h"
 #include "chatbot/tavily_search.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -69,6 +70,8 @@ struct SessionFakes {
     /// Si está, el transporte de cada TavilySearch en lugar del FakeTransport.
     std::function<std::unique_ptr<chatbot::Transport>()> search_transport;
     std::optional<std::string> download_base;
+    /// Si está, las keys con un llavero falso (fake_key_vault.hpp); si no, solo el archivo.
+    std::shared_ptr<chatbot::KeyStore> keys;
 
     [[nodiscard]] std::string path(const char* name) const { return (dir.path() / name).string(); }
     [[nodiscard]] std::string config_path() const { return path("config.json"); }
@@ -92,6 +95,7 @@ struct SessionFakes {
         options.credentials_path = [this] {
             return std::optional<std::string>{credentials_path()};
         };
+        options.keys = keys.get();
         options.allow_missing_key_and_model = true;
         const chatbot::Result<chatbot::Config> config = chatbot::load_config(options);
         REQUIRE(config.is_ok());
@@ -104,6 +108,7 @@ struct SessionFakes {
         chatbot::cli::SessionEnvironment environment;
         environment.config_path = config_path();
         environment.credentials_path = credentials_path();
+        environment.keys = keys;
         environment.data_dir = path("conversations");
         environment.env = [this](std::string_view name) { return env(name); };
         environment.make_client = [this](const chatbot::Config& complete) {

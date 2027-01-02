@@ -13,8 +13,9 @@ const kProtocolVersion = 2;
 
 // Tiempos de espera del proceso, no animaciones: no van en motion.dart.
 
-/// `moss-rpc` arrancó pero no respondió `initialize`: se mata.
-const kInitializeTimeout = Duration(seconds: 10);
+/// `moss-rpc` arrancó pero no respondió `initialize`: se mata. Puede tardar cerca
+/// de un minuto si el sistema pide la contraseña del llavero (PROTOCOL.md §3).
+const kInitializeTimeout = Duration(seconds: 90);
 
 /// PROTOCOL.md §3: `shutdown`, `exit` y `kill` si no sale en 3 s.
 const kExitTimeout = Duration(seconds: 3);

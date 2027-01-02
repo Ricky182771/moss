@@ -6,6 +6,9 @@
 
 #include "command_parser.h"
 #include "downloads.h"
+#include "fake_key_vault.hpp"
+#include "plain_credentials.hpp"
+
 #include "chatbot/providers.h"
 #include "search_settings.h"
 
@@ -413,7 +416,7 @@ TEST_CASE("Session guarda el proveedor y reconstruye el cliente", "[session]") {
     Harness h;
     chatbot::Credentials credentials;
     credentials.keys["nvidia"] = "sk-clave-secreta-de-prueba-1234";
-    REQUIRE_FALSE(chatbot::save_credentials(h.credentials_path(), credentials).has_value());
+    REQUIRE_FALSE(chatbot_test::save_credentials(h.credentials_path(), credentials).has_value());
     REQUIRE_FALSE(chatbot::save_config_file(h.config_path(),
                                             {"nvidia", "https://integrate.api.nvidia.com/v1", "m1"})
                       .has_value());
@@ -592,11 +595,11 @@ TEST_CASE("Session: avisos de arranque", "[session]") {
     SECTION("con credentials.json de permisos abiertos") {
         chatbot::Credentials credentials;
         credentials.keys[std::string{chatbot::kSearchCredentialsKey}] = kSearchKey;
-        REQUIRE_FALSE(chatbot::save_credentials(h.credentials_path(), credentials).has_value());
+        REQUIRE_FALSE(chatbot_test::save_credentials(h.credentials_path(), credentials).has_value());
         std::filesystem::permissions(h.credentials_path(), std::filesystem::perms::others_read,
                                      std::filesystem::perm_options::add);
-        const chatbot::Result<std::string> key =
-            chatbot::load_search_api_key(h.env, h.credentials_path());
+        chatbot::KeyStore keys{h.credentials_path(), chatbot::KeyVault{}};
+        const chatbot::Result<std::string> key = chatbot::load_search_api_key(h.env, keys);
         REQUIRE(key.is_error());
         h.start();
         CHECK(h.session->startup_warning() == prompt_warning + " " + key.error().message);
@@ -731,7 +734,7 @@ namespace {
 void save_nvidia(Harness& h) {
     chatbot::Credentials credentials;
     credentials.keys["nvidia"] = "sk-clave-secreta-de-prueba-1234";
-    REQUIRE_FALSE(chatbot::save_credentials(h.credentials_path(), credentials).has_value());
+    REQUIRE_FALSE(chatbot_test::save_credentials(h.credentials_path(), credentials).has_value());
     REQUIRE_FALSE(chatbot::save_config_file(h.config_path(),
                                             {"nvidia", "https://integrate.api.nvidia.com/v1", "m1"})
                       .has_value());
@@ -861,7 +864,7 @@ TEST_CASE("Session::models_config de un proveedor elegible con uno desconocido e
     Harness h;
     chatbot::Credentials credentials;
     credentials.keys["nvidia"] = "sk-clave-secreta-de-prueba-1234";
-    REQUIRE_FALSE(chatbot::save_credentials(h.credentials_path(), credentials).has_value());
+    REQUIRE_FALSE(chatbot_test::save_credentials(h.credentials_path(), credentials).has_value());
     h.start(h.load_with_provider(provider));
     for (const char* id : {"nvidia", "ollama"}) {
         CAPTURE(id);
@@ -974,7 +977,7 @@ void save_endpoints(Harness& h, const std::string& provider = "nvidia") {
     chatbot::Credentials credentials;
     credentials.keys["nvidia"] = "sk-clave-secreta-de-prueba-1234";
     credentials.keys["custom:a"] = "sk-clave-del-endpoint-a-5678";
-    REQUIRE_FALSE(chatbot::save_credentials(h.credentials_path(), credentials).has_value());
+    REQUIRE_FALSE(chatbot_test::save_credentials(h.credentials_path(), credentials).has_value());
     chatbot::ConfigFileValues values;
     values.provider = provider;
     values.base_url = "https://integrate.api.nvidia.com/v1";
@@ -1065,7 +1068,7 @@ TEST_CASE("Session: guardar y borrar endpoints", "[session][endpoints]") {
         CHECK(h.last_entry().text == "Ahora se usa qwen3 de Mi Gateway.");
         CHECK(h.session->config().provider == "custom:mi-gateway");
         CHECK(h.session->config().api_key == "sk-clave-del-gateway-0000");
-        const auto credentials = chatbot::load_credentials(h.credentials_path()).value();
+        const auto credentials = chatbot_test::load_credentials(h.credentials_path()).value();
         CHECK(credentials.keys.at("custom:mi-gateway") == "sk-clave-del-gateway-0000");
         CHECK(chatbot::load_config_file_values(h.config_path()).value().endpoints.size() == 3);
     }
@@ -1091,7 +1094,7 @@ TEST_CASE("Session: guardar y borrar endpoints", "[session][endpoints]") {
         CHECK(values.endpoints[0].id == "b");
         CHECK(values.provider == "nvidia");
         CHECK(values.base_url == "https://integrate.api.nvidia.com/v1");
-        const auto credentials = chatbot::load_credentials(h.credentials_path()).value();
+        const auto credentials = chatbot_test::load_credentials(h.credentials_path()).value();
         CHECK_FALSE(credentials.keys.contains("custom:a"));
         CHECK(credentials.keys.contains("nvidia"));
         CHECK(h.session->delete_endpoint("custom:a").message == "Ese endpoint ya no existe.");
@@ -1109,7 +1112,7 @@ TEST_CASE("Session: guardar y borrar endpoints", "[session][endpoints]") {
         CHECK(h.session->delete_endpoint("custom:").message == "Ese endpoint ya no existe.");
         CHECK(h.session->delete_endpoint("nvidia").message == "Ese endpoint ya no existe.");
         CHECK(read_file(h.config_path()) == config_before);
-        CHECK(chatbot::load_credentials(h.credentials_path()).value().keys.contains("custom:a"));
+        CHECK(chatbot_test::load_credentials(h.credentials_path()).value().keys.contains("custom:a"));
     }
 }
 
@@ -1118,7 +1121,7 @@ TEST_CASE("Session: borrar el último endpoint deja credentials.json sin keys y 
     Harness h;
     chatbot::Credentials credentials;
     credentials.keys["custom:solo"] = "sk-clave-del-unico-endpoint-1234";
-    REQUIRE_FALSE(chatbot::save_credentials(h.credentials_path(), credentials).has_value());
+    REQUIRE_FALSE(chatbot_test::save_credentials(h.credentials_path(), credentials).has_value());
     chatbot::ConfigFileValues values;
     values.provider = "ollama";
     values.base_url = "http://localhost:11434/v1";
@@ -1135,7 +1138,7 @@ TEST_CASE("Session: borrar el último endpoint deja credentials.json sin keys y 
     CHECK(read_file(h.config_path()).find("endpoints") == std::string::npos);
     // Se vuelve a cargar sin error, como al arrancar.
     const chatbot::Result<chatbot::Credentials> reloaded =
-        chatbot::load_credentials(h.credentials_path());
+        chatbot_test::load_credentials(h.credentials_path());
     REQUIRE(reloaded.is_ok());
     CHECK(reloaded.value().keys.empty());
     const chatbot::Config config = h.load();
@@ -1474,4 +1477,147 @@ TEST_CASE("Session exporta una conversación guardada por id", "[session]") {
     CHECK(got.result.message == h.session->store().load(bad).error);
     CHECK_FALSE(std::filesystem::exists(h.dir.path() / "descargas" / "moss" /
                                         ("conversacion-" + bad + ".md")));
+}
+
+namespace {
+
+/// La app con las keys de NVIDIA y de búsqueda ya en un llavero falso.
+struct KeyringHarness : Harness {
+    std::shared_ptr<chatbot_test::FakeKeyring> keyring =
+        std::make_shared<chatbot_test::FakeKeyring>();
+    std::string key = "nvapi-clave-ficticia-del-llavero";
+
+    KeyringHarness() {
+        chatbot::Credentials credentials;
+        credentials.keys["nvidia"] = key;
+        credentials.keys["custom:a"] = "sk-clave-ficticia-de-un-endpoint";
+        credentials.keys[std::string{chatbot::kSearchCredentialsKey}] = kSearchKey;
+        REQUIRE_FALSE(chatbot_test::save_credentials(credentials_path(), credentials).has_value());
+        chatbot::ConfigFileValues values{"nvidia", "https://integrate.api.nvidia.com/v1", "m1"};
+        values.endpoints = {{"a", "A", "https://a.example/v1"}};
+        REQUIRE_FALSE(chatbot::save_config_file(config_path(), values).has_value());
+        REQUIRE_FALSE(chatbot::KeyStore(credentials_path(), {keyring, nullptr}).migrate().empty());
+        reopen();
+    }
+    /// Otro arranque de Moss.
+    void reopen() {
+        keyring->lookups = 0;
+        keys = std::make_shared<chatbot::KeyStore>(credentials_path(),
+                                                   chatbot::KeyVault{keyring, nullptr});
+    }
+};
+
+} // namespace
+
+TEST_CASE("Session: las keys del llavero, con una sola lectura al arrancar", "[session][keys]") {
+    KeyringHarness h;
+    h.start(h.load());
+    CHECK(h.session->configured());
+    CHECK(h.session->has_search_key());
+    CHECK(h.session->provider_form().value().has_saved_key());
+    CHECK(h.session->key_problem().empty());
+    CHECK(h.keyring->lookups == 1);
+
+    chatbot::cli::ProviderSettings form = h.session->provider_form().value();
+    REQUIRE(form.set_key("nvapi-una-clave-nueva-y-larga"));
+    CHECK_FALSE(h.session->save_provider(form).has_value());
+    CHECK(h.session->config().api_key == "nvapi-una-clave-nueva-y-larga");
+    CHECK(h.session->conversation().entries().back().text.find("sin cifrar") == std::string::npos);
+    CHECK(h.session->delete_endpoint("a").status ==
+          chatbot::cli::EndpointDeletion::Status::Deleted);
+    CHECK(h.keyring->items.begin()->second.find("custom:a") == std::string::npos);
+    CHECK(h.keyring->items.begin()->second.find(kSearchKey) != std::string::npos);
+    CHECK(read_file(h.credentials_path()).find("nvapi-una") == std::string::npos);
+}
+
+TEST_CASE("Session: con CHAT_API_KEY el llavero no se abre hasta buscar", "[session][keys]") {
+    KeyringHarness h;
+    h.env.values["CHAT_API_KEY"] = "nvapi-clave-ficticia-del-entorno";
+    h.start(h.load());
+    REQUIRE(h.session->configured());
+    CHECK(h.session->submit("hola").type == Type::Started);
+    REQUIRE(h.finish());
+    CHECK(h.keyring->lookups == 0);
+    CHECK(h.session->has_search_key()); // Por el nombre, sin abrirlo.
+
+    SECTION("se abre") {
+        CHECK(h.session->submit("/buscar algo").type == Type::Started);
+        REQUIRE(h.finish());
+        CHECK(h.keyring->lookups == 1);
+    }
+    SECTION("se cancela: se dice, y no que falte la key") {
+        h.keyring->problem = chatbot::KeyProblem::Cancelled;
+        const SubmitOutcome outcome = h.session->submit("/buscar algo");
+        CHECK(outcome.type == Type::Status);
+        CHECK(outcome.status.find("se canceló") != std::string::npos);
+    }
+}
+
+TEST_CASE("Session: con CHAT_API_KEY y sin key de búsqueda, el llavero nunca se abre",
+          "[session][keys]") {
+    KeyringHarness h;
+    REQUIRE_FALSE(h.keys
+                      ->update([](chatbot::Credentials& credentials) {
+                          credentials.keys.erase(std::string{chatbot::kSearchCredentialsKey});
+                      })
+                      .error.has_value());
+    h.reopen();
+    h.keyring->problem = chatbot::KeyProblem::Locked;
+    h.env.values["CHAT_API_KEY"] = "nvapi-clave-ficticia-del-entorno";
+    h.start(h.load());
+    CHECK(h.session->configured());
+    CHECK(h.session->startup_warnings().empty());
+    CHECK_FALSE(h.session->has_search_key());
+    CHECK(h.session->submit("/buscar algo").status == chatbot::cli::kMissingSearchKey);
+    CHECK(h.keyring->lookups == 0);
+}
+
+TEST_CASE("Session: con el llavero cerrado Moss abre, lo dice y F2 lo intenta otra vez",
+          "[session][keys]") {
+    KeyringHarness h;
+    h.keyring->problem = chatbot::KeyProblem::Cancelled;
+    h.start(h.load());
+    CHECK_FALSE(h.session->configured());
+    CHECK(h.session->setup_problem().find("se canceló") != std::string::npos);
+    CHECK(h.session->startup_warnings().empty()); // Ya lo dice setup_problem.
+    CHECK(h.keyring->lookups == 1);
+    CHECK(h.session->provider_choices().value().front().note == chatbot::cli::kKeyClosedNote);
+
+    // F2 abre, y guardar una key no pisa las que no se ven.
+    chatbot::cli::ProviderSettings form = h.session->provider_form().value();
+    CHECK(form.key_status() == "no se pudo abrir la guardada");
+    REQUIRE(form.problem().has_value());
+    CHECK(form.problem()->message.find("Falta") == std::string::npos);
+    REQUIRE(form.set_key("nvapi-una-clave-nueva-y-larga"));
+    const auto items = h.keyring->items;
+    const std::string file = read_file(h.credentials_path());
+    CHECK(h.session->save_provider(form).has_value());
+    CHECK(h.session->save_search_key("tvly-otra-clave-ficticia-larga").has_value());
+    const std::string config = read_file(h.config_path());
+    CHECK(h.session->delete_endpoint("a").status ==
+          chatbot::cli::EndpointDeletion::Status::Failed);
+    CHECK(read_file(h.config_path()) == config);
+    CHECK(h.keyring->items == items);
+    CHECK(read_file(h.credentials_path()) == file);
+
+    CHECK_FALSE(h.session->retry_keys());
+    h.keyring->problem = chatbot::KeyProblem::None;
+    CHECK(h.session->retry_keys());
+    CHECK(h.session->configured());
+    CHECK(h.session->config().api_key == h.key);
+    CHECK(h.session->has_search_key());
+    CHECK(h.session->key_problem().empty());
+}
+
+TEST_CASE("Session: sin llavero, guardar una key dice que quedó sin cifrar", "[session][keys]") {
+    Harness h;
+    const auto keyring = std::make_shared<chatbot_test::FakeKeyring>();
+    keyring->problem = chatbot::KeyProblem::NoKeyring;
+    h.keys = std::make_shared<chatbot::KeyStore>(h.credentials_path(),
+                                                 chatbot::KeyVault{keyring, nullptr});
+    h.start();
+    REQUIRE_FALSE(h.session->save_search_key("tvly-clave-ficticia-y-larga").has_value());
+    CHECK(h.session->conversation().entries().back().text.find(
+              "sin cifrar en credentials.json: aquí no hay un llavero") != std::string::npos);
+    CHECK(chatbot_test::load_credentials(h.credentials_path()).value().keys.size() == 1);
 }

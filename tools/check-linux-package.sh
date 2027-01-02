@@ -127,7 +127,7 @@ rpc_out=$(printf '%s\n' \
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":2,"client":{"name":"prueba","version":"0"}}}' \
     '{"jsonrpc":"2.0","id":2,"method":"shutdown","params":{}}' \
     '{"jsonrpc":"2.0","method":"exit"}' |
-    env -i HOME="$home" PATH=/usr/bin:/bin timeout 10 "$bin/moss-rpc") || status=$?
+    env -i HOME="$home" PATH=/usr/bin:/bin CHAT_KEY_STORE=file timeout 10 "$bin/moss-rpc") || status=$?
 echo "$rpc_out"
 [[ $status -eq 0 ]] || fail "moss-rpc salió con $status"
 grep '"id":1' <<< "$rpc_out" | grep -q "\"name\":\"moss-rpc\",\"version\":\"$version\"" ||
@@ -147,7 +147,7 @@ xvfb=$!
 sleep 2
 log=$home/rpc.log
 status=0
-env -i HOME="$home" PATH=/usr/bin:/bin DISPLAY=:99 CHAT_DEBUG_RPC="$log" \
+env -i HOME="$home" PATH=/usr/bin:/bin CHAT_KEY_STORE=file DISPLAY=:99 CHAT_DEBUG_RPC="$log" \
     timeout 20 "$bin/moss-gui" > "$home/gui.txt" 2>&1 || status=$?
 kill "$xvfb" || true
 cat "$home/gui.txt"

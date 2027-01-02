@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -47,11 +48,11 @@ ChatError config_error(std::string message) {
 
 constexpr std::string_view kModelLockedMessage = "El modelo está fijado por CHAT_MODEL.";
 
-/// kNoKeyNote o "" para el proveedor elegido en form.
+/// kNoKeyNote, kKeyClosedNote o "" para el proveedor elegido en form.
 std::string_view provider_note(const ProviderSettings& form) {
     const std::string& url = form.effective_base_url();
     if (!form.key_locked() && !form.has_saved_key() && !is_local_base_url(url)) {
-        return kNoKeyNote;
+        return form.key_problem().empty() ? kNoKeyNote : kKeyClosedNote;
     }
     return {};
 }
@@ -84,6 +85,9 @@ Session::Session(SessionEnvironment environment, Config initial, Post post,
     : env_(std::move(environment)), config_(std::move(initial)), post_(std::move(post)),
       on_finished_(std::move(on_finished)), system_prompt_(kDefaultSystemPrompt),
       store_(env_.data_dir), conversation_(system_prompt_) {
+    if (env_.keys == nullptr && env_.credentials_path.has_value()) {
+        env_.keys = std::make_shared<KeyStore>(*env_.credentials_path, KeyVault{}, true);
+    }
     // Instrucciones de config.json ("system_prompt"). Una llave que no es
     // cadena usa las predeterminadas y deja un aviso.
     if (env_.config_path.has_value()) {
@@ -99,9 +103,19 @@ Session::Session(SessionEnvironment environment, Config initial, Post post,
         // Endpoints y ajustes ignorados de config.json: traen texto del archivo.
         append_warning(startup_warnings_, md::sanitize(warning));
     }
-    std::string search_warning;
-    search_provider_ = load_search(search_warning);
-    append_warning(startup_warnings_, std::move(search_warning));
+    // Con CHAT_API_KEY puede que nadie haya abierto el llavero: no se abre hasta buscar, y si ahí
+    // no hay key de búsqueda, tampoco entonces.
+    const std::set<std::string> closed =
+        env_.keys != nullptr && !non_empty(env_.env, "CHAT_SEARCH_API_KEY").has_value()
+            ? env_.keys->closed_names()
+            : std::set<std::string>{};
+    search_closed_ = closed.contains(std::string{kSearchCredentialsKey});
+    if (closed.empty()) {
+        search_provider_ = load_search(search_problem_);
+        if (search_problem_ != config_.key_problem) { // setup_problem() ya lo dice.
+            append_warning(startup_warnings_, search_problem_);
+        }
+    }
     for (const std::string& warning : startup_warnings_) {
         startup_warning_ += (startup_warning_.empty() ? "" : " ") + warning;
     }
@@ -118,16 +132,68 @@ void Session::connect() {
 }
 
 std::string Session::setup_problem() const {
-    return config_.provider_error.empty() ? std::string{kSetupNotice} : config_.provider_error;
+    if (!config_.provider_error.empty()) {
+        return config_.provider_error;
+    }
+    return config_.key_problem.empty() ? std::string{kSetupNotice} : config_.key_problem;
+}
+
+std::string Session::search_problem() const {
+    return search_problem_.empty() ? std::string{kMissingSearchKey} : search_problem_;
+}
+
+std::string Session::take_key_notice() { return std::exchange(key_notice_, {}); }
+
+std::string Session::key_problem() const {
+    if (env_.keys == nullptr || !env_.keys->closed_names().empty()) {
+        return {};
+    }
+    const Result<StoredKeys> stored = env_.keys->load();
+    return stored.is_ok() ? stored.value().message : std::string{};
+}
+
+bool Session::retry_keys() {
+    if (env_.keys == nullptr || busy()) {
+        return false;
+    }
+    env_.keys->forget_problem();
+    bool changed = false;
+    if (!configured() && !config_.key_problem.empty()) {
+        ConfigOptions options = config_options();
+        options.allow_missing_key_and_model = true;
+        if (const Result<Config> fresh = load_config(options); fresh.is_ok()) {
+            config_ = fresh.value();
+            if (!validate_config(config_).has_value()) {
+                connect();
+                changed = true;
+            }
+        }
+    }
+    if (search_provider_ == nullptr && !search_problem_.empty()) {
+        search_provider_ = load_search(search_problem_);
+        changed = changed || search_provider_ != nullptr;
+    }
+    return changed;
+}
+
+ConfigOptions Session::config_options() const {
+    ConfigOptions options;
+    options.env = env_.env;
+    options.path = [path = env_.config_path] { return path; };
+    options.credentials_path = [path = env_.credentials_path] { return path; };
+    options.keys = env_.keys.get();
+    return options;
 }
 
 std::shared_ptr<SearchProvider> Session::load_search(std::string& warning) const {
-    if (!env_.credentials_path.has_value() &&
-        !non_empty(env_.env, "CHAT_SEARCH_API_KEY").has_value()) {
+    warning.clear();
+    if (const auto key = non_empty(env_.env, "CHAT_SEARCH_API_KEY")) {
+        return env_.make_search(*key);
+    }
+    if (env_.keys == nullptr) {
         return nullptr;
     }
-    const Result<std::string> key =
-        load_search_api_key(env_.env, env_.credentials_path.value_or(""));
+    const Result<std::string> key = load_search_api_key(env_.env, *env_.keys);
     if (key.is_error()) {
         warning = key.error().message;
         return nullptr;
@@ -141,7 +207,7 @@ std::shared_ptr<SearchProvider> Session::load_search(std::string& warning) const
 CommandContext Session::command_context() {
     CommandContext context;
     context.configured = configured();
-    context.has_search_key = search_provider_ != nullptr;
+    context.has_search_key = has_search_key();
     context.has_code_blocks = !code_blocks().blocks().empty();
     context.has_turns = conversation_.has_turns();
     context.busy = busy();
@@ -205,7 +271,7 @@ SubmitOutcome Session::submit(std::string_view text) {
         }
         break; // Caja vacía: Ignored.
     case SendResult::MissingSearchKey:
-        result = outcome(SubmitOutcome::Type::Status, std::string{kMissingSearchKey});
+        result = outcome(SubmitOutcome::Type::Status, search_problem());
         break;
     }
     result.command = command.type;
@@ -224,6 +290,10 @@ SendResult Session::send(std::string_view text, std::optional<std::string> searc
             return std::isspace(static_cast<unsigned char>(c)) != 0;
         })) {
         return SendResult::Empty;
+    }
+    if (search.has_value() && search_closed_) {
+        search_closed_ = false;
+        search_provider_ = load_search(search_problem_);
     }
     if (search.has_value() && search_provider_ == nullptr) {
         return SendResult::MissingSearchKey;
@@ -493,28 +563,31 @@ Result<ProviderSettings> Session::provider_form() const {
     if (values.is_error()) {
         return values.error();
     }
-    const Result<Credentials> credentials = load_credentials(*env_.credentials_path);
-    if (credentials.is_error()) {
-        return credentials.error();
+    const Result<StoredKeys> stored = env_.keys->load();
+    if (stored.is_error()) {
+        return stored.error();
     }
     SettingsEnv env;
+    env.stored = stored.value();
     env.base_url = non_empty(env_.env, "CHAT_BASE_URL");
     env.model = non_empty(env_.env, "CHAT_MODEL");
     env.api_key = non_empty(env_.env, "CHAT_API_KEY");
-    return ProviderSettings(values.value(), credentials.value(), std::move(env));
+    return ProviderSettings(values.value(), stored.value().credentials, std::move(env));
 }
 
 Result<SearchSettings> Session::search_form() const {
     if (!env_.credentials_path.has_value()) {
         return config_error(missing_config_dir_message(current_os()));
     }
-    const Result<Credentials> credentials = load_credentials(*env_.credentials_path);
-    if (credentials.is_error()) {
-        return credentials.error();
+    const Result<StoredKeys> stored = env_.keys->load();
+    if (stored.is_error()) {
+        return stored.error();
     }
-    const auto saved = credentials.value().keys.find(std::string{kSearchCredentialsKey});
-    return SearchSettings(saved != credentials.value().keys.end() ? saved->second : std::string{},
-                          non_empty(env_.env, "CHAT_SEARCH_API_KEY"));
+    const std::map<std::string, std::string>& keys = stored.value().credentials.keys;
+    const auto saved = keys.find(std::string{kSearchCredentialsKey});
+    return SearchSettings(saved != keys.end() ? saved->second : std::string{},
+                          non_empty(env_.env, "CHAT_SEARCH_API_KEY"),
+                          stored.value().hides(kSearchCredentialsKey));
 }
 
 std::optional<std::string> Session::save_provider(const ProviderSettings& form) {
@@ -528,32 +601,29 @@ std::optional<std::string> Session::save_provider(const ProviderSettings& form) 
         return missing_config_dir_message(current_os());
     }
     // Primero la key: si falla, config.json no apunta a un proveedor sin key.
+    std::string key_notice;
     if (const auto update = form.credential_update()) {
-        const Result<Credentials> saved = load_credentials(*env_.credentials_path);
-        if (saved.is_error()) {
-            return saved.error().message;
+        KeyStore::Saved saved = env_.keys->update([&update](Credentials& credentials) {
+            credentials.keys[update->first] = update->second;
+        });
+        if (saved.error.has_value()) {
+            return saved.error->message;
         }
-        Credentials credentials = saved.value();
-        credentials.keys[update->first] = update->second;
-        if (const auto error = save_credentials(*env_.credentials_path, credentials)) {
-            return error->message;
-        }
+        key_notice = std::move(saved.notice);
     }
     if (const auto error = save_config_file(*env_.config_path, form.file_values())) {
-        return error->message;
+        return error->message + (key_notice.empty() ? "" : " " + key_notice);
     }
     // Lo que quedó guardado más el entorno, validado como al arrancar.
-    ConfigOptions options;
-    options.env = env_.env;
-    options.path = [path = env_.config_path] { return path; };
-    options.credentials_path = [path = env_.credentials_path] { return path; };
-    const Result<Config> fresh = load_config(options);
+    const Result<Config> fresh = load_config(config_options());
     if (fresh.is_error()) {
         return fresh.error().message;
     }
     config_ = fresh.value();
     connect();
-    conversation_.add_notice(provider_switched_notice(model_, form.provider_label()));
+    conversation_.add_notice(provider_switched_notice(model_, form.provider_label()) +
+                             (key_notice.empty() ? "" : " " + key_notice));
+    key_notice_ = std::move(key_notice);
     return std::nullopt;
 }
 
@@ -581,26 +651,32 @@ EndpointDeletion Session::delete_endpoint(std::string_view id) {
         return {Status::Invalid, "Cambia de proveedor antes de borrar este endpoint."};
     }
     const std::string name = it->name;
+    // Sin poder abrir el llavero, su key se quedaría: antes de tocar nada.
+    const Result<StoredKeys> stored = env_.keys->load();
+    if (stored.is_error()) {
+        return {Status::Failed, stored.error().message};
+    }
+    if (stored.value().problem != KeyProblem::None &&
+        stored.value().problem != KeyProblem::Missing) {
+        return {Status::Failed, stored.value().message};
+    }
     values.endpoints.erase(it);
     // Primero config.json: si después falla credentials.json, solo queda una key sin uso.
     if (const auto error = save_config_file(*env_.config_path, values)) {
         return {Status::Failed, error->message};
     }
-    const Result<Credentials> saved = load_credentials(*env_.credentials_path);
-    if (saved.is_error()) {
-        return {Status::Failed, saved.error().message};
-    }
-    Credentials credentials = saved.value();
-    if (credentials.keys.erase(credentials_key(provider)) > 0) {
-        if (const auto error = save_credentials(*env_.credentials_path, credentials)) {
-            return {Status::Failed, error->message};
-        }
+    const KeyStore::Saved saved = env_.keys->update([&provider](Credentials& credentials) {
+        credentials.keys.erase(credentials_key(provider));
+    });
+    if (saved.error.has_value()) {
+        return {Status::Failed, saved.error->message};
     }
     // Al último sus ajustes: un endpoint nuevo con el mismo id no los hereda.
     if (const auto error = remove_provider_params(*env_.config_path, provider)) {
         return {Status::Failed, error->message};
     }
-    return {Status::Deleted, "Se borró el endpoint " + name + "."};
+    return {Status::Deleted, "Se borró el endpoint " + name + "." +
+                                 (saved.notice.empty() ? "" : " " + saved.notice)};
 }
 
 bool Session::model_locked() const { return non_empty(env_.env, "CHAT_MODEL").has_value(); }
@@ -626,7 +702,10 @@ Result<ProviderSettings> Session::form_for(std::string_view id,
         return form;
     }
     form.select_provider(*index);
-    if (provider_note(form) == kNoKeyNote) {
+    const std::string_view note = provider_note(form);
+    if (note == kKeyClosedNote) {
+        problem = form.key_problem();
+    } else if (note == kNoKeyNote) {
         problem = "Falta la key de " + form.provider_label() + ". Agrégala en F2 → Proveedor de IA.";
     }
     return form;
@@ -809,21 +888,20 @@ std::optional<std::string> Session::save_search_key(const std::string& key) {
     if (!env_.credentials_path.has_value()) {
         return missing_config_dir_message(current_os());
     }
-    const Result<Credentials> saved = load_credentials(*env_.credentials_path);
-    if (saved.is_error()) {
-        return saved.error().message;
+    const KeyStore::Saved saved = env_.keys->update([&key](Credentials& credentials) {
+        credentials.keys[std::string{kSearchCredentialsKey}] = key;
+    });
+    if (saved.error.has_value()) {
+        return saved.error->message;
     }
-    Credentials credentials = saved.value();
-    credentials.keys[std::string{kSearchCredentialsKey}] = key;
-    if (const auto error = save_credentials(*env_.credentials_path, credentials)) {
-        return error->message;
+    search_closed_ = false;
+    search_provider_ = load_search(search_problem_);
+    if (!search_problem_.empty()) {
+        return search_problem_;
     }
-    std::string warning;
-    search_provider_ = load_search(warning);
-    if (!warning.empty()) {
-        return warning;
-    }
-    conversation_.add_notice("Key de búsqueda guardada: usa /buscar <consulta>.");
+    conversation_.add_notice("Key de búsqueda guardada: usa /buscar <consulta>." +
+                             (saved.notice.empty() ? "" : " " + saved.notice));
+    key_notice_ = saved.notice;
     return std::nullopt;
 }
 

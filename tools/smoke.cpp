@@ -14,11 +14,14 @@
 #include "chatbot/config.h"
 #include "chatbot/curl_transport.h"
 #include "chatbot/error.h"
+#include "chatbot/key_store.h"
 #include "chatbot/result.h"
+#include "chatbot/system_key_vault.h"
 #include "chatbot/types.h"
 
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -47,7 +50,12 @@ int main(int argc, char* argv[]) {
         argc > prompt_index ? std::string{argv[prompt_index]}
                             : std::string{"Salúdame en una frase."};
 
-    const chatbot::ConfigOptions options; // Lee el entorno real.
+    chatbot::ConfigOptions options; // Lee el entorno real.
+    std::optional<chatbot::KeyStore> keys;
+    if (const std::optional<std::string> path = chatbot::default_credentials_path()) {
+        keys.emplace(*path, chatbot::system_key_vault());
+        options.keys = &*keys;
+    }
     const chatbot::Result<chatbot::Config> config = chatbot::load_config(options);
     if (config.is_error()) {
         print_error(config.error());

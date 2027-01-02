@@ -21,6 +21,8 @@ namespace chatbot::rpc {
 /// Ventana en la que se juntan los deltas de una respuesta en un solo
 /// conversation.entry_delta.
 inline constexpr std::chrono::milliseconds kDeltaWindow{30};
+/// Lo mínimo entre dos intentos de abrir el llavero desde settings.provider.get.
+inline constexpr std::chrono::seconds kKeysRetryPause{5};
 
 /// Lo que el servidor sabe al arrancar; lo arma main (las pruebas, a mano).
 struct ServerInfo {
@@ -138,6 +140,9 @@ private:
     Now now_;
     State state_ = State::Waiting;
     std::optional<int> exit_code_;
+    /// Cuándo terminó el último intento de abrir el llavero: al abrir su configuración, un cliente
+    /// pide varias cosas seguidas y un diálogo cancelado no debe salir una vez por cada una.
+    std::optional<TimePoint> keys_retried_;
     /// Vive lo mismo que la sesión: las tareas de su post solo corren si sigue.
     std::shared_ptr<int> alive_;
     std::unique_ptr<cli::Session> session_;

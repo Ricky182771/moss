@@ -48,7 +48,7 @@ Las revisan `chatbot_forbid_ui_dependencies` (`cmake/dependency_rules.cmake`, al
 - Con una respuesta en curso, los guardados de F2 devuelven `kWaitOrCancel` sin escribir nada.
 - `/model` y `settings.provider.switch` pasan por `switch_model`, que usa la misma validación y escritura que F2. Nunca toca `credentials.json`.
 - Orden al guardar en F2: los ajustes del modelo antes que el proveedor, porque guardar el proveedor puede cambiar de modelo.
-- Al guardar un proveedor, primero `credentials.json`: si falla, `config.json` no queda apuntando a un proveedor sin key. Al borrar un endpoint, al revés: a lo más queda una key sin uso.
+- Al guardar un proveedor, primero la key (`KeyStore`, guía 7): si falla, `config.json` no queda apuntando a un proveedor sin key. Al borrar un endpoint, al revés: a lo más queda una key sin uso.
 - `OnFinished` llega con el par ya guardado. Trae el texto que regresa a la caja, solo si la caja está vacía.
 
 Las dos pantallas, `main.cpp` y `code_screen.cpp`, comparten `scroll.h`, `key_events.h`, `appearance_startup.h`, `screen_input.h`, `prompt_menus.h` y `settings_binding.h`. Una entrada de herramienta (`EntryKind::Tool`) solo la crea el modo código: no se guarda con los chats y el RPC la manda como aviso vacío.

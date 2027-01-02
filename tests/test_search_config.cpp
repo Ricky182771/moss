@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "plain_credentials.hpp"
+
 #include "chatbot/config.h"
 #include "chatbot/credentials.h"
 #include "fake_transport.hpp"
@@ -61,7 +63,9 @@ TEST_CASE("load_search_api_key: entorno tiene precedencia", "[search_config]") {
     FakeEnv env;
     env.values["CHAT_SEARCH_API_KEY"] = "key-from-env";
 
-    const auto result = load_search_api_key(env, creds_path.string());
+    chatbot::KeyStore keys{creds_path.string(), chatbot::KeyVault{}};
+
+    const auto result = load_search_api_key(env, keys);
     REQUIRE(result.is_ok());
     REQUIRE(result.value() == "key-from-env");
 
@@ -78,7 +82,9 @@ TEST_CASE("load_search_api_key: archivo sin la llave devuelve vacío", "[search_
 
     FakeEnv env;
 
-    const auto result = load_search_api_key(env, creds_path.string());
+    chatbot::KeyStore keys{creds_path.string(), chatbot::KeyVault{}};
+
+    const auto result = load_search_api_key(env, keys);
     REQUIRE(result.is_ok());
     REQUIRE(result.value().empty());
 
@@ -88,7 +94,9 @@ TEST_CASE("load_search_api_key: archivo sin la llave devuelve vacío", "[search_
 TEST_CASE("load_search_api_key: archivo inexistente devuelve vacío", "[search_config]") {
     FakeEnv env;
 
-    const auto result = load_search_api_key(env, "/no/existe/credentials.json");
+    chatbot::KeyStore keys{"/no/existe/credentials.json", chatbot::KeyVault{}};
+
+    const auto result = load_search_api_key(env, keys);
     REQUIRE(result.is_ok());
     REQUIRE(result.value().empty());
 }
@@ -104,7 +112,9 @@ TEST_CASE("load_search_api_key: permisos 0644 es un error", "[search_config]") {
 
     FakeEnv env;
 
-    const auto result = load_search_api_key(env, creds_path.string());
+    chatbot::KeyStore keys{creds_path.string(), chatbot::KeyVault{}};
+
+    const auto result = load_search_api_key(env, keys);
     REQUIRE(result.is_error());
     REQUIRE(result.error().kind == ErrorKind::Config);
     REQUIRE(result.error().message.find("permisos") != std::string::npos);
@@ -123,7 +133,9 @@ TEST_CASE("load_search_api_key: JSON inválido es un error", "[search_config]") 
 
     FakeEnv env;
 
-    const auto result = load_search_api_key(env, creds_path.string());
+    chatbot::KeyStore keys{creds_path.string(), chatbot::KeyVault{}};
+
+    const auto result = load_search_api_key(env, keys);
     REQUIRE(result.is_error());
     REQUIRE(result.error().kind == ErrorKind::Config);
 
@@ -139,7 +151,9 @@ TEST_CASE("load_search_api_key: carga del archivo si el entorno no está", "[sea
 
     FakeEnv env;  // Sin CHAT_SEARCH_API_KEY.
 
-    const auto result = load_search_api_key(env, creds_path.string());
+    chatbot::KeyStore keys{creds_path.string(), chatbot::KeyVault{}};
+
+    const auto result = load_search_api_key(env, keys);
     REQUIRE(result.is_ok());
     REQUIRE(result.value() == "key-from-file");
 
@@ -156,23 +170,24 @@ TEST_CASE("search:tavily se conserva junto a las demás keys y nunca va en confi
     // leer, cambiar una llave y volver a escribir.
     Credentials first;
     first.keys[std::string{kSearchCredentialsKey}] = "tvly-clave-ficticia-de-busqueda";
-    REQUIRE_FALSE(save_credentials(creds_path, first).has_value());
-    Result<Credentials> loaded = load_credentials(creds_path);
+    REQUIRE_FALSE(chatbot_test::save_credentials(creds_path, first).has_value());
+    Result<Credentials> loaded = chatbot_test::load_credentials(creds_path);
     REQUIRE(loaded.is_ok());
     Credentials second = loaded.value();
     second.keys["nvidia"] = "nvapi-clave-ficticia-del-modelo";
-    REQUIRE_FALSE(save_credentials(creds_path, second).has_value());
+    REQUIRE_FALSE(chatbot_test::save_credentials(creds_path, second).has_value());
     REQUIRE_FALSE(save_config_file(config_path, {"nvidia", "https://integrate.api.nvidia.com/v1",
                                                  "modelo-de-prueba"})
                       .has_value());
 
-    loaded = load_credentials(creds_path);
+    loaded = chatbot_test::load_credentials(creds_path);
     REQUIRE(loaded.is_ok());
     CHECK(loaded.value().keys.at("search:tavily") == "tvly-clave-ficticia-de-busqueda");
     CHECK(loaded.value().keys.at("nvidia") == "nvapi-clave-ficticia-del-modelo");
 
     const FakeEnv env; // Sin CHAT_SEARCH_API_KEY.
-    const Result<std::string> key = load_search_api_key(env, creds_path);
+    chatbot::KeyStore keys{creds_path, chatbot::KeyVault{}};
+    const Result<std::string> key = load_search_api_key(env, keys);
     REQUIRE(key.is_ok());
     CHECK(key.value() == "tvly-clave-ficticia-de-busqueda");
 

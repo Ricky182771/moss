@@ -1,7 +1,7 @@
 add_executable(smoke smoke.cpp)
 
 target_compile_features(smoke PRIVATE cxx_std_20)
-target_link_libraries(smoke PRIVATE chatbot::core)
+target_link_libraries(smoke PRIVATE chatbot::core chatbot::key_vault)
 
 chatbot_set_warnings(smoke)
 chatbot_windows_manifest(smoke)
@@ -10,7 +10,7 @@ chatbot_windows_manifest(smoke)
 find_package(nlohmann_json 3.9 REQUIRED)
 add_executable(moss-tools-probe tools_probe.cpp)
 target_compile_features(moss-tools-probe PRIVATE cxx_std_20)
-target_link_libraries(moss-tools-probe PRIVATE chatbot::core nlohmann_json::nlohmann_json)
+target_link_libraries(moss-tools-probe PRIVATE chatbot::core chatbot::key_vault nlohmann_json::nlohmann_json)
 chatbot_set_warnings(moss-tools-probe)
 chatbot_windows_manifest(moss-tools-probe)
 

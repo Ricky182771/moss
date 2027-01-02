@@ -5,6 +5,7 @@
 
 #include "chatbot/config.h"
 #include "chatbot/credentials.h"
+#include "chatbot/key_store.h"
 
 #include <cstddef>
 #include <optional>
@@ -20,6 +21,8 @@ struct SettingsEnv {
     std::optional<std::string> base_url; ///< CHAT_BASE_URL
     std::optional<std::string> model;    ///< CHAT_MODEL
     std::optional<std::string> api_key;  ///< CHAT_API_KEY
+    /// Para saber qué keys guardadas no se pudieron leer.
+    StoredKeys stored{};
 };
 
 /// Estado de la lista de modelos.
@@ -124,10 +127,13 @@ public:
     /// proveedor.
     [[nodiscard]] std::string effective_key() const;
     /// Texto junto al campo, siempre enmascarado: "(definido por
-    /// CHAT_API_KEY) …abcd", "guardada: …abcd", "opcional en local" o "".
+    /// CHAT_API_KEY) …abcd", "guardada: …abcd", "no se pudo abrir la guardada",
+    /// "opcional en local" o "".
     [[nodiscard]] std::string key_status() const;
-    /// Hay key en credentials.json para el proveedor.
+    /// Hay una key guardada para el proveedor.
     [[nodiscard]] bool has_saved_key() const { return !saved_key().empty(); }
+    /// Por qué no se pudo leer la key guardada del proveedor, o vacío.
+    [[nodiscard]] std::string key_problem() const;
 
     // --- Modelo ---
     [[nodiscard]] const std::string& model() const { return model_; }

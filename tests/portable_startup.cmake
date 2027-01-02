@@ -52,6 +52,7 @@ execute_process(
         --unset=CHAT_DOWNLOAD_DIR --unset=CHAT_SEARCH_API_KEY --unset=CHAT_DEBUG_SSE
         --unset=CHAT_DEBUG_KEYS --unset=XDG_CONFIG_HOME --unset=XDG_DATA_HOME
         "HOME=${home}" "APPDATA=${home}/Roaming" "LOCALAPPDATA=${home}/Local"
+        CHAT_KEY_STORE=file
         "${app}/${name}"
     INPUT_FILE "${WORK}/stdin.txt"
     RESULT_VARIABLE status

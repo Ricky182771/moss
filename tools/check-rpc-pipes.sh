@@ -19,6 +19,7 @@ if [ ! -f "$(dirname "$rpc")/moss.portable" ]; then
     exit 2
 fi
 unset CHAT_API_KEY CHAT_BASE_URL CHAT_MODEL CHAT_SEARCH_API_KEY CHAT_DATA_DIR CHAT_DOWNLOAD_DIR
+export CHAT_KEY_STORE=file
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

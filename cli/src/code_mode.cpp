@@ -314,11 +314,17 @@ std::vector<std::string> code_secrets(const Config& config, const CodePaths& pat
     for (const std::string& secret : paths.env_secrets) {
         add(secret);
     }
-    if (paths.credentials_path.has_value()) {
+    std::shared_ptr<KeyStore> keys = paths.keys;
+    if (keys == nullptr && paths.credentials_path.has_value()) {
+        keys = std::make_shared<KeyStore>(*paths.credentials_path, KeyVault{});
+    }
+    // Con CHAT_API_KEY no se abre el llavero solo para esto: sus keys no se tapan, y tampoco
+    // están en ningún archivo.
+    if (keys != nullptr && keys->closed_names().empty()) {
         // Ilegible o con permisos abiertos: sin esas keys (la app tampoco las usa).
-        const Result<Credentials> stored = load_credentials(*paths.credentials_path);
+        const Result<StoredKeys> stored = keys->load();
         if (!stored.is_error()) {
-            for (const auto& [name, key] : stored.value().keys) {
+            for (const auto& [name, key] : stored.value().credentials.keys) {
                 add(key);
             }
         }
@@ -659,6 +665,7 @@ CodePaths code_paths(const CodeModeEnvironment& environment) {
         .portable_dir = environment.portable_dir,
         .home = environment.home,
         .env_secrets = {},
+        .keys = session.keys,
     };
     if (session.env) {
         paths.env_secrets.emplace_back(session.env("CHAT_SEARCH_API_KEY"));
@@ -1244,6 +1251,7 @@ bool CodeMode::config_changed() {
         return false;
     }
     const Config& config = session_.config();
+    std::string key_notice = session_.take_key_notice();
     // session_.model() es el del cliente: vacío sin configurar, así que también cuenta la key
     // que faltaba.
     if (config.provider != shown_provider_ || session_.model() != shown_model_) {
@@ -1255,7 +1263,12 @@ bool CodeMode::config_changed() {
         if (!notices.empty() && notices.back().kind == EntryKind::Notice) {
             close_answer();
             add_entry(EntryKind::Notice, notices.back().text);
+            key_notice.clear(); // Ya lo trae.
         }
+    }
+    if (!key_notice.empty()) {
+        close_answer();
+        add_entry(EntryKind::Notice, std::move(key_notice));
     }
     if (!session_.configured()) {
         return false;

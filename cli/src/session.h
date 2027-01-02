@@ -14,6 +14,7 @@
 #include "chatbot/chat_client.h"
 #include "chatbot/config.h"
 #include "chatbot/error.h"
+#include "chatbot/key_store.h"
 #include "chatbot/model_params.h"
 #include "chatbot/result.h"
 #include "chatbot/web_search.h"
@@ -46,7 +47,9 @@ inline constexpr std::size_t kMaxGuiSettingsBytes = 64 * 1024;
 struct SessionEnvironment {
     std::optional<std::string> config_path;      ///< default_config_path()
     std::optional<std::string> credentials_path; ///< default_credentials_path()
-    std::string data_dir;                        ///< default_data_dir().value_or("")
+    /// process_key_store(). Por defecto, solo el archivo de credentials_path, sin llavero.
+    std::shared_ptr<KeyStore> keys{};
+    std::string data_dir; ///< default_data_dir().value_or("")
     /// CHAT_*: para load_config al guardar, SettingsEnv y la key de búsqueda.
     chatbot::EnvLookup env;
     /// Crea el cliente con una configuración completa (CurlTransport en la app).
@@ -103,14 +106,16 @@ struct ProviderChoice {
     bool needs_key = true;
     bool endpoint = false;  ///< Un endpoint de "endpoints".
     bool current = false;   ///< Es el de config.json.
-    bool key_saved = false; ///< Hay key en credentials.json (credentials_key).
+    bool key_saved = false; ///< Hay una guardada (credentials_key).
     bool local = false;     ///< Servidor local: no necesita key.
     bool selectable = false;
-    std::string note{}; ///< "" o kNoKeyNote (si no es selectable).
+    std::string note{}; ///< "", kNoKeyNote o kKeyClosedNote (si no es selectable).
     /// Su key_status (enmascarado), o "" si no tiene key: la guardada o CHAT_API_KEY.
     std::string key_status{};
 };
 inline constexpr std::string_view kNoKeyNote = "sin key";
+/// Hay una guardada, pero no se pudo leer (ProviderSettings::key_problem).
+inline constexpr std::string_view kKeyClosedNote = "key sin abrir";
 
 /// El aviso de save_provider y switch_model.
 [[nodiscard]] std::string provider_switched_notice(std::string_view model, std::string_view label);
@@ -240,8 +245,13 @@ public:
     [[nodiscard]] const std::vector<std::string>& startup_warnings() const {
         return startup_warnings_;
     }
-    /// Hay key de búsqueda (CHAT_SEARCH_API_KEY o credentials.json).
-    [[nodiscard]] bool has_search_key() const { return search_provider_ != nullptr; }
+    /// Hay key de búsqueda (CHAT_SEARCH_API_KEY o guardada).
+    /// También si está en un llavero que no se ha abierto: se abre con la primera búsqueda.
+    [[nodiscard]] bool has_search_key() const {
+        return search_provider_ != nullptr || search_closed_;
+    }
+    /// Por qué no se puede buscar: kMissingSearchKey, o por qué no se leyó la key guardada.
+    [[nodiscard]] std::string search_problem() const;
     /// Para el menú de comandos.
     [[nodiscard]] CommandContext command_context();
     /// Los bloques de código de la conversación, actualizados.
@@ -281,6 +291,14 @@ public:
                                                     std::string_view title);
 
     // --- Configuración (F2) ---
+    /// F2: si el llavero no se pudo abrir, lo intenta otra vez. true si con eso la sesión quedó
+    /// configurada (o cambió su búsqueda).
+    bool retry_keys();
+    /// Por qué no se pudieron leer las keys guardadas, o vacío. No abre el llavero.
+    [[nodiscard]] std::string key_problem() const;
+    /// Lo que dijo el último guardado de una key (quedó sin cifrar…), una vez. También va en el
+    /// aviso de la conversación; es para quien no la muestra (CodeMode).
+    [[nodiscard]] std::string take_key_notice();
     /// Formularios con lo guardado y las CHAT_*; un error si no se puede leer.
     [[nodiscard]] Result<ProviderSettings> provider_form() const;
     [[nodiscard]] Result<SearchSettings> search_form() const;
@@ -341,10 +359,12 @@ private:
     /// (Re)construye el cliente y el runner con config_ (completa). El
     /// runner viejo se destruye (join) antes que el cliente que usa.
     void connect();
-    /// Proveedor de /buscar con la key vigente (CHAT_SEARCH_API_KEY o
-    /// credentials.json), o nullptr si no hay; si credentials.json no se
-    /// puede leer, nullptr y el motivo en warning.
+    /// Proveedor de /buscar con la key vigente (CHAT_SEARCH_API_KEY o la
+    /// guardada), o nullptr si no hay; si no se pudo leer, nullptr y el
+    /// motivo en warning.
     [[nodiscard]] std::shared_ptr<SearchProvider> load_search(std::string& warning) const;
+    /// Las opciones de load_config con lo de env_.
+    [[nodiscard]] ConfigOptions config_options() const;
     /// /copiar, /guardar y /exportar.
     [[nodiscard]] SubmitOutcome run_local_command(const ParsedCommand& command);
     [[nodiscard]] SubmitOutcome run_model_command(const ParsedCommand& command);
@@ -364,6 +384,9 @@ private:
     /// Se comparte con el hilo de trabajo: se puede reemplazar al guardar la
     /// key aunque haya un hilo terminado sin unir.
     std::shared_ptr<SearchProvider> search_provider_;
+    bool search_closed_ = false; ///< Su key está en un llavero que no se ha abierto.
+    std::string key_notice_;
+    std::string search_problem_; ///< Lo último que dejó load_search en warning.
     bool searching_ = false;
     ConversationStore store_;
     Conversation conversation_;

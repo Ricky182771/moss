@@ -58,9 +58,9 @@ Si la carpeta no deja escribir (por ejemplo, dentro de Archivos de
 programa), Moss no abre y te lo explica: mueve la carpeta a Documentos, al
 Escritorio o a una memoria USB.
 
-IMPORTANTE: en modo portable tu key queda guardada sin cifrar en la carpeta
-"datos". Cualquiera que abra la carpeta puede usarla. Al terminar en una
-computadora que no es tuya, borra la carpeta de Moss completa.
+Tu key queda cifrada con tu cuenta de Windows: en otra computadora, Moss te
+la pide otra vez. Los chats no van cifrados. Al terminar en una computadora
+que no es tuya, borra la carpeta de Moss completa.
 
 
 4. DÓNDE SE GUARDA TODO (SIN MODO PORTABLE)

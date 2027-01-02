@@ -53,12 +53,13 @@ contents:
     dst: /usr/bin/moss-rpc
     type: symlink
 
-# Opcional: aísla los comandos de Moss Code que nadie aprueba.
-recommends:
-  - bubblewrap
-
+# Opcionales: bubblewrap aísla los comandos de Moss Code que nadie aprueba; con libsecret, las keys
+# van al llavero.
 overrides:
   rpm:
+    recommends:
+      - bubblewrap
+      - libsecret
     depends:
       - glibc >= ${MOSS_GLIBC}
       - libstdc++
@@ -71,6 +72,9 @@ overrides:
       - libglvnd-egl
       - libglvnd-gles
   deb:
+    recommends:
+      - bubblewrap
+      - libsecret-1-0
     depends:
       - libc6 (>= ${MOSS_GLIBC})
       - libstdc++6

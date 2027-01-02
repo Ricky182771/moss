@@ -99,12 +99,12 @@ int run_code(const CommandLine& line, CodeEnvironment& environment) {
         return kExitCodeError;
     }
     const Config& config = loaded.value();
+    for (const std::string& warning : config.warnings) {
+        err << one_line(warning) << '\n';
+    }
     if (const std::optional<ChatError> incomplete = validate_config(config)) {
         print_error(err, *incomplete);
         return kExitCodeError;
-    }
-    for (const std::string& warning : config.warnings) {
-        err << one_line(warning) << '\n';
     }
 
     // La carpeta, los límites y las instrucciones personales, como la pantalla (code_mode.h).
@@ -116,6 +116,7 @@ int run_code(const CommandLine& line, CodeEnvironment& environment) {
         .portable_dir = environment.portable_dir,
         .home = environment.home,
         .env_secrets = environment.env_secrets,
+        .keys = environment.keys,
     };
     const Result<CodeProject> project = open_code_project(line.folder, paths, environment.now);
     if (project.is_error()) {
@@ -281,6 +282,7 @@ int run_code_command(const CommandLine& line) {
         .portable_dir = process_portable_data_dir(),
         .home = personal_home(),
         .env_secrets = {std::string{process_env("CHAT_SEARCH_API_KEY")}},
+        .keys = process_key_store(),
         .make_client =
             [](const Config& config) {
                 return std::make_unique<ChatClient>(config, std::make_unique<CurlTransport>());

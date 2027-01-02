@@ -8,6 +8,8 @@
 #include "code_mode_fakes.hpp"
 #include "fake_transport.hpp"
 
+#include "plain_credentials.hpp"
+
 #include "chatbot/credentials.h"
 #include "chatbot/platform.h"
 
@@ -317,7 +319,7 @@ TEST_CASE("pantalla de Moss Code: cerrar F2 recalcula los secretos que se tapan"
     chatbot::Credentials credentials;
     credentials.keys["custom:x"] = token;
     REQUIRE_FALSE(
-        chatbot::save_credentials(h.code.fakes.credentials_path(), credentials).has_value());
+        chatbot_test::save_credentials(h.code.fakes.credentials_path(), credentials).has_value());
     CHECK(h.event(ftxui::Event::F2));
     REQUIRE_FALSE(h.screen->settings().is_open());
 

@@ -2,6 +2,11 @@
 
 find_package(nlohmann_json 3.9 REQUIRED)
 
+# Toda prueba que enlaza chatbot_cli_lib lleva este llavero prohibido en lugar del de verdad.
+add_library(chatbot_forbidden_key_vault OBJECT forbidden_key_vault.cpp)
+target_link_libraries(chatbot_forbidden_key_vault PUBLIC chatbot::core)
+chatbot_set_warnings(chatbot_forbidden_key_vault)
+
 add_executable(chatbot_tests
     test_block_actions.cpp
     test_cancel.cpp
@@ -24,6 +29,7 @@ add_executable(chatbot_tests
     test_history.cpp
     test_input_edit.cpp
     test_key_log.cpp
+    test_key_store.cpp
     test_models_loader.cpp
     test_model_params.cpp
     test_paste.cpp
@@ -62,7 +68,13 @@ target_compile_features(chatbot_tests PRIVATE cxx_std_20)
 target_include_directories(chatbot_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/core/src)
 target_link_libraries(chatbot_tests PRIVATE
-    chatbot::core chatbot_cli_lib Catch2::Catch2WithMain nlohmann_json::nlohmann_json)
+    chatbot::core chatbot_cli_lib chatbot_forbidden_key_vault Catch2::Catch2WithMain
+    nlohmann_json::nlohmann_json)
+# DPAPI sí se prueba de verdad: cifra y abre, sin guardar nada en el sistema.
+if(WIN32)
+    target_sources(chatbot_tests PRIVATE ${PROJECT_SOURCE_DIR}/core/src/dpapi_cipher.cpp)
+    target_link_libraries(chatbot_tests PRIVATE crypt32)
+endif()
 # Archivos de tests/data (solo lectura).
 # cli/src: test_glyphs.cpp revisa que ningún símbolo se escriba fuera de la tabla.
 # tools: test_glyphs.cpp compara la lista de check_glyphs.ps1 con la de glyphs.cpp.
@@ -112,7 +124,7 @@ add_executable(chatbot_ui_tests
     test_title_bar.cpp)
 target_compile_features(chatbot_ui_tests PRIVATE cxx_std_20)
 target_link_libraries(chatbot_ui_tests PRIVATE
-    chatbot_cli_ui ftxui::component Catch2::Catch2WithMain nlohmann_json::nlohmann_json)
+    chatbot_cli_ui chatbot_forbidden_key_vault ftxui::component Catch2::Catch2WithMain nlohmann_json::nlohmann_json)
 # Archivos de tests/data (solo lectura).
 target_compile_definitions(chatbot_ui_tests PRIVATE
     CHATBOT_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
@@ -136,7 +148,8 @@ add_test(NAME chatbot_ui_tests COMMAND chatbot_ui_tests)
 if(NOT WIN32)
     add_executable(chatbot_paste_probe paste_probe.cpp)
     target_compile_features(chatbot_paste_probe PRIVATE cxx_std_20)
-    target_link_libraries(chatbot_paste_probe PRIVATE chatbot_cli_lib ftxui::component)
+    target_link_libraries(chatbot_paste_probe PRIVATE chatbot_cli_lib chatbot_forbidden_key_vault
+        ftxui::component)
     chatbot_set_warnings(chatbot_paste_probe)
     target_sources(chatbot_ui_tests PRIVATE test_paste_pty.cpp)
     target_compile_definitions(chatbot_ui_tests PRIVATE

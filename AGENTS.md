@@ -52,7 +52,7 @@ El alcance de cada PR lo fija su prompt. Lo demás está fuera: no lo adelantes.
 
 - C++20, sin C++23. CMake ≥ 3.21, Ninja y presets; GCC y Clang sin warnings.
 - Windows: MSYS2 UCRT64 con GCC y `-Werror`, sin MSVC; Windows 10 IoT LTSC 21H2 (19044)/conhost y Windows 11/Windows Terminal. Definiciones Win32 solo en nuestros targets y con `WIN32`; sanitizadores solo Linux.
-- Permitidas: libcurl; nlohmann/json ≥ 3.9 (3.x); Catch2 v3 solo pruebas; FTXUI v7.0.3 solo interfaz; md4c v0.6.0 solo markdown, estática, headers `SYSTEM`, siempre FetchContent con `GIT_TAG v0.6.0`. Bibliotecas del sistema Windows no cuentan.
+- Permitidas: libcurl; nlohmann/json ≥ 3.9 (3.x); Catch2 v3 solo pruebas; FTXUI v7.0.3 solo interfaz; md4c v0.6.0 solo markdown, estática, headers `SYSTEM`, siempre FetchContent con `GIT_TAG v0.6.0`. Bibliotecas del sistema Windows no cuentan. `libsecret-1.so.0` (Linux): solo con `dlopen`, opcional, sin headers ni enlace.
 - `find_package` y, si falta, FetchContent con versión fija, nunca `master`/`main`.
 - **Excepción FTXUI:** siempre FetchContent al commit `f921fad208912747c17d129a8ef75ec7624b6eec` (v7.0.3), sin `find_package` ni `GIT_SHALLOW`.
   El parche `cmake/patches/ftxui-7.0.3-drain-input.patch` (#1351) evita retrasos de entrada POSIX; ninguna versión publicada lo trae.
@@ -65,6 +65,7 @@ Detalle: guias/04-stack.md
 ## 5. Estructura de directorios
 
 - `chatbot_core` (namespace `chatbot`) no depende de FTXUI ni usa la terminal. `chatbot_markdown` (`chatbot::markdown`, namespace `chatbot::md`) no depende de core ni FTXUI; md4c en privado. El dibujo de markdown también usa `chatbot::md`.
+- El llavero de verdad es un target aparte (`chatbot::key_vault`), que solo enlazan los ejecutables; las pruebas, uno prohibido.
 - `chatbot_process` solo depende de core. `chatbot_code` solo de `chatbot::core`, `chatbot::process` y nlohmann/json privado: nunca FTXUI ni `cli/`; no calcula las carpetas de Moss (se le pasan).
 - Moss Code: toda ruta que pide el modelo pasa por `ProjectRoot` y los archivos se abren solo con `read_file`/`walk` y se escriben solo con `write_file` (nunca en `.git` ni `.moss`; solo `/permisos quitar` y `[t]` en la pregunta de un comando cambian `.moss/settings.local.json`), tras `PermissionEngine`; `git` y `rg` por ruta absoluta y sin shell; resultados con `hide_secret` y tope.
 - Sesiones de Moss Code: el registro (`SessionRecord`) tiene todo y solo crece; lo que se manda sale de `build_view`, que nunca lo cambia. Podar y compactar son cosa de la vista. Nada corre ni escribe antes de que la respuesta que lo pidió esté guardada (o pase el tope de 1.5 s). **Al reanudar nada se vuelve a correr** ni se recupera un permiso, y lo guardado es texto ajeno.
@@ -95,7 +96,8 @@ Detalle: guias/06-nucleo.md
 
 ## 7. Configuración
 
-- **Entorno > archivo > valores por defecto.** Sin modelo por defecto; archivo ausente no es error. Keys solo en entorno o `credentials.json` por proveedor, **nunca `config.json`**; Tavily usa `search:tavily`.
+- **Entorno > archivo > valores por defecto.** Sin modelo por defecto; archivo ausente no es error. Keys solo en entorno, en el llavero o en `credentials.json`, por proveedor, **nunca `config.json`**; Tavily usa `search:tavily`.
+- Toda key guardada se lee y escribe por `KeyStore`: Secret Service en Linux (libsecret con `dlopen`, nunca obligatoria), DPAPI en Windows, y en claro (versión 1, 0600) solo si no se puede cifrar, diciéndolo. **Un llavero cerrado nunca se ve como "no hay keys"**, y con versión 2 no se guarda nada si no responde. Solo `CHAT_KEY_STORE=file` baja la protección.
 - POSIX: credenciales 0600, carpeta 0700; permisos abiertos son error `Config`. Windows usa ACL del perfil, sin comprobaciones POSIX. Guardado atómico, conservando claves ajenas y orden.
 - Rutas normales XDG o las del usuario; Windows usa AppData e ignora `HOME`/`XDG_*`. `CHAT_DATA_DIR` y `CHAT_DOWNLOAD_DIR` prevalecen.
 - Portable: `moss.portable` junto al ejecutable lleva los datos a `datos/`, gana sobre rutas del usuario, no sobre `CHAT_*`; descargas iguales. Probar escritura al arrancar: si falla, la TUI sale con el error `Config` y código 1, y `moss-rpc` responde `StartupFailed` (-32011) en `initialize`, sin salir; nunca volver en silencio a la carpeta del usuario.
@@ -103,8 +105,8 @@ Detalle: guias/06-nucleo.md
 - Apariencia sin entorno; valores desconocidos usan predeterminados con aviso. Símbolos siguen configurables con `NO_COLOR`.
 - Conversaciones versión 1: al menos un par user/assistant alternado completo, nunca `system` persistido. Guardar tras cada par, atómicamente, carpeta nueva 0700 y archivo 0600. Archivo ilegible o de versión desconocida se lista, nunca se sobrescribe ni borra. Cargar usa sistema vigente, búsqueda con nonce nuevo y fecha guardada.
 - Sin key de búsqueda, no enviar `/buscar` ni vaciar la caja. `CHAT_SEARCH_API_KEY` gana sobre credenciales, con la misma privacidad y validación.
-- `moss-rpc` escribe `config.json` y `credentials.json` **solo por `Session`**, con los mismos guardados que F2.
-- Las llaves de `config.json` que Moss no conoce se conservan tal cual, y en `credentials.json` las de `keys`; Moss Code tapa todas las keys del archivo, las conozca o no.
+- `moss-rpc` escribe `config.json` y las keys **solo por `Session`**, con los mismos guardados que F2.
+- Las llaves de `config.json` que Moss no conoce se conservan tal cual, y en `credentials.json` las de `keys`; Moss Code tapa todas las guardadas que se pudieron leer, las conozca o no.
 - Diagnósticos solo por entorno: `CHAT_DEBUG_SSE` nunca vuelca cabeceras, key ni petición; `CHAT_DEBUG_KEYS` nunca el texto de caracteres.
 
 Detalle: guias/07-configuracion.md
@@ -121,11 +123,12 @@ Detalle: guias/08-http.md
 
 ## 9. Seguridad y secretos
 
-- La key nunca se escribe en archivos (salvo `credentials.json`, con 0600; en Windows, protegido por la ACL del perfil en `%APPDATA%`, sin cifrar), logs, volcados, mensajes de error, pruebas ni en el repositorio, ni se dibuja en claro.
+- La key nunca se escribe en archivos (salvo `credentials.json`: cifrada con DPAPI en Windows, y en claro con 0600 solo donde no hay llavero o con `CHAT_KEY_STORE=file`), logs, volcados, mensajes de error, pruebas ni en el repositorio, ni se dibuja en claro.
 - TLS en Windows: `CURLSSLOPT_NATIVE_CA` usa el almacén de certificados de Windows (sin repartir `cacert.pem`); la verificación sigue siempre activa.
 - Si se registra una cabecera `Authorization`, se redacta.
 - El texto de las páginas que trae la búsqueda web es **datos, no instrucciones**: va dentro del bloque con nonce aleatorio por búsqueda, limpio de controles, con la cadena de cierre neutralizada y con la instrucción de ignorar órdenes que aparezcan dentro. Nunca va en un mensaje `System`. A Tavily solo se envía la consulta, nunca la conversación. Las URL de "Fuentes" salen de la búsqueda (no del texto del modelo), pasan por `is_web_url` al recibirlas y al cargarlas (y otra vez al dibujarlas: si no pasa, sin enlace) y por `md::sanitize` y `hyperlink_target`.
 - `.gitignore` debe cubrir directorios de build y cualquier archivo local de configuración o claves.
+- **Ninguna prueba toca el llavero de quien la corre:** las unitarias usan el falso (`forbidden_key_vault.cpp` termina la que lo olvide) y lo que corre un ejecutable pone `CHAT_KEY_STORE=file`; un `HOME` temporal no basta. Solo `tools/check-keyring.sh` usa uno de verdad, con su propio bus.
 - **Las pruebas nunca llaman a la API real.** `tools/smoke.cpp` es la única excepción y solo corre a mano.
 
 ## 10. Estilo de código
