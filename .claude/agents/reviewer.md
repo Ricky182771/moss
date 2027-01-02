@@ -36,15 +36,14 @@ Para entender el contexto de una línea, abre el archivo con Read (solo el rango
 **Secretos (§9).** Ninguna API key, token ni credencial en código, pruebas, logs, mensajes de error ni documentación. Las keys solo van en entorno o `credentials.json`, nunca en `config.json`. Cabeceras `Authorization` redactadas si se registran. `.gitignore` debe cubrir builds y archivos locales de configuración o claves. Las pruebas nunca llaman a la API real (`tools/smoke.cpp` es la única excepción y corre a mano).
 
 **Estructura (§5).**
-- `chatbot_core` no depende de FTXUI ni de addons ni usa la terminal. `chatbot_markdown` no depende de core ni de FTXUI.
-- `chatbot_cli_lib`: solo `chatbot::core`, `chatbot::markdown`, `chatbot::addon_settings` y nlohmann/json privado; sin FTXUI ni includes de `core/src`.
+- `chatbot_core` no depende de FTXUI ni usa la terminal. `chatbot_markdown` no depende de core ni de FTXUI.
+- `chatbot_cli_lib`: solo `chatbot::core`, `chatbot::markdown`, `chatbot::process`, `chatbot::code` y nlohmann/json privado; sin FTXUI ni includes de `core/src`.
 - **Lo nuevo que no dependa de FTXUI va en `Session`, no en `main.cpp`.** Lógica nueva en `cli/src/main.cpp` que no use FTXUI es bloqueante.
-- RPC (`rpc/`) solo depende de `chatbot_cli_lib` y nlohmann/json; nunca FTXUI, `chatbot_cli_ui` ni addons.
+- RPC (`rpc/`) solo depende de `chatbot_cli_lib` y nlohmann/json; nunca FTXUI, `chatbot_cli_ui`.
 - **Todo cambio de protocolo RPC (métodos, parámetros, errores, notificaciones) se documenta en `rpc/PROTOCOL.md` en el mismo PR, incluida su tabla de estado.** Si cambia `rpc/src/` de forma visible para el cliente y no `rpc/PROTOCOL.md`, es bloqueante.
 - Plataforma elegida por CMake, sin `#ifdef` en la lógica; `<windows.h>` solo en `.cpp` de Windows.
 - Colores solo en `Theme`/`Palette`. Texto externo pasa por `md::sanitize`; URL además por `hyperlink_target`.
-- Addons (§14): core y markdown no conocen addons; `cli/` solo usa `chatbot::addon_settings`, nunca bot ni telegram.
-- **GUI (§16):** `gui/diseno/DISENO.md` manda; tokens y `motion.dart`; ningún color, tamaño de letra ni duración escritos a mano fuera de ellos; `Semantics` y etiqueta en todo botón de solo ícono; ninguna lógica del núcleo copiada a Dart (todo va por RPC); ningún secreto en pantalla ni en registros.
+- **GUI (§15):** `gui/diseno/DISENO.md` manda; tokens y `motion.dart`; ningún color, tamaño de letra ni duración escritos a mano fuera de ellos; `Semantics` y etiqueta en todo botón de solo ícono; ninguna lógica del núcleo copiada a Dart (todo va por RPC); ningún secreto en pantalla ni en registros.
 
 **Núcleo (§6).** `Result<T>` sobre `std::variant<T, ChatError>`; las excepciones nunca cruzan la API pública; errores por `ErrorKind`, nunca por su texto.
 

@@ -4,16 +4,15 @@
 
 ## 1. Qué es el proyecto
 
-Moss es un chatbot tipo asistente general que corre en la terminal (pantalla completa, estilo OpenCode). Proyecto escolar en equipo, de alcance chico.
+Moss es un harness para chat y agentes de IA escrito en C++, con interfaz de terminal (pantalla completa, estilo OpenCode) y gráfica en Flutter.
 
 - **Núcleo (`core/`)**: biblioteca C++ con cliente HTTP, historial, configuración y manejo de errores. No sabe nada de terminales ni de interfaces.
-- **Markdown (`markdown/`)**: biblioteca `chatbot::markdown` (parseo con md4c, filtrado del texto, bloques de primer nivel con su rango en bytes). Sin FTXUI: la usan la interfaz y los addons.
+- **Markdown (`markdown/`)**: biblioteca `chatbot::markdown` (parseo con md4c, filtrado del texto, bloques de primer nivel con su rango en bytes). Sin FTXUI.
 - **Interfaz (`cli/`)**: ejecutable con FTXUI. **No se toca hasta el hito 3.**
-- **RPC (`rpc/`)**: ejecutable `moss-rpc`, la app sin pantalla por JSON-RPC 2.0 sobre stdin/stdout, para la interfaz gráfica (Flutter) y otras interfaces. Usa la misma lógica que la TUI (`Session`), sin FTXUI ni addons. Protocolo en `rpc/PROTOCOL.md`.
-- **Addons (`addons/`)**: bots que usan el mismo núcleo (hoy, Telegram), compilados por defecto solo en Linux; la app los arranca (`moss telegram`) y los configura en F2 → Addons (sección 14). `core` no sabe que existen; de `addons/`, `cli/` solo usa `chatbot::addon_settings`.
+- **RPC (`rpc/`)**: ejecutable `moss-rpc`, la app sin pantalla por JSON-RPC 2.0 sobre stdin/stdout, para la interfaz gráfica (Flutter) y otras interfaces. Usa la misma lógica que la TUI (`Session`), sin FTXUI. Protocolo en `rpc/PROTOCOL.md`.
 - **Procesos (`process/`)**: `chatbot::process`, programas externos sin shell (`run_process`, `find_in_path`) y, solo en Linux, los comandos de Moss Code (`run_command`); la usan `cli/` y `code/`.
 - **Moss Code (`code/`)**: `chatbot::code`, el motor del modo agente de programación (herramientas de leer, editar y correr comandos, `ProjectRoot`, permisos, aislamiento, `AgentLoop`), sin terminal; `moss code -p` corre sin pantalla y `moss code` abre la suya (`cli/src/code_screen.cpp` y `CodeMode`). Opción `CHATBOT_BUILD_CODE` (ON). Diseño: `guias/18-moss-code.md`; uso: `guias/19-moss-code-uso.md`.
-- **Interfaz gráfica (`gui/`)**: app de Flutter (`moss-gui`) que arranca `moss-rpc` como proceso hijo; sin lógica del núcleo (sección 16).
+- **Interfaz gráfica (`gui/`)**: app de Flutter (`moss-gui`) que arranca `moss-rpc` como proceso hijo; sin lógica del núcleo (sección 15).
 - **Servidor**: API de NVIDIA NIM (plan gratuito), compatible con OpenAI: `POST {base_url}/chat/completions`.
 
 ## 2. Cómo debes comportarte
@@ -40,7 +39,6 @@ Lee la guía correspondiente antes de hacer cambios:
 | `markdown/` y render | `guias/05-estructura.md` |
 | `core/` | `guias/06-nucleo.md` y `guias/08-http.md` |
 | Configuración, credenciales o persistencia | `guias/07-configuracion.md` |
-| Addons | `guias/14-addons.md` |
 | `rpc/` | `rpc/PROTOCOL.md` y `guias/05-estructura.md` |
 | Presets, compilación, pruebas o CI | `guias/11-compilacion.md` |
 | `gui/` (Flutter) | `gui/diseno/DISENO.md`, `guias/16-gui.md` y `rpc/PROTOCOL.md` |
@@ -63,7 +61,6 @@ Detalle: guias/HISTORIAL.md
   El parche `cmake/patches/ftxui-7.0.3-drain-input.patch` (#1351) evita retrasos de entrada POSIX; ninguna versión publicada lo trae.
   Aplicación y retirada del parche: `guias/04-stack.md`.
 - **Excepción curl en Windows:** siempre FetchContent `curl-8_23_0`, estática y mínima (HTTP/HTTPS, Schannel, sin OpenSSL, nghttp2 ni compresión), proxys activos, y `-static` con MinGW: los `.exe` solo piden DLL de Windows. Linux: libcurl del sistema.
-- Zonas C++20 con tzdata del sistema: `CHATBOT_TZDB=AUTO/ON/OFF`, detección compilando/enlazando. Sin base (siempre Windows), solo desfase fijo, por defecto `kDefaultUtcOffset`; CMake elige implementación.
 - **Ninguna otra dependencia sin preguntar.**
 
 Detalle: guias/04-stack.md
@@ -95,10 +92,6 @@ moss/
 ├── rpc/
 │   ├── src/
 │   └── tests/
-├── addons/
-│   ├── settings/
-│   ├── common/
-│   └── telegram/
 ├── gui/
 │   ├── diseno/
 │   ├── lib/
@@ -110,14 +103,14 @@ moss/
 └── guias/
 ```
 
-- `chatbot_core` (namespace `moss`) no depende de FTXUI ni addons, ni usa la terminal. `chatbot_markdown` (`chatbot::markdown`, namespace `chatbot::md`) no depende de core ni FTXUI; md4c en privado. El dibujo de markdown también usa `chatbot::md`.
-- `chatbot_process` solo depende de core. `chatbot_code` solo de `chatbot::core`, `chatbot::process` y nlohmann/json privado: nunca FTXUI, `cli/` ni addons; no calcula las carpetas de Moss (se le pasan).
+- `chatbot_core` (namespace `moss`) no depende de FTXUI ni usa la terminal. `chatbot_markdown` (`chatbot::markdown`, namespace `chatbot::md`) no depende de core ni FTXUI; md4c en privado. El dibujo de markdown también usa `chatbot::md`.
+- `chatbot_process` solo depende de core. `chatbot_code` solo de `chatbot::core`, `chatbot::process` y nlohmann/json privado: nunca FTXUI ni `cli/`; no calcula las carpetas de Moss (se le pasan).
 - Moss Code: toda ruta que pide el modelo pasa por `ProjectRoot` y los archivos se abren solo con `read_file`/`walk` y se escriben solo con `write_file` (nunca en `.git` ni `.moss`; solo `/permisos quitar` y `[t]` en la pregunta de un comando cambian `.moss/settings.local.json`), tras `PermissionEngine`; `git` y `rg` por ruta absoluta y sin shell; resultados con `hide_secret` y tope.
 - Sesiones de Moss Code: el registro (`SessionRecord`) tiene todo y solo crece; lo que se manda sale de `build_view`, que nunca lo cambia. Podar y compactar son cosa de la vista. Nada corre ni escribe antes de que la respuesta que lo pidió esté guardada (o pase el tope de 1.5 s). **Al reanudar nada se vuelve a correr** ni se recupera un permiso, y lo guardado es texto ajeno.
 - Comandos de Moss Code (solo Linux): `bash -c` únicamente para lo que pidió el modelo y se permitió, o lo que el usuario escribió con `!`, siempre por `run_shell_command`. Lo que nadie aprueba va aislado con bwrap si lo hay; `.moss/` no puede cambiar el aislamiento. La lista que siempre pregunta gana sobre las reglas y los modos; ante la duda, un comando no se entiende y pregunta.
-- `chatbot_cli_lib` solo depende de `chatbot::core`, `chatbot::markdown`, `chatbot::addon_settings`, `chatbot::process`, `chatbot::code` (con `CHATBOT_BUILD_CODE`) y nlohmann/json privado; sin FTXUI ni includes de `core/src`.
-- RPC solo depende de `chatbot_cli_lib` (con su `chatbot::addon_settings`, como `cli/`) y nlohmann/json; nunca FTXUI, `chatbot_cli_ui` ni addons (`chatbot::bot`, Telegram). Siempre se compila, también en Windows y sin addons. **Todo cambio de protocolo se documenta en `rpc/PROTOCOL.md` en el mismo PR**, incluida su tabla de estado.
-- `gui/` no es target de CMake: habla con `moss-rpc` solo por `rpc/PROTOCOL.md` (sección 16).
+- `chatbot_cli_lib` solo depende de `chatbot::core`, `chatbot::markdown`, `chatbot::process`, `chatbot::code` (con `CHATBOT_BUILD_CODE`) y nlohmann/json privado; sin FTXUI ni includes de `core/src`.
+- RPC solo depende de `chatbot_cli_lib` y nlohmann/json; nunca FTXUI ni `chatbot_cli_ui`. Siempre se compila, también en Windows. **Todo cambio de protocolo se documenta en `rpc/PROTOCOL.md` en el mismo PR**, incluida su tabla de estado.
+- `gui/` no es target de CMake: habla con `moss-rpc` solo por `rpc/PROTOCOL.md` (sección 15).
 - `chatbot_cli_ui`: `chatbot_cli_lib`, `ftxui::dom` y `ftxui::screen`; dibuja sin terminal. Solo `moss` y `chatbot_ui_tests` enlazan `ftxui::component`.
 - **Lo nuevo que no dependa de FTXUI va en `Session`, no en `main.cpp`.** Solo desde el hilo de interfaz, con entorno inyectado. TUI y RPC comparten arranque. `Session` se destruye antes de `screen`.
 - Plataforma elegida por CMake, sin `#ifdef` en lógica; `<windows.h>` solo en `.cpp` de Windows. Strings UTF-8, llamadas Win32 W; escritura atómica común.
@@ -149,8 +142,8 @@ Detalle: guias/06-nucleo.md
 - Apariencia sin entorno; valores desconocidos usan predeterminados con aviso. Símbolos siguen configurables con `NO_COLOR`.
 - Conversaciones versión 1: al menos un par user/assistant alternado completo, nunca `system` persistido. Guardar tras cada par, atómicamente, carpeta nueva 0700 y archivo 0600. Archivo ilegible o de versión desconocida se lista, nunca se sobrescribe ni borra. Cargar usa sistema vigente, búsqueda con nonce nuevo y fecha guardada.
 - Sin key de búsqueda, no enviar `/buscar` ni vaciar la caja. `CHAT_SEARCH_API_KEY` gana sobre credenciales, con la misma privacidad y validación.
-- `moss-rpc` escribe `config.json` y `credentials.json` **solo por `Session`** (y `addons.<addon>` por `TelegramAddon`), con los mismos guardados que F2.
-- Solo la app escribe `addons.<addon>` en `config.json`; Telegram ausente queda desactivado. Versión mayor: F2 y `moss-rpc` solo lectura; descartar llaves requiere confirmación (en el RPC, `-32008`); bot rechaza sección inválida. Secretos: §14.
+- `moss-rpc` escribe `config.json` y `credentials.json` **solo por `Session`**, con los mismos guardados que F2.
+- Las llaves de `config.json` y `credentials.json` que Moss no conoce se conservan tal cual; Moss Code tapa todas las keys del archivo, las conozca o no.
 - Diagnósticos solo por entorno: `CHAT_DEBUG_SSE` nunca vuelca cabeceras, key ni petición; `CHAT_DEBUG_KEYS` nunca el texto de caracteres.
 
 Detalle: guias/07-configuracion.md
@@ -198,7 +191,6 @@ Presets de configure, build y test con el mismo nombre:
 - `asan`: Debug con AddressSanitizer y UndefinedBehaviorSanitizer.
 - `tsan`: Debug con ThreadSanitizer.
 - `release`: Release (`-O3 -DNDEBUG`), mismos warnings y pruebas; ninguna prueba depende de `assert`.
-- En Linux todos incluyen Telegram por defecto. `dev-telegram` y `release-telegram` ya no existen; una caché con addons apagados necesita `-DCHATBOT_BUILD_TELEGRAM=ON` para encenderlos.
 - **Poca memoria (7 GB):** compilar con `-j6` en `dev` y `release` y con `-j3` en `asan` y `tsan`; probar con `ctest -j1`. Si el compilador muere por memoria, `-j2`.
 - **Codespace (opcional):** `tools/remote.sh check <preset>` compila y prueba en la nube el árbol de trabajo, también sin commit; `up` lo crea y `down` lo detiene.
 
@@ -209,7 +201,7 @@ cmake --preset dev  && cmake --build --preset dev  && ctest --preset dev  --outp
 cmake --preset asan && cmake --build --preset asan && ctest --preset asan --output-on-failure
 cmake --preset tsan && cmake --build --preset tsan && ctest --preset tsan --output-on-failure
 cmake --preset release && cmake --build --preset release && ctest --preset release --output-on-failure
-cmake --preset dev -B build/dev-off -DCHATBOT_BUILD_TELEGRAM=OFF && cmake --build build/dev-off && ctest --test-dir build/dev-off --output-on-failure
+cmake --preset dev -B build/dev-off -DCHATBOT_BUILD_CODE=OFF && cmake --build build/dev-off && ctest --test-dir build/dev-off --output-on-failure
 ```
 
 Windows, terminal MSYS2 UCRT64:
@@ -244,7 +236,7 @@ tools/package-windows.sh
 - Los paquetes se arman en Ubuntu 22.04 (glibc 2.35) y se prueban instalándolos en contenedores (`package-linux.yml`); nunca etiquetas ni releases sin que lo pida el usuario.
 
 - Comprobar también el loop real de FTXUI con `./build/tsan/cli/moss`, conversación y cancelación manuales, sin `WARNING: ThreadSanitizer` (API real solo con permiso).
-- CI: GCC en los cuatro presets, Clang dev/release, dev sin addons, Windows dev/release (con pipes y HTTPS por Schannel), `gui` (Flutter en Linux), `gui-windows` (Flutter con MSVC), paquetes de Linux y el ZIP de Windows, cada uno con su prueba de instalación; **sin keys ni API real**. `release.yml` (etiqueta `v*` o a mano) deja un release en borrador con Linux y Windows. TSan: `vm.mmap_rnd_bits=28`.
+- CI: GCC en los cuatro presets, Clang dev/release, dev sin Moss Code, Windows dev/release (con pipes y HTTPS por Schannel), `gui` (Flutter en Linux), `gui-windows` (Flutter con MSVC), paquetes de Linux y el ZIP de Windows, cada uno con su prueba de instalación; **sin keys ni API real**. `release.yml` (etiqueta `v*` o a mano) deja un release en borrador con Linux y Windows. TSan: `vm.mmap_rnd_bits=28`.
 - Latencia de cancelación **< 2 s en todos los presets**, incluido apagado y destructores. Las pruebas de tiempo siempre miden y reportan con `WARN`; los demás límites de rendimiento fallan solo con `CHATBOT_STRICT_PERF=1` (CI solo release). Las esperas funcionales entre hilos siempre son obligatorias.
 - No desactivar comprobaciones de dependencias/includes ni permitir licencias ausentes en el ZIP.
 
@@ -269,22 +261,7 @@ Para el hito 1, sin red, usando `FakeTransport`:
 - [ ] No hay código de hitos posteriores.
 - [ ] Informe final con la salida real de los comandos de la sección 11 y la lista de dudas pendientes.
 
-## 14. Addons
-
-- Programas aparte en `addons/`, solo Linux de escritorio; Termux fuera de objetivo. Sin `.so` ni `dlopen`.
-- Core y markdown no conocen addons. `cli/` solo usa `chatbot::addon_settings`, nunca bot ni telegram. `addon_settings`: core y nlohmann privado. Addons: core, markdown, addon_settings y bot, nunca `cli/` ni FTXUI. Lo compartido se extrae, no se copia.
-- Settings siempre se compila, common con cualquier addon. Cada addon registra opción `CHATBOT_BUILD_<X>`, configuración versionada, entrada en `known_addons` y targets (incluidas pruebas) en `CHATBOT_ADDON_TARGETS`.
-- Lanzar con `execv`: binario junto a la app, luego PATH sin carpeta actual; portable solo junto a la app. `--config-version` sin configuración ni red; incompatibilidad deja F2 en solo lectura.
-- **No cambiar sin preguntar:** conversaciones solo en memoria con caducidad o `/nuevo`; acceso denegado por defecto, solo IDs permitidos o invitados por código; invitados guardados solo por ID; registros sin mensajes, consultas, nombres, código de invitación, token ni keys. Errores detallados solo con `log_error_details`, truncados y sin secretos.
-- Una respuesta por chat; tope diario por usuario y fecha local; concurrencia global con FIFO. Búsqueda fallida/vacía devuelve cupo. Historial solo pares completos; cancelación no guarda el par. Apagado cancela, descarta fila y une hilos en < 2 s.
-- Telegram: long polling, HTTPS de salida, chats privados, markdown saneado por lista blanca y respaldo plano partido a 4096; vista previa con Detener. Enteros de updates validados; token redactado en todo error, sin mostrar `redirect_url`.
-- Solo la app (la TUI o `moss-rpc`, con el mismo código) escribe configuración central, sin `telegram.json` ni `--config`. Bot solo lee entorno de secretos: token `CHAT_TELEGRAM_TOKEN` > `telegram`; modelo `CHAT_API_KEY` > `telegram:api_key` > app; búsqueda `CHAT_SEARCH_API_KEY` > `telegram:search_key` > `search:tavily`.
-- Invitados: lectura/cambio/escritura bajo `flock`, atómica 0600, carpeta 0700; archivo dañado se conserva. SIGHUP inválido conserva configuración; token y concurrencia requieren reinicio; respuesta en curso conserva su runtime.
-- Systemd: no reemplazar unidad ajena sin preguntar; nunca ejecutar enable-linger. Guardar aplica el estado Activado. Preguntas con `yes_no_answer`; systemd no reinicia salidas 65/69/73/78.
-
-Detalle: guias/14-addons.md
-
-## 15. Subagentes
+## 14. Subagentes
 
 Definidos en `.claude/agents/`, con modelos más baratos para bajar el consumo por sesión. El agente principal planea, decide y escribe el código delicado; delega lo demás:
 
@@ -294,7 +271,7 @@ Definidos en `.claude/agents/`, con modelos más baratos para bajar el consumo p
 
 El agente principal no corre builds ni lee salidas largas directamente si `test-runner` puede hacerlo. La regla 3 (mostrar la salida real) se cumple con las líneas que `test-runner` copia tal cual: comandos, códigos de salida, resumen de ctest, warnings, errores y reportes de sanitizador.
 
-## 16. Interfaz gráfica (Flutter)
+## 15. Interfaz gráfica (Flutter)
 
 - **`gui/diseno/DISENO.md` manda**, luego las maquetas de `gui/diseno/maquetas/`. Si no coinciden, gana `DISENO.md` y se anota en el PR.
 - Colores solo en `MossColors`, estilos de texto en `MossText`, textos en `strings.dart`. **Duraciones y curvas de animación solo en `motion.dart`** (`Motion.of(context)`, 0 ms con Reducir animaciones). Los tiempos de espera del proceso, que no son animaciones, son constantes con nombre en `rpc/client.dart`. Nada de colores, tamaños de letra ni duraciones escritos a mano.

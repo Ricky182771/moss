@@ -4,7 +4,7 @@ Borrador del 14 de noviembre de 2026, sobre `d475b29` (Moss 1.0.0).
  
 Objetivo: **el flujo de trabajo de Claude Code dentro de Moss.** Abres una terminal en la carpeta de un proyecto, escribes `moss code`, le pides algo al modelo, y el modelo lee archivos, busca, edita y corre comandos para hacerlo. Tú ves cada paso y apruebas lo que cambia algo. La TUI de chat no cambia, y `moss` sin argumentos sigue siendo el chat.
  
-Moss ya no es parte del servicio social: Moss Code es de uso general, para cualquier programador.
+Moss Code es de uso general, para cualquier programador.
  
 ---
  
@@ -14,7 +14,7 @@ Moss ya no es parte del servicio social: Moss Code es de uso general, para cualq
 |---|---|---|---|
 | D1 | Dónde vive | **Un modo de la TUI:** `moss code [carpeta]` abre la misma app en modo código. El agente (herramientas, permisos y ciclo) va en una biblioteca sin FTXUI, para que después la use `moss-rpc` (y la GUI). Opción de CMake `CHATBOT_BUILD_CODE` (encendida por defecto) | **Decidido (14 nov 2026)** |
 | D2 | Plataformas | Leer, buscar y editar en Linux y Windows desde el principio. **Ejecutar comandos, solo en Linux**, hasta un hito propio para Windows | **Decidido (14 nov 2026)** |
-| D3 | Para quién | Uso general, imitando a Claude Code. Sin modo escuela | **Decidido (14 nov 2026)** |
+| D3 | Para quién | Uso general, imitando a Claude Code. | **Decidido (14 nov 2026)** |
 | D4 | Modelos | **NVIDIA NIM.** Los candidatos se eligen en C0 con una sonda contra la lista viva de `/v1/models`, porque el catálogo gratis cambia (GLM-5.2 ya da 410 y Kimi K3 salió del plan gratis) | **Decidido (14 nov 2026)**; los modelos, en C0 |
 | D5 | Instrucciones del proyecto | `AGENTS.md` en la raíz del proyecto (el estándar abierto que ya usan Moss y OpenCode); si no hay, `CLAUDE.md`. Más uno personal en `~/.config/moss/AGENTS.md` | Decidido |
 | D6 | Pensamiento en el modo código | **Se reenvía**, con la misma llave en que llegó (`reasoning_content` o `reasoning`), en los mensajes del asistente de una sesión de código. Es una excepción a la regla de M3 ("nunca se reenvía"), y solo en el modo código: el chat no cambia | Propuesta (casi obligada, ver 3.4) |
@@ -29,7 +29,7 @@ Moss ya no es parte del servicio social: Moss Code es de uso general, para cualq
 | D15 | Comandos que siempre preguntan | Una lista fija en el código (`sudo`, `rm -rf`, `git push`…), en todos los modos y aunque haya una regla `allow` (5.4) | **Decidido (17 nov 2026)** |
 | D16 | Aislamiento | `bwrap`, opcional: por defecto, solo en los comandos que corren sin que nadie los apruebe (4.2) | **Decidido (17 nov 2026)** |
  
-**Por qué D1:** `moss-telegram` es un ejecutable aparte porque corre como servicio, sin pantalla. Moss Code es interactivo, igual que el chat: comparte la configuración, el proveedor, `/model`, F2 y el dibujo de markdown. Un ejecutable aparte repetiría todo eso. Lo que sí se separa es el **motor**, en una biblioteca sin FTXUI, por la misma razón que se separó `Session` en R0.
+**Por qué D1:** Moss Code es interactivo, igual que el chat: comparte la configuración, el proveedor, `/model`, F2 y el dibujo de markdown. Un ejecutable aparte repetiría todo eso. Lo que sí se separa es el **motor**, en una biblioteca sin FTXUI, por la misma razón que se separó `Session` en R0.
  
 **Por qué D6:** DeepSeek, Kimi, GLM y Qwen en modo de pensamiento exigen que el pensamiento de los pasos con herramientas regrese en las peticiones siguientes; si no, responden 400 ("The reasoning_content in the thinking mode must be passed back to the API"). Cursor tuvo justo ese problema. En el chat no hace falta porque no se mandan herramientas.
  

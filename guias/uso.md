@@ -186,7 +186,7 @@ En Windows: `CHAT_DOWNLOAD_DIR`, si la defines; si no, tu carpeta Descargas; si 
 Para cambiarla, define la variable antes de abrir Moss:
 
 ```bash
-CHAT_DOWNLOAD_DIR=~/proyectos/escuela ./build/release/cli/moss
+CHAT_DOWNLOAD_DIR=~/proyectos/notas ./build/release/cli/moss
 ```
 
 ## En Windows
@@ -204,7 +204,7 @@ build\release\cli\moss.exe
 - `credentials.json` no necesita `chmod`: lo protege la carpeta de tu perfil de Windows, que solo tu usuario puede leer. Todavía no va cifrado.
 - `/copiar` y `[Copiar]` usan el portapapeles de Windows (con acentos y saltos de línea que el Bloc de notas respeta); por SSH, OSC 52 primero.
 - Para pegar, usa Ctrl+V, Ctrl+Shift+V o Shift+Insert: Moss lee el portapapeles de Windows y pega en la caja o en el campo de la configuración que tenga el foco (con el foco en la barra de conversaciones no pega nada; en una lista o un botón avisa `Aquí no se puede pegar.`, y si el portapapeles no tiene texto, `El portapapeles no tiene texto.`). En Windows Terminal esos atajos los atiende la propia terminal, con el mismo resultado. En conhost (CMD o PowerShell sin Windows Terminal) está comprobado con `CHAT_DEBUG_KEYS`: Ctrl+V y Ctrl+Shift+V llegan como el byte `16` y Shift+Insert como `1b 5b 32 3b 32 7e` (`ESC [ 2 ; 2 ~`), y los tres pegan. Shift + clic derecho es el pegado propio de conhost: no pasa por el portapapeles de Moss. Si los atajos no hacen nada, revisa que el `moss.exe` que abres sea del preset que acabas de compilar (`build\release` no se actualiza al compilar `dev`).
-- HTTPS usa el TLS de Windows (Schannel) y los certificados de su almacén: no hace falta instalar nada más. En Windows 10 llega hasta TLS 1.2, que es lo que piden NVIDIA NIM, Tavily y Telegram. Si la red bloquea los servidores de revocación de certificados (como algunas escolares), la conexión sigue: la revocación se revisa cuando se puede y la cadena del certificado, siempre.
+- HTTPS usa el TLS de Windows (Schannel) y los certificados de su almacén: no hace falta instalar nada más. En Windows 10 llega hasta TLS 1.2, que es lo que piden NVIDIA NIM y Tavily. Si la red bloquea los servidores de revocación de certificados (como algunas con filtros), la conexión sigue: la revocación se revisa cuando se puede y la cadena del certificado, siempre.
 - Al arrancar, la consola se pone en UTF-8 para que los acentos se vean bien, y al salir vuelve a la página de códigos que tenía (`chcp` muestra lo mismo que antes).
 - Ctrl+C sale limpio, también a mitad de una respuesta. Ctrl+Break y cerrar la ventana terminan el programa de golpe: lo que ya estaba guardado sigue ahí, pero la respuesta en curso se pierde y, con Ctrl+Break, `chcp` puede quedar en 65001.
 - En CMD y PowerShell sin Windows Terminal (conhost) de Windows 10, la fuente de la consola no tiene algunos símbolos: por eso **Símbolos** en `Automático` usa `Sencillos` ahí (ver [Colores y accesibilidad](configurar.md#colores-y-accesibilidad)). En Windows 11 conhost busca el símbolo en otra fuente y se usa `Unicode`; en Windows Terminal, siempre `Unicode`.

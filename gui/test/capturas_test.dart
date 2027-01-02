@@ -424,7 +424,7 @@ void main() {
           'settings.system_prompt.get': (_) => systemPrompt(
             mode: 'custom',
             text:
-                'Eres un asistente para alumnos de bachillerato. Explica '
+                'Eres un asistente paciente. Explica '
                 'paso a paso, con ejemplos cortos y en español de México.',
           ),
           ...handlers,

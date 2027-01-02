@@ -11,14 +11,14 @@ No hace falta instalar nada más: las DLL que necesita van en la carpeta. El `LE
 
 - **SmartScreen** ("Windows protegió su PC"): sale porque los binarios no están firmados. "Más información" → "Ejecutar de todas formas"; o, antes de descomprimir, clic derecho en el ZIP → Propiedades → Desbloquear.
 - **Control Inteligente de Aplicaciones** (Windows 11): bloquea los programas sin firma que no conoce y no tiene excepción para un solo programa: con él encendido, Moss no abre en Windows 11.
-- **Modo portable** (escuelas, memoria USB): renombra `moss.portable.ejemplo` a `moss.portable` y todo (configuración, key y chats) queda en `datos\`, dentro de la carpeta; ver [Modo portable](configurar.md#modo-portable). La key queda ahí sin cifrar: al terminar en una computadora ajena, borra la carpeta.
+- **Modo portable** (memoria USB): renombra `moss.portable.ejemplo` a `moss.portable` y todo (configuración, key y chats) queda en `datos\`, dentro de la carpeta; ver [Modo portable](configurar.md#modo-portable). La key queda ahí sin cifrar: al terminar en una computadora ajena, borra la carpeta.
 - **Desinstalar:** borra la carpeta y, si no usaste el modo portable, `%APPDATA%\moss` y `%LOCALAPPDATA%\moss`.
 
 Cómo se usa en Windows (terminal, pegar, conhost): [uso.md](uso.md#en-windows).
 
 ## Linux
 
-Cada [release](https://github.com/Ricky182771/moss/releases) trae tres formatos para Linux x86_64, con la interfaz gráfica (`moss-gui`), la de terminal (`moss`) y el bot de Telegram, más `SHA256SUMS` para revisarlos (`sha256sum -c SHA256SUMS --ignore-missing`):
+Cada [release](https://github.com/Ricky182771/moss/releases) trae tres formatos para Linux x86_64, con la interfaz gráfica (`moss-gui`) y la de terminal (`moss`), más `SHA256SUMS` para revisarlos (`sha256sum -c SHA256SUMS --ignore-missing`):
 
 - **Fedora** (`.rpm`):
 
@@ -39,6 +39,6 @@ Cada [release](https://github.com/Ricky182771/moss/releases) trae tres formatos 
   ./moss-*/moss-gui
   ```
 
-Los paquetes instalan todo en `/usr/lib/moss/`, con `moss`, `moss-gui` y `moss-rpc` en `/usr/bin/`, y Moss aparece en el menú de aplicaciones. Desinstalar (`sudo dnf remove moss` o `sudo apt remove moss`) no borra tu configuración ni tus chats (`~/.config/moss` y `~/.local/share/moss`). Si el bot de Telegram está activo y cambias de formato o mueves la carpeta del `.tar.gz`, abre F2 → Addons → Telegram y guarda, para que el servicio apunte al `moss` nuevo.
+Los paquetes instalan todo en `/usr/lib/moss/`, con `moss`, `moss-gui` y `moss-rpc` en `/usr/bin/`, y Moss aparece en el menú de aplicaciones. Desinstalar (`sudo dnf remove moss` o `sudo apt remove moss`) no borra tu configuración ni tus chats (`~/.config/moss` y `~/.local/share/moss`).
 
 Qué lleva cada paquete y por qué no traen modo portable: [17-empaquetado.md](17-empaquetado.md#qué-va-adentro).

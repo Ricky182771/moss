@@ -3,35 +3,34 @@
 
 ## 17. Empaquetado de Linux y Windows, y releases
 
-Moss se distribuye en Linux x86_64 en tres formatos, con lo mismo adentro: `moss-<versión>-linux-x86_64.tar.gz`, `moss-<versión>-1.x86_64.rpm` y `moss_<versión>-1_amd64.deb`, más `SHA256SUMS`. Los arma `tools/package-linux.sh`, igual en una máquina de desarrollo y en la CI. En Windows x64, un ZIP: `moss-<versión>-windows-x64.zip` (`tools/package-windows.sh`, [abajo](#windows)). Fuera de alcance: AppImage, Flatpak y Snap (el `ExecStart` de la unidad del bot necesita una ruta fija de `moss` y el sandbox no llega al systemd del usuario), COPR, PPA, AUR, firmas GPG y ARM.
+Moss se distribuye en Linux x86_64 en tres formatos, con lo mismo adentro: `moss-<versión>-linux-x86_64.tar.gz`, `moss-<versión>-1.x86_64.rpm` y `moss_<versión>-1_amd64.deb`, más `SHA256SUMS`. Los arma `tools/package-linux.sh`, igual en una máquina de desarrollo y en la CI. En Windows x64, un ZIP: `moss-<versión>-windows-x64.zip` (`tools/package-windows.sh`, [abajo](#windows)). Fuera de alcance: AppImage, Flatpak y Snap, COPR, PPA, AUR, firmas GPG y ARM.
 
 ### La versión
 
-- **Una sola fuente: `VERSION`** en la raíz (una línea `X.Y.Z`). CMake la lee para `project()`, y de ahí sale `CHATBOT_VERSION` para `moss`, `moss-rpc` (`initialize` → `server.version`) y `moss-telegram`.
+- **Una sola fuente: `VERSION`** en la raíz (una línea `X.Y.Z`). CMake la lee para `project()`, y de ahí sale `CHATBOT_VERSION` para `moss` y `moss-rpc` (`initialize` → `server.version`).
 - La GUI la manda en `initialize` (`client.version`) desde `kClientVersion` (`gui/lib/rpc/client.dart`), que `gui/test/apply_test.dart` compara con `gui/pubspec.yaml`. La prueba `chatbot_version` (`tests/version.cmake`) compara `pubspec.yaml` (sin el `+N`) con `VERSION` y corre `--version` de cada ejecutable: `<ejecutable> X.Y.Z` y código 0, sin leer configuración. `tools/package-linux.sh` revisa las tres antes de armar nada, y `release.yml` que la etiqueta sea `v<VERSION>`.
 - Subir la versión: `VERSION`, `gui/pubspec.yaml`, `kClientVersion` y una sección `## X.Y.Z` en `CHANGELOG.md`, en el mismo commit.
 
 ### Qué va adentro
 
-Una sola carpeta, para que la GUI encuentre `moss-rpc` junto a su ejecutable y `moss telegram` encuentre `moss-telegram` junto a `moss`:
+Una sola carpeta, para que la GUI encuentre `moss-rpc` junto a su ejecutable:
 
 ```text
 moss-gui                 el bundle de flutter build linux --release
 lib/                     libflutter_linux_gtk.so, libapp.so y los plugins
 data/                    flutter_assets (con las fuentes Geist), icudtl.dat
-moss  moss-rpc  moss-telegram  moss-telegram-probe
+moss  moss-rpc
 AVISOS-TERCEROS.txt      generado por el script
 LICENSE                  GPL v3 o posterior (GPL-3.0-or-later)
 ```
 
 - **`.rpm` y `.deb`:** esa carpeta en `/usr/lib/moss/`, con enlaces en `/usr/bin/` para `moss`, `moss-gui` y `moss-rpc`; además `/usr/share/applications/io.github.ricky182771.moss.desktop`, el ícono en `/usr/share/icons/hicolor/{scalable,48x48,128x128,256x256}/apps/` y `/usr/share/metainfo/io.github.ricky182771.moss.metainfo.xml`. Dueño root; ejecutables y carpetas 755, lo demás 644. `/usr/share` va archivo por archivo (`packaging/nfpm.yaml`), para no hacer al paquete dueño de carpetas del sistema.
-- **`.tar.gz`:** la carpeta como `moss-<versión>/`, con `LEEME.md` (cómo correrlo, qué instalar del sistema, qué hacer si se mueve con el bot activo) y `share/` con lo de escritorio, para quien lo quiera copiar a `~/.local/share`.
-- **Enlaces simbólicos:** la GUI busca `moss-rpc` con `Platform.resolvedExecutable` y `moss` su propia ruta con `/proc/self/exe` (`executable_path`); los dos dan el archivo real. Abrir `/usr/bin/moss-gui` busca `/usr/lib/moss/moss-rpc`, `lib/` sale de la RPATH `$ORIGIN/lib` y `data/` de `/proc/self/exe`; el `ExecStart` de la unidad del bot queda en `/usr/lib/moss/moss`, nunca en `/usr/bin/moss`. La prueba de instalación lo comprueba arrancando `moss-gui` en Xvfb con `CHAT_DEBUG_RPC`.
+- **`.tar.gz`:** la carpeta como `moss-<versión>/`, con `LEEME.md` (cómo correrlo, qué instalar del sistema) y `share/` con lo de escritorio, para quien lo quiera copiar a `~/.local/share`.
+- **Enlaces simbólicos:** la GUI busca `moss-rpc` con `Platform.resolvedExecutable` y `moss` su propia ruta con `/proc/self/exe` (`executable_path`); los dos dan el archivo real. Abrir `/usr/bin/moss-gui` busca `/usr/lib/moss/moss-rpc`, `lib/` sale de la RPATH `$ORIGIN/lib` y `data/` de `/proc/self/exe`. La prueba de instalación lo comprueba arrancando `moss-gui` en Xvfb con `CHAT_DEBUG_RPC`.
 - **" (deleted)":** si el binario se reemplaza con el proceso abierto (un `dnf upgrade` con `moss` abierto), Linux le agrega " (deleted)" al destino de `/proc/self/exe`. `executable_path()` lo quita si la ruta sin el sufijo existe (`without_deleted_suffix`): el binario nuevo quedó en el mismo lugar, y F2 escribe un `ExecStart` válido.
 - **Sin modo portable:** el paquete no lleva `moss.portable` (con `/usr/lib/moss` de solo lectura, `moss` saldría con el error `Config`). Nada se escribe junto al ejecutable: configuración y chats van a `~/.config/moss` y `~/.local/share/moss`, y desinstalar no los toca.
 - **Símbolos:** `strip --strip-unneeded` en `moss-gui`, los cuatro ejecutables de C++ y los plugins; `libflutter_linux_gtk.so` y `libapp.so` ya vienen sin símbolos. Las pruebas, `.dart_tool` y los `build/` no entran.
 - **Rutas de la máquina que compila:** `gui/linux/CMakeLists.txt` compila los plugins con su RUNPATH de instalación, `$ORIGIN` (`BUILD_WITH_INSTALL_RPATH`): se copian con `install(FILES)`, que no lo cambia, y se quedaban con la ruta absoluta de `gui/linux/flutter/ephemeral`. El script falla si algún ELF trae un RUNPATH que no empiece con `$ORIGIN` (`moss-gui` lleva `$ORIGIN/lib` y `libflutter_linux_gtk.so` `$ORIGIN`). Lo único que queda es una cadena dentro de `lib/libapp.so` (el AOT de Dart guarda la URI de `.dart_tool/flutter_build/dart_plugin_registrant.dart`): no se usa al correr y no se puede quitar sin ofuscar; en los releases es la ruta de la CI (`/__w/moss/moss/gui/…`), no la de nadie.
-- **`moss-telegram-probe`** va en la carpeta, como pide G5a: es la sonda manual del bot ([telegram.md](telegram.md#probar-cómo-se-ven-los-mensajes)) y no corre sola.
 
 ### Escritorio
 
@@ -101,11 +100,10 @@ moss.exe  moss-rpc.exe
 LEEME.txt  AVISOS-TERCEROS.txt  LICENSE  moss.portable.ejemplo
 ```
 
-- **Sin `moss-telegram`:** el bot es solo de Linux.
-- **DLL de Visual C++:** las tres del `VC\Redist\MSVC\<versión>\x64\Microsoft.VC*.CRT` del Visual Studio de la máquina (`vswhere`), en despliegue local (Microsoft lo permite): una PC de la escuela puede no tener el Visual C++ Redistributable. Vienen firmadas por Microsoft.
+- **DLL de Visual C++:** las tres del `VC\Redist\MSVC\<versión>\x64\Microsoft.VC*.CRT` del Visual Studio de la máquina (`vswhere`), en despliegue local (Microsoft lo permite): una PC puede no tener el Visual C++ Redistributable. Vienen firmadas por Microsoft.
 - **Revisión de DLL:** `objdump -p` de cada `.exe` y `.dll`. `moss.exe` y `moss-rpc.exe` solo pueden pedir DLL de Windows (`api-ms-win-*` o de `System32` que no sean de Visual C++); los de la GUI, además, las de la carpeta. Si no, falla. Al final revisa que la carpeta y el ZIP traigan exactamente la lista de arriba.
 - **Símbolos:** `strip --strip-unneeded` en `moss.exe` y `moss-rpc.exe`; lo de MSVC ya sale sin símbolos de depuración.
-- **`LEEME.txt`** (`tools/windows-dist/`): para alumnos, sin tecnicismos: abrirlo (descomprimir primero), SmartScreen, el Control Inteligente de Aplicaciones, el modo portable en la escuela, dónde se guarda todo, desinstalar y requisitos. Los `.txt`, `LICENSE` y `moss.portable.ejemplo` van con CRLF.
+- **`LEEME.txt`** (`tools/windows-dist/`): sin tecnicismos: abrirlo (descomprimir primero), SmartScreen, el Control Inteligente de Aplicaciones, el modo portable en una memoria USB, dónde se guarda todo, desinstalar y requisitos. Los `.txt`, `LICENSE` y `moss.portable.ejemplo` van con CRLF.
 - **`AVISOS-TERCEROS.txt`:** generado en cada corrida: FTXUI, md4c y curl de las fuentes de FetchContent; nlohmann/json, el runtime de GCC, el CRT de mingw-w64 y winpthread de sus paquetes de MSYS2 (`pacman -Qo`); el OFL de Geist; el `NOTICES` de `flutter build` (motor, framework y paquetes de Dart; que cada paquete de Dart esté ahí lo revisa `package-linux.sh`, con el mismo `pubspec.lock`); y las DLL de Visual C++ con el enlace a sus términos de redistribución. Si falta un texto, falla (`--allow-missing-licenses` lo arma igual y lo dice; nunca en la CI).
 
 **Enlace estático.** En Windows, curl va estática y mínima por FetchContent (solo HTTP y HTTPS, Schannel, sin OpenSSL, HTTP/2, compresión, IDN, PSL ni SSH) y los `.exe` se enlazan con `-static` (libstdc++, libgcc y winpthread adentro): `moss.exe` y `moss-rpc.exe` no llevan ninguna DLL de terceros: solo piden DLL de Windows ([04-stack.md](04-stack.md)). Schannel usa el almacén de certificados de Windows; en Windows 10, hasta TLS 1.2. HTTP/1.1 en vez de HTTP/2: el streaming SSE no lo necesita. La CI prueba una conversación por HTTPS con TLS 1.2 (`tools/check-rpc-https.ps1`).

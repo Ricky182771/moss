@@ -7,6 +7,10 @@ detalle de cada hito está en `guias/HISTORIAL.md`.
 
 ## Sin publicar
 
+- **Se quitaron el bot de Telegram y los addons**, de la terminal, la ventana y
+  los paquetes. Tu configuración sigue abriendo igual. Si tenías el bot como
+  servicio, apágalo antes de actualizar:
+  `systemctl --user disable --now moss-telegram`.
 - **Moss Code edita archivos** (`moss code`): crea y cambia archivos del
   proyecto y te enseña cada cambio antes de aplicarlo. Modos Preguntar,
   Aceptar ediciones y Plan (Shift+Tab), reglas por proyecto en `.moss/` y
@@ -44,7 +48,7 @@ gratuito) con tu propia API key.
   OpenAI), ajustes del modelo, instrucciones del sistema, y colores y
   accesibilidad (tema, tamaño del texto, más contraste y menos animaciones).
 - **Interfaz de terminal** (`moss`): lo mismo, en la terminal.
-- **Modo portable** en Windows: todo en la carpeta `datos`, para escuelas o
+- **Modo portable** en Windows: todo en la carpeta `datos`, para llevarlo en
   una memoria USB.
 - **Bot de Telegram** (solo Linux): Moss en Telegram, como servicio, con
   acceso por invitación y límites diarios, configurado desde la app.
