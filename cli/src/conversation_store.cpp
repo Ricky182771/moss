@@ -9,13 +9,10 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
-#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <random>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -25,16 +22,6 @@ namespace {
 
 using nlohmann::json;
 namespace fs = std::filesystem;
-
-/// Un id válido solo tiene dígitos, a-f y '-': no puede salir de la carpeta.
-bool is_valid_id(const std::string& id) {
-    if (id.empty() || id.size() > 64) {
-        return false;
-    }
-    return std::all_of(id.begin(), id.end(), [](char c) {
-        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || c == '-';
-    });
-}
 
 std::string role_name(Role role) {
     return role == Role::Assistant ? "assistant" : "user";
@@ -256,25 +243,6 @@ nlohmann::ordered_json to_json(const StoredConversation& conversation) {
     return document;
 }
 
-/// Colapsa cada secuencia de espacios en blanco a un solo espacio y quita
-/// los del inicio y el final.
-std::string collapse_whitespace(std::string_view text) {
-    std::string collapsed;
-    bool pending_space = false;
-    for (const char c : text) {
-        if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f') {
-            pending_space = !collapsed.empty();
-            continue;
-        }
-        if (pending_space) {
-            collapsed.push_back(' ');
-            pending_space = false;
-        }
-        collapsed.push_back(c);
-    }
-    return collapsed;
-}
-
 /// Días desde 1970-01-01 para una fecha civil (algoritmo de H. Hinnant).
 long long days_from_civil(long long year, unsigned month, unsigned day) {
     year -= month <= 2 ? 1 : 0;
@@ -380,22 +348,6 @@ std::optional<std::string> default_data_dir() {
                             env("XDG_DATA_HOME"), env("HOME"));
 }
 
-std::string make_title(std::string_view first_user_message) {
-    const std::string collapsed = collapse_whitespace(first_user_message);
-    // Cuenta puntos de código: los bytes de continuación (10xxxxxx) no cuentan.
-    std::size_t code_points = 0;
-    for (std::size_t i = 0; i < collapsed.size(); ++i) {
-        const auto byte = static_cast<unsigned char>(collapsed[i]);
-        if ((byte & 0xC0U) != 0x80U) {
-            if (code_points == kTitleMaxCodePoints) {
-                return collapsed.substr(0, i) + "…";
-            }
-            ++code_points;
-        }
-    }
-    return collapsed;
-}
-
 TitleCheck normalize_title(std::string_view title) {
     std::string collapsed = collapse_whitespace(title);
     if (collapsed.empty()) {
@@ -436,15 +388,6 @@ std::string format_iso8601(std::time_t time) {
     return text;
 }
 
-std::string format_conversation_id(std::time_t time, std::uint32_t random) {
-    const std::tm local = local_time(time).value_or(std::tm{});
-    std::array<char, 32> stamp{};
-    std::strftime(stamp.data(), stamp.size(), "%Y%m%d-%H%M%S", &local);
-    std::array<char, 8> hex{};
-    std::snprintf(hex.data(), hex.size(), "%06x", static_cast<unsigned>(random & 0xFFFFFFU));
-    return std::string{stamp.data()} + "-" + hex.data();
-}
-
 ConversationStore::ConversationStore(std::string dir) : dir_(std::move(dir)) {}
 
 std::string ConversationStore::path_for(const std::string& id) const {
@@ -452,18 +395,7 @@ std::string ConversationStore::path_for(const std::string& id) const {
 }
 
 std::string ConversationStore::new_id() const {
-    try {
-        std::random_device device;
-        std::uniform_int_distribution<std::uint32_t> distribution(0, 0xFFFFFFU);
-        return new_id([&] { return distribution(device); });
-    } catch (...) {
-        // random_device puede lanzar si no hay fuente de entropía: se usa el
-        // reloj de alta resolución como respaldo.
-        return new_id([] {
-            return static_cast<std::uint32_t>(
-                std::chrono::steady_clock::now().time_since_epoch().count());
-        });
-    }
+    return new_id(random_id_suffix);
 }
 
 std::string ConversationStore::new_id(const std::function<std::uint32_t()>& next_random) const {
@@ -557,7 +489,7 @@ LoadResult ConversationStore::load(const std::string& id) const {
     if (dir_.empty()) {
         return {std::nullopt, "No se pudo determinar la carpeta de conversaciones."};
     }
-    if (!is_valid_id(id)) {
+    if (!is_stored_id(id)) {
         return {std::nullopt, "Identificador de conversación inválido."};
     }
     try {
@@ -579,7 +511,7 @@ std::optional<std::string> ConversationStore::save(const StoredConversation& con
     if (dir_.empty()) {
         return "no se pudo determinar la carpeta de conversaciones";
     }
-    if (!is_valid_id(conversation.id)) {
+    if (!is_stored_id(conversation.id)) {
         return "identificador de conversación inválido";
     }
     try {
@@ -624,7 +556,7 @@ std::optional<std::string> ConversationStore::remove(const std::string& id) cons
     if (dir_.empty()) {
         return "no se pudo determinar la carpeta de conversaciones";
     }
-    if (!is_valid_id(id)) {
+    if (!is_stored_id(id)) {
         return "identificador de conversación inválido";
     }
     try {

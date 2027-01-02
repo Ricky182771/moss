@@ -68,6 +68,7 @@ add_library(chatbot_core STATIC
     src/config.cpp
     src/sleeper.cpp
     src/sse.cpp
+    src/stored_id.cpp
     src/system_prompt.cpp
     src/curl_transport.cpp
     src/chat_client.cpp
