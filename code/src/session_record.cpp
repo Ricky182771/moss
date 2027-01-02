@@ -22,22 +22,31 @@ std::vector<Message> build_view(const std::vector<Message>& record, const Contex
     view.push_back(record.front());
     if (state.summary) {
         from = std::clamp<std::size_t>(state.summary->from, 1, record.size());
+        // Nunca un Tool sin su llamada: se conserva desde el asistente que lo pidió.
+        while (from > 1 && from < record.size() && record[from].role == Role::Tool) {
+            --from;
+        }
         std::string text = state.summary->text + "\n\n";
-        if (from < record.size() && record[from].role == Role::User) {
-            text += record[from].content;
-            ++from;
-        } else {
-            // A medio turno: lo que sigue es un asistente, y el User de su turno quedó atrás.
+        const bool next = from < record.size() && record[from].role == Role::User;
+        if (!next || record[from - 1].role == Role::Tool) {
+            // A medio turno: el User de ese turno quedó atrás.
             const auto asked =
                 std::find_if(std::make_reverse_iterator(
                                  std::next(record.begin(), static_cast<std::ptrdiff_t>(from))),
                              record.rend(),
                              [](const Message& message) { return message.role == Role::User; });
             if (asked != record.rend()) {
-                text += "The user's request for the turn in progress, verbatim:\n\n" +
-                        asked->content + "\n\n";
+                text += std::string{next ? "The user's previous request, which was interrupted"
+                                         : "The user's request for the turn in progress"} +
+                        ", verbatim:\n\n" + asked->content + "\n\n";
             }
-            text += "[You are in the middle of that turn. Continue from where the summary ends.]";
+            text += next ? "The user's new message:\n\n"
+                         : "[You are in the middle of that turn. Continue from where the summary "
+                           "ends.]";
+        }
+        if (next) {
+            text += record[from].content;
+            ++from;
         }
         view.push_back(Message{Role::User, std::move(text)});
     }

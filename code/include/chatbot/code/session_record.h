@@ -49,6 +49,14 @@ struct ContextState {
     std::set<std::size_t> pruned{}; ///< Mensajes Tool cuyo contenido se quitó.
 };
 
+/// Una vez que se compactó, para la pantalla y para la sesión guardada.
+struct Compaction {
+    std::size_t at = 1;     ///< Cuántos mensajes tenía el registro.
+    ContextSummary summary; ///< El vigente es el de la última.
+    std::size_t before = 0; ///< Porcentaje del contexto antes y después.
+    std::size_t after = 0;
+};
+
 /// Lo que va en lugar de un resultado podado.
 [[nodiscard]] std::string pruned_text(const std::string& content);
 
@@ -56,7 +64,9 @@ struct ContextState {
 /// el System) con User y no tiene dos User seguidos, la vista también; sin resumen ni poda, es
 /// record tal cual. Con resumen, el primer User lleva el bloque y, después, el mensaje del usuario
 /// donde empieza lo que se conserva; si se compactó a medio turno, la petición de ese turno y una
-/// línea para continuar. Crecer el registro no cambia lo anterior de la vista.
+/// línea para continuar. Crecer el registro no cambia lo anterior de la vista, salvo una vez: si el
+/// turno en que se compactó se cancela antes de otra respuesta, el mensaje nuevo entra en ese mismo
+/// User (no puede haber dos seguidos), con la petición interrumpida.
 [[nodiscard]] std::vector<Message> build_view(const std::vector<Message>& record,
                                               const ContextState& state);
 

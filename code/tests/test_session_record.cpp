@@ -69,7 +69,7 @@ public:
 
     std::size_t pick(std::size_t count) { return random_() % count; }
 
-    /// true: el registro se puede mandar así (después de un User o de todos los resultados).
+    /// Un paso más: deja el registro como cuando se manda (tras un User o todos los resultados).
     void grow() {
         if (messages.back().role == Role::System ||
             (messages.back().role == Role::Assistant && messages.back().tool_calls.empty()) ||
@@ -180,6 +180,24 @@ TEST_CASE("vista: lo podado y el resumen dicen lo que falta", "[vista]") {
         CHECK(view[1].content.starts_with("RESUMEN\n\n"));
         CHECK(view[1].content.find("verbatim:\n\narregla esto\n\n") != std::string::npos);
         CHECK(view[1].content.ends_with("Continue from where the summary ends.]"));
+    }
+    SECTION("si ese turno se cancela, el mensaje nuevo lleva también la petición interrumpida") {
+        record.insert(record.begin() + 1, {Message{Role::User, "lo primero"},
+                                           Message{Role::Assistant, "hecho"}});
+        state.summary = ContextSummary{"RESUMEN", record.size()};
+        record.push_back(Message{Role::User, "mejor esto"});
+        view = build_view(record, state);
+        REQUIRE(view.size() == 2);
+        CHECK(view[1].content.find("interrupted, verbatim:\n\narregla esto\n\n") !=
+              std::string::npos);
+        CHECK(view[1].content.ends_with("The user's new message:\n\nmejor esto"));
+        CHECK(view[1].content.find("lo primero") == std::string::npos);
+    }
+    SECTION("un resumen que empieza en un Tool conserva la llamada") {
+        state.summary = ContextSummary{"RESUMEN", 3};
+        view = build_view(record, state);
+        REQUIRE(view.size() == 4);
+        CHECK_FALSE(chatbot::validate_tool_history(view).has_value());
     }
     SECTION("entre turnos va al principio del siguiente mensaje") {
         record.push_back(Message{Role::Assistant, "listo"});
