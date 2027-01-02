@@ -1,5 +1,5 @@
 # moss-rpc: la app por JSON-RPC 2.0 sobre stdin/stdout (PROTOCOL.md), para
-# otras interfaces (la GUI de Flutter). Sin FTXUI ni addons: enlaza
+# otras interfaces (la GUI de Flutter). Sin FTXUI: enlaza
 # chatbot_cli_lib, la misma lógica de la TUI (Session). chatbot_rpc_lib tiene
 # todo menos main.cpp, para probarlo sin procesos.
 find_package(nlohmann_json 3.9 REQUIRED)
@@ -30,8 +30,6 @@ target_compile_definitions(moss-rpc PRIVATE CHATBOT_VERSION="${PROJECT_VERSION}"
 chatbot_set_warnings(moss-rpc)
 chatbot_windows_manifest(moss-rpc)
 chatbot_windows_version(moss-rpc "Moss — servidor RPC")
-# Junto a moss, como en el ZIP: el servicio arranca ese moss y el addon
-# se busca junto a él (rpc/PROTOCOL.md, sección 6.8).
 set_target_properties(moss-rpc PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:moss>)
 
 if(CHATBOT_BUILD_TESTS)

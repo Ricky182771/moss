@@ -8,9 +8,7 @@ namespace chatbot::rpc {
 
 namespace {
 
-// invite_code: el código de invitación del bot (form.fields de addons.telegram.*).
-constexpr std::array<std::string_view, 5> kSecretKeys{"api_key", "token", "model_key",
-                                                      "search_key", "invite_code"};
+constexpr std::array<std::string_view, 1> kSecretKeys{"api_key"};
 
 bool is_secret(const std::string& key) {
     for (const std::string_view secret : kSecretKeys) {

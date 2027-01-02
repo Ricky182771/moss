@@ -99,12 +99,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   };
 
   @override
-  void initState() {
-    super.initState();
-    _state.ask = (question) => askYesNo(context, question: question);
-  }
-
-  @override
   void didUpdateWidget(SettingsScreen old) {
     super.didUpdateWidget(old);
     if (old.page != widget.page) _state.show(widget.page);

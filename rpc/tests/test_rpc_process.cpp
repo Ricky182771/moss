@@ -56,7 +56,7 @@ std::vector<nlohmann::json> messages_of(const std::string& out) {
 }
 
 constexpr const char* kInitialize =
-    R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1,)"
+    R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":2,)"
     R"("client":{"name":"prueba","version":"0"}}})"
     "\n";
 

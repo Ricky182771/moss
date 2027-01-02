@@ -144,10 +144,6 @@ class SettingsState extends ChangeNotifier {
 
   bool get dirty => sections.values.any((s) => s.dirty);
 
-  /// Una pregunta s/n durante Guardar (`-32008`, "¿Reiniciar ahora?"): true
-  /// Sí, false No, null Esc. La pone la pantalla.
-  Future<bool?> Function(String question)? ask;
-
   void show(SettingsPage p) {
     if (page == p) return;
     page = p;

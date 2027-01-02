@@ -18,22 +18,14 @@ Versión del protocolo: **1**.
 | `settings.provider.*`, `models.list`, `settings.system_prompt.*`, `settings.search.*`, `settings.gui.*` | 6.7 | Implementado |
 | `settings.provider.switch`; `key_saved`, `selectable` y `note` en `settings.provider.get`; `commands.run` con `kind` `model` y `model_picker` (`/model`) | 6.5, 6.7 | Implementado |
 | Endpoints personalizados: `kind` en `settings.provider.get`, borrador con `custom:<id>` / `custom:` y `name`, `provider` en la respuesta de `settings.provider.save`, `settings.endpoint.delete`; sin la entrada `custom` | 6.7 | Implementado |
-| `addons.*`, `service.*` (Linux; en Windows `-32006`) | 6.8 | Implementado |
 | Eventos `conversation.entry_added`, `entry_delta`, `entry_updated`, `phase`, `saved`, `closed`; `chat.finished`; `conversations.changed` | 7 | Implementado |
 | Evento `settings.changed` (`provider`, `system_prompt`, `search`, `gui`) | 7 | Implementado |
-| Evento `service.changed`; `settings.changed` con `telegram` | 7 | Implementado |
 | `settings.model_params.*`; `settings.changed` con `model_params` | 6.7, 7 | Implementado |
 | `error_field` en `settings.provider.check` | 6.7 | Implementado |
 | `key_status` en cada elemento de `providers` de `settings.provider.get` | 6.7 | Implementado |
 | `settings.search.check` | 6.7 | Implementado |
-| Las preguntas de `-32008` sin ` (s/n)` | 6.8 | Implementado |
-| `linger_notice` y `linger_command` en `service.status` | 6.8 | Implementado |
-| `time_zones` en `addons.telegram.get` | 6.8 | Implementado |
-| `texts` en `addons.telegram.get`; `remove_questions` en `addons.telegram.invited.*` | 6.8 | Implementado |
 | `help` en `settings.model_params.get`; `check` y `save` aceptan cada número como cadena, y `dirty` en `check` | 6.7 | Implementado |
 | Pensamiento: `reasoning` en `Entry`, evento `conversation.reasoning_delta` | 5, 7 | Implementado |
-| `service.log` (el registro del bot) | 6.8 | Implementado |
-| `errors` en `service.log` (las líneas que la TUI pinta como error) | 6.8 | Implementado |
 | `reasoning_words` en `Entry` y en `conversation.reasoning_delta` | 5, 7 | Implementado |
 | `conversation.rename`, evento `conversation.renamed`, `used_search` en `Summary`, `conversation.export` con `id` | 6.2, 6.3, 7 | Implementado |
 | `CHAT_DEBUG_RPC` | 10 | Implementado |
@@ -54,13 +46,12 @@ Versión del protocolo: **1**.
 │  hilo lector ──► cola ──► hilo principal     │
 │                  ▲        (despachador +     │
 │  RequestRunner ──┤         Session +         │
-│  ModelsLoader ───┤         escritor)         │
-│  ServiceController┘                          │
+│  ModelsLoader ───┘         escritor)         │
 │        chatbot_cli_lib + chatbot::core       │
 └──────────────────────────────────────────────┘
 ```
 
-- **Ubicación:** `rpc/`, con `chatbot_rpc_lib` (todo menos `main.cpp`) y el ejecutable `moss-rpc`, que enlazan `chatbot_cli_lib`. No pueden depender de FTXUI, del dibujo de `cli/` ni de los addons, ni transitivamente (`chatbot_forbid_ui_dependencies`, `chatbot_forbid_addon_dependencies` y la revisión de `#include`).
+- **Ubicación:** `rpc/`, con `chatbot_rpc_lib` (todo menos `main.cpp`) y el ejecutable `moss-rpc`, que enlazan `chatbot_cli_lib`. No pueden depender de FTXUI ni del dibujo de `cli/`, ni transitivamente (`chatbot_forbid_ui_dependencies` y la revisión de `#include`).
 - **Hilos:**
   - **Lector:** lee stdin línea por línea y mete cada línea en la cola del hilo principal. Al llegar EOF mete un evento `Eof`.
   - **Principal:** saca de la cola, despacha, llama a `Session` y escribe todas las respuestas y eventos. Como todo lo que se escribe sale de este hilo, nunca se mezclan dos mensajes en una línea y el orden está garantizado.
@@ -118,11 +109,11 @@ cliente                                  servidor
 ```jsonc
 // →
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{
-  "protocol_version":1,
+  "protocol_version":2,
   "client":{"name":"moss-gui","version":"1.0.0"}}}
 // ←
 {"jsonrpc":"2.0","id":1,"result":{
-  "protocol_version":1,
+  "protocol_version":2,
   "server":{"name":"moss-rpc","version":"1.0.0"},
   "platform":"linux",                 // "linux" | "windows"
   "portable":false,
@@ -133,13 +124,13 @@ cliente                                  servidor
   "ready":false,                      // hay proveedor, key (o servidor local) y modelo
   "problem":"Configura un proveedor para empezar.",    // null si ready
   "warnings":["Las instrucciones del sistema no son texto; se usan las predeterminadas."],
-  "capabilities":{"search":true,"addons":["telegram"],"service":"systemd"}}}  // Windows: [] y null
+  "capabilities":{"search":true}}}
 ```
 
-- Si `protocol_version` no coincide, el servidor responde `-32010 ProtocolMismatch` con `data: {"server": 1}` y el cliente avisa "actualiza la app".
+- Si `protocol_version` no coincide, el servidor responde `-32010 ProtocolMismatch` con `data: {"server": 2}` y el cliente avisa "actualiza la app".
 - `ready: false` es el equivalente de la TUI abriendo F2 con `Configura un proveedor para empezar.` (o, si el proveedor de `config.json` no existe, con su error: `Proveedor desconocido en config.json: <id>. Elige uno en F2.` o `El endpoint <id> no existe. Elige un proveedor en F2.`, que es entonces el `problem`; `Session::setup_problem`). La carga usa `allow_missing_key_and_model = true`, como la TUI.
 - `warnings` son los avisos de arranque que la TUI manda a la línea de estado, por ejemplo un system prompt que no es cadena. Los avisos de tema y símbolos son solo de la TUI y no aparecen aquí.
-- `capabilities` dice qué soporta este servidor y no cambia durante la sesión. `search: true`: `chat.send` acepta `search` (que haya key o no lo dice `app.status.has_search_key`). En Linux, `addons` trae los de `known_addons` (`["telegram"]`) y `service` es `"systemd"` (sección 6.8), aunque el addon no esté instalado; en Windows quedan en `[]` y `null`.
+- `capabilities` dice qué soporta este servidor y no cambia durante la sesión. `search: true`: `chat.send` acepta `search` (que haya key o no lo dice `app.status.has_search_key`).
 - `paths.downloads` es la carpeta de `/guardar` y `/exportar`, con su `moss/` (no se crea al arrancar).
 
 ---
@@ -150,8 +141,7 @@ cliente                                  servidor
 - **Campos:** snake_case.
 - **Textos para el usuario** (`message`, `note`, `problem`): en español, los mismos de la TUI. La GUI los muestra tal cual, sin traducirlos ni armarlos.
 - **Fechas:** ISO 8601 con desfase, como en los archivos (`2026-10-25T18:52:00-06:00`).
-- **Enteros de 64 bits** (IDs de Telegram): como **cadena decimal**. JSON no garantiza enteros de más de 2^53 entre implementaciones.
-- **Secretos** (`api_key`, `token`, `model_key`, `search_key`): solo viajan de la GUI al servidor. El servidor **nunca** los devuelve: regresa el estado enmascarado de `mask_key` (`guardada: …abcd`).
+- **Secretos** (`api_key`): solo viajan de la GUI al servidor. El servidor **nunca** los devuelve: regresa el estado enmascarado de `mask_key` (`guardada: …abcd`).
 - **Parámetros desconocidos:** el servidor los rechaza con `-32602` y la lista de llaves. La GUI y el servidor se distribuyen juntos, así que esto atrapa errores de dedo. **Campos desconocidos en resultados y eventos:** el cliente los ignora, para que agregar campos no rompa nada.
 - **`conversation`:** *handle* que asigna el servidor (`"c1"`, `"c2"`, ...). Una conversación nueva no tiene id guardado hasta su primer par terminado, así que el handle y el `id` del archivo son cosas distintas.
 
@@ -172,9 +162,7 @@ Los códigos estándar de JSON-RPC más los de la aplicación, en el rango que J
 | -32003 | UnknownConversation | El handle no existe o ya se cerró |
 | -32004 | NotConfigured | `chat.send` sin proveedor ni modelo |
 | -32005 | ValidationFailed | No pasa la validación: configuración, texto vacío, número de bloque o nombre de archivo (`data.message` o `data.fields`) |
-| -32006 | Unsupported | No disponible: addons en Windows, sin systemd de usuario o sin `HOME` para la unidad (`data.message`) |
 | -32007 | StorageError | No se pudo leer, escribir o borrar un archivo, o no hay carpeta de descargas (`data.message`) |
-| -32008 | ConfirmationRequired | Hay que preguntarle al usuario: unidad de systemd ajena o llaves de la sección que se descartarían (`data.message`, la pregunta de F2, sin el ` (s/n)` de la TUI) |
 | -32010 | ProtocolMismatch | Versión distinta en `initialize` |
 | -32011 | StartupFailed | El arranque falló (carpeta del modo portable no escribible, `config.json` inválido): `initialize` responde esto con `data.message`, el mismo texto que la TUI imprime al salir |
 
@@ -193,12 +181,11 @@ El texto que la TUI muestra (`[error de autenticación] La key de búsqueda no e
 
 ### Cancelar peticiones largas
 
-Las peticiones **largas** no responden al momento: `models.list`, `addons.check_install`, `addons.telegram.invited.remove` y todas las `service.*`. Puede haber varias pendientes a la vez (por ejemplo, un `models.list` y un `service.status`; también con el mismo id, aunque el cliente no debería repetirlo: `$/cancel` cancela todas las que lo tienen, cada una con su `-32800`), y cada una recibe **exactamente una respuesta**: la suya o `-32800`. La única excepción es `shutdown` (o EOF): las olvida sin responder, como a `chat.send`.
+La única petición **larga**, la que no responde al momento, es `models.list`. Recibe **exactamente una respuesta**: la suya o `-32800`. La excepción es `shutdown` (o EOF): la olvida sin responder, como a `chat.send`.
 
 `$/cancel` es una notificación con el id de la petición: `{"method":"$/cancel","params":{"id":7}}`. Si hay una petición larga pendiente con ese id, responde `-32800` en ese momento y su resultado se descarta; con cualquier otro id no hace nada. `$/cancel` nunca recibe respuesta propia como notificación; si llega con `id`, responde `{}` (después del `-32800`).
 
 - `models.list` cancelado se corta (como el que reemplaza otro `models.list`).
-- **Las de addons no se interrumpen:** `check_install`, `invited.remove` y `service.*` corren en el `ServiceWorker` del addon, una a la vez y en orden, y siguen hasta terminar (cada programa tiene su tope de 5 s; cortar `systemctl` a la mitad es peor). Solo se descarta su respuesta: las que emiten `service.changed` lo emiten igual al terminar, porque el estado pudo cambiar. `shutdown` y EOF sí cortan el programa en curso (SIGTERM, 200 ms, SIGKILL).
 
 Para cancelar una respuesta del modelo se usa `chat.cancel`, porque `chat.send` no es una petición larga.
 
@@ -544,111 +531,9 @@ La GUI necesita guardar sus propias cosas (tema claro u oscuro, ancho de la barr
 - `value` tiene que ser un objeto, de **64 KiB** como máximo medido sobre el JSON compacto, o `null` para borrar la llave. Se guarda compacto, con sus llaves en el orden en que llegaron.
 - Funciona con una respuesta en curso: no toca la sesión del chat.
 - Errores: `-32602` sin `value`; `-32005` si no es objeto ni `null` o pasa de 64 KiB; `-32007` si falla la escritura.
-- **Solo** la llave `"gui"`: no hay un método genérico para escribir secciones, para que nadie se salte las validaciones de `addons` o `appearance`.
+- **Solo** la llave `"gui"`: no hay un método genérico para escribir secciones, para que nadie se salte las validaciones de `appearance`.
 
 `"appearance"` (tema, fondo y símbolos de la terminal) es solo de la TUI y no se expone.
-
-### 6.8 Addons (solo Linux)
-
-Usan `TelegramAddon` (`cli/src/telegram_addon.h`), la misma clase que F2 → Addons: leer, revisar y guardar la sección, los invitados y el servicio, con los mismos textos. **Las preguntas (s/n) se quedan en la GUI:** el servidor dice qué hay que preguntar (`-32008` o `needs_restart`) y la GUI pregunta y vuelve a llamar. No tocan la `Session`: funcionan también con una respuesta del chat en curso (en la TUI, F2 no abre entonces por la interfaz, no por el addon).
-
-En Windows todos responden `-32006 Unsupported` y `capabilities` se queda en `addons: []`, `service: null`. En Linux, `capabilities` trae `addons: ["telegram"]` (los de `known_addons`) y `service: "systemd"`: lo que soporta el servidor, no si el addon está instalado.
-
-Los parámetros `name` y `addon` solo aceptan un nombre de `known_addons` (`"telegram"`); otro da `-32602` con ese campo.
-
-**`addons.list`** `→ {}` `← {addons: [{name, installed, path, problem, config_version_ok}]}`
-- `installed` y `path` salen de buscar el programa junto a `moss` (el de la carpeta de `moss-rpc`) y, fuera del modo portable, en el `PATH` (`find_addon_executable`). No corre nada: `config_version_ok` es `null` hasta que `addons.check_install` (o `service.status`) lo pregunte, y entonces `problem` es el de `addon_install_problem` (`No instalado: …`, `Incompatible: …` o `""`).
-
-**`addons.check_install`** `→ {name}` `← igual que un elemento de la lista` · *larga*
-- Corre `moss-telegram --config-version` (`parse_config_version`): `config_version_ok` ya es `true` o `false`. Un addon incompatible deja la sección en solo lectura.
-
-**`addons.telegram.get`** `→ {}` `←`
-
-```jsonc
-{"form":{"enabled":true, "log_error_details":false,
-         "fields":{"token":"", "model":"...", "model_key":"", "search_key":"",
-                   "allowed_users":"123, 456", "invite_code":"...", "daily_limit":"50",
-                   "concurrent":"2", "idle_minutes":"30", "stale_minutes":"10",
-                   "draft_ms":"700", "time_zone":"America/Mexico_City"},
-         "remove_model_key":false, "remove_search_key":false},
- "secrets":{"token":"guardada: …abcd", "model_key":"sin configurar", "search_key":"..."},  // addon_secret_status
- "labels":{"token":"Token", "model":"Modelo", ...},   // addon_field_label, para que la GUI no los copie
- "time_zones":["Africa/Abidjan", ...],   // available_time_zones: la base con que se valida time_zone
- "texts":{"same_model":"Mismo que la app", ...},   // las notas y los avisos de F2; ver abajo
- "env_note":"",              // addon_env_note: CHAT_* de la terminal que el servicio no ve
- "read_only":false,          // error al leer, sección más nueva o addon incompatible
- "read_only_reason":null,    // el texto de F2, o null
- "discarded":["rara"],       // llaves que guardar descartaría
- "load_error":null}          // config.json o credentials.json no se pudieron leer
-```
-
-`time_zones` sale de la misma base que usa la validación de `time_zone` (`std::chrono::get_tzdb`: zonas y alias, en orden); vacía si esta compilación no tiene base o no se pudo leer. Un desfase fijo como `-06:00` también es válido y no está en la lista: la GUI siempre deja escribir a mano. Para el campo `model` no hay lista aquí: el bot usa el proveedor de la app, así que sale de `models.list` con ese proveedor.
-
-`texts` trae lo que F2 escribe alrededor del formulario y al guardar, para que la GUI no lo copie: `same_model` (el campo Modelo vacío), `own_keys_note`, `log_details_note`, `secret_removed` (el estado de un secreto con Quitar), `restart_question` (la pregunta con `needs_restart`, sin ` (s/n)`), `saved` (el aviso de guardar, que va antes del `message` de `service.apply`), `cancelled_nothing_saved` (Esc en la pregunta de `-32008` de `save`), `cancelled_service_untouched` (Esc en `restart_question`), `foreign_unit_kept` y `cancelled_foreign_untouched` (No y Esc en la de `-32008` de `service.apply`).
-
-Lee los archivos en cada llamada. Los campos de secretos van vacíos (vacío = se conserva lo guardado), igual que en `AddonForm`; los secretos nunca salen, solo su estado enmascarado. Los nombres de `fields` son los de `AddonField` en snake_case. El `form` que reciben `check` y `save` tiene esta misma forma, con todas sus llaves (`-32602` con `form.…` o `form.fields.…` si falta o sobra una).
-
-**`addons.telegram.check`** `→ {form}` `← {field_errors: {campo: mensaje}, form_error, needs_restart}`
-- `field_errors` solo trae los campos con error (`addon_field_error`); `form_error` es el primero, `"<etiqueta>: <error>"` (`addon_form_error`), o `null`. Ningún mensaje repite un secreto.
-
-**`addons.telegram.save`** `→ {form, discard_confirmed?: false}` `← {needs_restart}`
-- Solo lectura → `-32005` con `read_only_reason`. Errores del formulario → `-32005` con `data.message` (`form_error`) y `data.field_errors`.
-- Si guardar descartaría llaves de la sección y `discard_confirmed` no es `true` → `-32008` con la pregunta de F2 (`Se descartarán: …. ¿Guardar?`; el ` (s/n)` lo agrega la TUI, en su línea de estado); la GUI pregunta y repite con `true`.
-- Escribe primero los cambios de `credentials.json` y después `addons.telegram` (si fallan los secretos, la sección no se escribe), como F2. Un error al escribir → `-32007`. Sin cambios no escribe nada (y tampoco pregunta por las llaves descartadas).
-- Si escribió: `{needs_restart}` y después `settings.changed {section: "telegram"}`. `needs_restart` es el criterio de F2: el cambio lo necesita (token o respuestas a la vez), está activado y el servicio está activo **según el último estado que trajo `service.status` o una acción**; por eso la GUI pide `service.status` al abrir la sección, como F2.
-- **No toca el servicio. Paso obligatorio después de `save`:** `service.apply`, como hace F2 al guardar. Con `needs_restart`, la GUI pregunta `texts.restart_question` y manda `restart: true` si contesta que sí. Si no lo llama, el servicio sigue como estaba (F2 lo marca como "no coincide" la próxima vez).
-
-**`addons.telegram.invite_code`** `→ {}` `← {invite_code}` (`generate_invite_code`; no guarda nada: va al campo `invite_code` del formulario). Si el sistema no da números al azar: `-32603` con `data.message`.
-
-**`addons.telegram.invited.list`** `→ {}` `← {users: ["123456789", ...], remove_questions: {"123456789": "¿Quitar 123456789 ahora? No espera a Guardar."}}`
-- `remove_questions` es la pregunta de F2 para quitar a cada uno, sin ` (s/n)`.
-- `invitados.json` dañado o sin `HOME` → `-32007` con el texto de F2.
-
-**`addons.telegram.invited.remove`** `→ {user}` `← {users, remove_questions, message}` · *larga*
-- `user` es una cadena decimal (`-32602` si no es un entero positivo de 64 bits). Quita al momento con `remove_invited` (bajo `flock`) y, si el servicio está activo según el último estado, lo recarga para que el bot deje de dejarlo entrar, como F2. Responde al terminar: `users` es la lista que quedó y `message`, el de F2 (`Se quitó 123.` más el resultado de la recarga). Error del archivo → `-32007`.
-
-#### Servicio de systemd
-
-Todas son *largas* y corren en el `ServiceWorker` de `TelegramAddon` (`systemctl --user`, `loginctl`, `journalctl` con argumentos fijos y su tope de 5 s cada uno), una a la vez y en orden, junto con `check_install` e `invited.remove`.
-
-La unidad que escribe `moss-rpc` es **byte por byte** la de la TUI: su `ExecStart` es **la ruta de `moss`** (la TUI, que hace `exec` del addon), no la de `moss-rpc`. `moss-rpc` usa el `moss` de su misma carpeta (`sibling_chatbot_path`), y busca el addon junto a él. En el árbol de compilación también están juntos (`build/<preset>/cli/`). Si ese archivo no existe (o no se supo la ruta de `moss-rpc`), todas las `service.*` salvo `service.log` responden `-32007` con `El servicio arranca moss, y no está junto a moss-rpc: <ruta>.` Sin `HOME` no hay dónde poner la unidad: `-32006` con `Sin HOME no hay dónde instalar el servicio.`
-
-**`service.status`** `→ {addon}` `←`
-
-```jsonc
-{"systemd":true, "active":"active", "enabled":"enabled", "exit_status":null,
- "unit":"current",              // missing | foreign | current | stale (UnitState)
- "linger":true, "last_error":"",
- "linger_notice":null,          // kNoLinger si linger es false, como F2; si no, null
- "linger_command":null,         // kLingerCommand en el mismo caso: se muestra, nunca se corre
- "summary":"...",              // service_summary
- "problem":"", "mismatch":"",  // service_problem; service_mismatch con Activado guardado
- "journal_command":"..."}      // journal_command
-```
-- Como `[Actualizar estado]`: también corre `--config-version`, así `addons.list` y `read_only` quedan al día.
-
-**`service.apply`** `→ {addon, restart?: false, replace_foreign?: false}` `← {message, ok}`
-- **Sin `enabled`:** aplica lo guardado en `addons.telegram`, como F2 después de guardar (`ServiceControl::apply`): con Activado, escribe la unidad si falta o está vieja, `daemon-reload`, `enable --now` si no corre, y si ya corría `reload`, o `restart` con `restart: true`; sin Activado, `disable --now` si corre o está habilitado.
-- Activado y el addon no está instalado: no toca el servicio y responde `{message, ok: false}` con el problema (`No instalado: …`; F2 lo muestra como `Guardado. …`). No es un error.
-- Unidad ajena y `replace_foreign` no es `true` → `-32008` con `¿Reemplazar el servicio existente?` (`kReplaceForeignUnit`); la GUI pregunta y repite con `true`.
-- Sin systemd de usuario → `-32006` con `No hay systemd de usuario en esta sesión.`
-- `ok: false` si un `systemctl` falló; `message` dice cuál (`No se pudo …`). `message` puede ser `""` si no hubo nada que hacer.
-
-**`service.restart`** · **`service.disable`** · **`service.reload`** `→ {addon}` `← {message, ok}`
-- `restart` con Activado sin guardar → `-32005` con `Activa el addon y guarda para arrancarlo.` (`[Reiniciar]` de F2). `reload` solo recarga si está activo (`message: ""` si no). Sin systemd de usuario → `-32006`.
-
-**`service.log`** `→ {addon, lines?: 200}` `← {lines: ["…"], truncated, notice, errors: [0, …]}`
-- Las últimas `lines` líneas del registro del bot (`ServiceControl::log`: `journalctl --user -u moss-telegram.service -n <lines> -r -o short-iso --no-pager`: de la más nueva a la más vieja, para que si la salida pasa de 1 MiB se pierdan las viejas), volteadas: de la más vieja a la más nueva, como `[Ver registro]` de F2. `lines` va de 1 a 1000; fuera de rango, o si no es entero, `-32602` con `fields: ["lines"]`.
-- Cada línea viene sin controles (`md::sanitize`), con 4 KiB como mucho (sin partir UTF-8), y todas juntas con 1 MiB como mucho (se quitan las más viejas). `truncated` es `true` si se recortó una línea o se quitaron líneas.
-- **Privacidad:** con "Detalle de errores en el registro" (`log_error_details`) apagado en lo guardado, cada línea llega sin lo que va desde ` detalle=` (puede traer texto de los alumnos, como en `last_error`); encendido, completa. El token nunca está en el registro (el bot lo redacta) y las keys tampoco (el núcleo las cambia por `[key oculta]` en los mensajes de error).
-- `errors`: los índices de `lines`, en orden, de las líneas que marca `log_line_is_error` (la misma función con la que F2 las pinta en el color de error: el mensaje de `short-iso` es un error del bot, con nivel `error` o el fatal `moss-telegram: …`). Se calculan sobre las líneas ya recortadas, así que siempre apuntan a `lines`. La GUI no copia la regla. Se agregó sin cambiar `protocol_version`: un cliente que no lo conoce lo ignora.
-- Sin entradas: `{lines: [], truncated: false, notice: "El bot todavía no ha escrito nada en el registro.", errors: []}`; si no, `notice` es `""`.
-- Sin systemd de usuario (o sin `journalctl`) → `-32006`. Si `journalctl` falla → `-32007` con `No se pudo leer el registro: …`. No necesita `moss` junto a `moss-rpc`.
-- `$/cancel` descarta la respuesta sin cortar `journalctl`. **No** emite `service.changed`: no cambia nada.
-
-Todas las `service.*` salvo `service.status` y `service.log`, y `invited.remove`, emiten `service.changed {addon}` al terminar, después de su respuesta, **también si se cancelaron o fallaron** (el estado pudo haber cambiado). `service.status` no lo emite para que una GUI que vuelve a pedir el estado con cada `service.changed` no entre en un ciclo.
-
----
 
 ## 7. Eventos (notificaciones del servidor)
 
@@ -664,8 +549,7 @@ Todas las `service.*` salvo `service.status` y `service.log`, y `invited.remove`
 | `conversation.closed` | `{conversation, reason}` | `replaced` (`new`, `open`), `deleted`, o `shutdown`: siempre en `shutdown` si hay sesión, con o sin respuesta en curso |
 | `chat.finished` | ver abajo | Una vez por cada `chat.send` aceptado, salvo si antes llegó `shutdown` (sección 3) |
 | `conversations.changed` | `{}` | Se guardó, borró, renombró o creó un archivo: la GUI vuelve a pedir la lista |
-| `settings.changed` | `{section}` | Se guardó: `provider` / `system_prompt` / `model_params` / `search` / `gui` / `telegram`. Sale después de la respuesta y antes de los avisos en el historial |
-| `service.changed` | `{addon}` | Terminó `service.apply`, `restart`, `disable`, `reload` o `addons.telegram.invited.remove`, aunque se haya cancelado o haya fallado; después de su respuesta (sección 6.8). `service.status` y `service.log` no lo emiten |
+| `settings.changed` | `{section}` | Se guardó: `provider` / `system_prompt` / `model_params` / `search` / `gui`. Sale después de la respuesta y antes de los avisos en el historial |
 
 ```jsonc
 // chat.finished
@@ -689,8 +573,8 @@ Todas las `service.*` salvo `service.status` y `service.log`, y `invited.remove`
 ## 8. Ejemplo completo
 
 ```jsonc
-→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1,"client":{"name":"moss-gui","version":"1.0.0"}}}
-← {"jsonrpc":"2.0","id":1,"result":{"protocol_version":1,"ready":true,"platform":"linux","conversation":"c1", ...}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":2,"client":{"name":"moss-gui","version":"1.0.0"}}}
+← {"jsonrpc":"2.0","id":1,"result":{"protocol_version":2,"ready":true,"platform":"linux","conversation":"c1", ...}}
 → {"jsonrpc":"2.0","id":2,"method":"conversation.get","params":{"conversation":"c1"}}
 ← {"jsonrpc":"2.0","id":2,"result":{"conversation":"c1","rev":0,"id":null,"title":"","phase":"idle","entries":[]}}
 → {"jsonrpc":"2.0","id":3,"method":"chat.send","params":{"conversation":"c1","text":"hola"}}
@@ -741,9 +625,6 @@ La primera entrada del asistente llega con `entry_added` (la crea el primer delt
 | F2 → Instrucciones del sistema (contador, Restaurar) | `settings.system_prompt.*` |
 | F2 → Búsqueda web | `settings.search.*` |
 | F2 → Colores y Accesibilidad | **No aplica:** la GUI tiene su tema (`settings.gui.*`) |
-| F2 → Addons (formulario, invitados, código) | `addons.*` |
-| Servicio: aplicar, reiniciar, desactivar, reemplazar unidad ajena | `service.*` + `-32008` |
-| F2 → Addons → [Ver registro] | `service.log` |
 | Modo portable | Transparente: el servidor resuelve las rutas (`initialize.paths`) |
 
 **Lo que se queda solo en la TUI:** pegado entre corchetes y su salida de emergencia, `TextArea`, ratón, QuickEdit, símbolos de respaldo, `CHAT_DEBUG_KEYS`, OSC 52 y los programas de portapapeles, y scroll y `HistoryView`. En Flutter todo eso lo resuelve el framework.
@@ -754,14 +635,13 @@ La primera entrada del asistente llega con `entry_added` (la crea el primer delt
 
 - Sin red local: solo stdio (sección 2).
 - Los secretos nunca salen del servidor (sección 4). Las pruebas lo vigilan: ninguna respuesta ni evento contiene la key que se mandó (ver 12).
-- **Registro de depuración:** `CHAT_DEBUG_RPC=/ruta` escribe cada línea que entra y sale, con los valores de `api_key`, `token`, `model_key`, `search_key` e `invite_code` (también dentro de `form.fields` de `addons.telegram.*`) reemplazados por `"•••"` **antes** de escribir, también el que devuelve `addons.telegram.invite_code`. Igual que `CHAT_DEBUG_SSE`, contiene la conversación: solo para diagnosticar. Nunca está activo por defecto.
-- El servidor no ejecuta nada que mande el cliente. `service.*` solo corre `systemctl` y `journalctl` con argumentos fijos, como F2.
+- **Registro de depuración:** `CHAT_DEBUG_RPC=/ruta` escribe cada línea que entra y sale, con los valores de `api_key` reemplazados por `"•••"` **antes** de escribir. Igual que `CHAT_DEBUG_SSE`, contiene la conversación: solo para diagnosticar. Nunca está activo por defecto.
 
 ---
 
 ## 11. Versiones
 
-- `protocol_version` es un entero y empieza en 1.
+- `protocol_version` es un entero; va en 2 (la 2 quitó `addons.*`, `service.*`, `service.changed` y sus capacidades).
 - **Sin cambio de versión:** métodos, eventos o campos opcionales nuevos. El cliente ignora lo que no conoce. Si un cliente necesita saber si algo existe, lo anuncia `capabilities`.
 - **Con cambio de versión:** quitar o renombrar algo, cambiar un tipo o cambiar el significado de un campo.
 - La GUI y `moss-rpc` se distribuyen juntos (mismo ZIP o carpeta), así que en la práctica la versión solo atrapa una instalación mezclada.
@@ -773,7 +653,7 @@ La primera entrada del asistente llega con `entry_added` (la crea el primer delt
 En el repositorio, `chatbot_rpc_tests` (sin red):
 
 1. **Puras:** `LineReader` (tope de 1 MiB, línea partida, `\r\n`, EOF), `diff_entries`, la codificación de `Entry`, `ChatError` y los errores, `check_params` y la redacción de `CHAT_DEBUG_RPC`.
-2. **`Dispatcher`** con la misma `Session` falsa que las pruebas de la TUI (`tests/session_fakes.hpp`) y un reloj falso: secuencias exactas de mensajes (el ejemplo de la sección 8, búsqueda, cancelar en cada fase, `Busy`, 429, `conversation.new`, guardado que falla, deltas agrupados, errores del protocolo), la configuración (`settings.*`, con y sin `CHAT_*` y con una respuesta en curso) y `models.list` con un transporte falso o bloqueante (lista, falla, cancelada, reemplazada, pendiente al `shutdown`); `addons.*` y `service.*` con procesos falsos (`tests/fake_system.hpp`, nunca `systemctl` de verdad): `get`, `check`, `save` (bien, con llaves descartadas, solo lectura, errores de campo), invitados con el servicio activo e inactivo, `status`, `apply` (unidad ajena, sin systemd, addon sin instalar, la unidad igual byte por byte a la de la TUI, sin `moss` junto a `moss-rpc`), `restart`/`disable`/`reload`, `log` (argumentos, detalle según el ajuste, sin entradas, sin systemd, error de `journalctl`, `lines` fuera de rango), `$/cancel` de una de servicio, dos pendientes a la vez y `shutdown` con pendientes; ninguna respuesta ni evento trae la key ni los secretos del bot que se mandaron.
+2. **`Dispatcher`** con la misma `Session` falsa que las pruebas de la TUI (`tests/session_fakes.hpp`) y un reloj falso: secuencias exactas de mensajes (el ejemplo de la sección 8, búsqueda, cancelar en cada fase, `Busy`, 429, `conversation.new`, guardado que falla, deltas agrupados, errores del protocolo), la configuración (`settings.*`, con y sin `CHAT_*` y con una respuesta en curso) y `models.list` con un transporte falso o bloqueante (lista, falla, cancelada, reemplazada, pendiente al `shutdown`); ninguna respuesta ni evento trae la key que se mandó.
 3. **Proceso real** (solo POSIX): `moss-rpc` con pipes y un entorno limpio, sin configuración: `initialize`, `chat.send` → `-32004`, `shutdown`, `exit` → 0; EOF → 0 en menos de 3 s; `exit` sin `shutdown` → 1; toda línea de stdout es JSON-RPC 2.0; sin el aviso de stdin en terminal.
 4. **Windows, en la CI:** `tools/check-rpc-pipes.sh` sobre `moss-rpc.exe` con pipes de MSYS2, en una carpeta portable: el ciclo de vida, ningún `\r` en la salida, entrada con `\r\n`, UTF-8 de ida y vuelta con `settings.gui.*`, EOF y stdout solo del protocolo; y en el ZIP, sin MSYS2 en el `PATH`, con y sin `moss.portable`. También corre a mano en Linux.
 5. Las tres primeras corren también con `asan` y `tsan`.
@@ -783,7 +663,7 @@ Probar a mano, sin GUI:
 ```bash
 cmake --preset dev && cmake --build --preset dev
 printf '%s\n' \
-  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1,"client":{"name":"manual","version":"0"}}}' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":2,"client":{"name":"manual","version":"0"}}}' \
   '{"jsonrpc":"2.0","id":2,"method":"conversations.list","params":{}}' \
   '{"jsonrpc":"2.0","id":3,"method":"shutdown","params":{}}' \
   '{"jsonrpc":"2.0","method":"exit"}' \
@@ -830,7 +710,7 @@ Future<Peer> startServer(String exe) async {
 
   unawaited(peer.listen());
   await peer.sendRequest('initialize', {
-    'protocol_version': 1,
+    'protocol_version': 2,
     'client': {'name': 'moss-gui', 'version': '1.0.0'},
   });
   return peer;

@@ -20,8 +20,6 @@ class Strings {
   static String deleteQuestion(String title) => '¿Borrar «$title»?';
   static const cannotUndo = 'No se puede deshacer.';
   static const cancel = 'Cancelar';
-  static const yes = 'Sí';
-  static const no = 'No';
   static const confirmDelete = 'Borrar';
 
   // Encabezado
