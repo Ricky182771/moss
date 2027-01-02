@@ -5,6 +5,7 @@
 #include "chatbot/code/code_limits.h"
 #include "chatbot/code/permissions.h"
 #include "chatbot/code/project_root.h"
+#include "chatbot/code/sandbox.h"
 #include "chatbot/code/system_prompt.h"
 #include "chatbot/code/tool.h"
 #include "chatbot/code/undo.h"
@@ -42,7 +43,9 @@ enum class TurnEnd {
 /// La respuesta a una llamada que espera aprobación.
 enum class ApprovalDecision {
     Allow,       ///< Aplica el cambio; con un plan, empieza en modo Preguntar.
-    AllowAlways, ///< Lo mismo, y la sesión pasa a Aceptar ediciones.
+    /// Lo mismo, y la sesión pasa a Aceptar ediciones. Con un comando, agrega CommandRequest::rules
+    /// a .moss/settings.local.json y el modo no cambia.
+    AllowAlways,
     Reject,      ///< No se aplica y el turno sigue; con un plan, se sigue planeando.
 };
 
@@ -59,7 +62,17 @@ enum class ApprovalKind {
     Edit,   ///< Cambiar un archivo que existe (change).
     Create, ///< Crear un archivo (change).
     Plan,   ///< El plan de exit_plan_mode (plan).
+    Command, ///< Un comando de bash (command).
     Other,  ///< Una herramienta que no cambia archivos.
+};
+
+/// El comando que pide correr el modelo. Su texto no viene limpio: hay que enseñarlo completo y sin
+/// que nada se esconda.
+struct CommandRequest {
+    std::string command;
+    std::string description; ///< Lo que dice el modelo que hace.
+    std::string warning;     ///< PermissionDecision::warning: por qué hay que leerlo con cuidado.
+    std::vector<std::string> rules; ///< PermissionDecision::offers; vacía: no se ofrece.
 };
 
 /// La pregunta que espera respuesta.
@@ -69,6 +82,7 @@ struct PendingApproval {
     /// Exactamente lo que se va a escribir. Trae las keys sin ocultar (ToolResult::change).
     std::shared_ptr<const PreparedChange> change{};
     std::string plan{}; ///< En Markdown, sin keys. Texto del modelo: md::sanitize al dibujar.
+    std::optional<CommandRequest> command{};
 };
 
 /// Cómo terminó un turno.
@@ -95,6 +109,14 @@ struct CodeObserver {
     std::function<void(const ToolCallInfo& call)> on_tool_ready;
     /// Una llamada recibió su resultado: también rechazada, cancelada o sin ejecutar.
     std::function<void(const ToolCallInfo& call, const ToolResult& result)> on_tool_result;
+    /// Las últimas líneas de la salida del comando en curso, sin keys, y el tiempo que lleva
+    /// ("12 s"): del modelo (bash) o del usuario. Como mucho 10 veces por segundo.
+    std::function<void(const std::vector<std::string>& lines, const std::string& elapsed)>
+        on_command_output;
+    /// Terminó un comando del usuario (run_command).
+    std::function<void(const ToolResult& result)> on_user_command;
+    /// Ya se sabe si los comandos se pueden aislar.
+    std::function<void(const Isolation& isolation)> on_isolation;
     /// Cambió la lista de tareas (todo_write).
     std::function<void(const std::vector<TodoItem>& todos)> on_todos;
     std::function<void(LoopState state)> on_state;
@@ -122,6 +144,10 @@ struct CodeSessionEnvironment {
     bool no_questions = false; ///< set_mode acepta NoQuestions (--sin-preguntar).
     /// false (moss code -p): lo que haya que preguntar se rechaza sin esperar.
     bool interactive = true;
+    /// El aislamiento de los comandos (registry con bash) y la carpeta personal, que tapa en parte.
+    SandboxSettings sandbox{};
+    std::string home{};
+    std::string trust_file{}; ///< Para las reglas que agrega AllowAlways; vacía: no se recuerdan.
 };
 
 class AgentLoop;
@@ -172,6 +198,14 @@ public:
     /// con una pregunta abierta o al pedir NoQuestions sin CodeSessionEnvironment::no_questions.
     [[nodiscard]] PermissionMode mode() const { return env_.mode; }
     [[nodiscard]] bool set_mode(PermissionMode mode);
+
+    /// Corre un comando del usuario ("!git status"): sin preguntar, sin aislar y sin pasar por el
+    /// modelo, que recibe el comando y su salida con el siguiente mensaje. cancel() lo detiene.
+    /// false con un turno en curso o si la sesión no corre comandos.
+    [[nodiscard]] bool run_command(const std::string& command);
+
+    /// Si los comandos se pueden aislar; Checking hasta on_isolation.
+    [[nodiscard]] const Isolation& isolation() const;
 
     /// Las reglas de la sesión. set_permissions las cambia; false si hay un turno en curso.
     [[nodiscard]] const PermissionEngine& permissions() const { return env_.permissions; }

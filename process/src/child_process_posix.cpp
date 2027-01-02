@@ -4,75 +4,26 @@
 
 #include "chatbot/child_process.h"
 
+#include "posix_spawn.h"
+
 #include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <filesystem>
 
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
-#include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
-extern char** environ; // NOLINT: lo exige posix_spawnp.
-
 namespace chatbot::process {
 
 namespace {
-
-using Clock = std::chrono::steady_clock;
-
-/// Descriptor que se cierra solo.
-class Fd {
-public:
-    explicit Fd(int fd = -1) : fd_(fd) {}
-    ~Fd() { reset(); }
-    Fd(const Fd&) = delete;
-    Fd& operator=(const Fd&) = delete;
-    [[nodiscard]] int get() const { return fd_; }
-    [[nodiscard]] bool open() const { return fd_ >= 0; }
-    void reset(int fd = -1) {
-        if (fd_ >= 0) {
-            ::close(fd_);
-        }
-        fd_ = fd;
-    }
-
-private:
-    int fd_;
-};
-
-/// Un pipe con O_CLOEXEC en las dos puntas: el hijo solo hereda la que se
-/// le pasa con dup2.
-bool make_pipe(Fd& read_end, Fd& write_end) {
-    int fds[2] = {-1, -1};
-    if (::pipe2(fds, O_CLOEXEC) != 0) {
-        return false;
-    }
-    read_end.reset(fds[0]);
-    write_end.reset(fds[1]);
-    return true;
-}
-
-bool set_nonblocking(int fd) {
-    const int flags = ::fcntl(fd, F_GETFL);
-    return flags >= 0 && ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
-}
-
-/// Milisegundos que faltan para deadline (0 si ya pasó), como int para poll.
-int remaining_ms(Clock::time_point deadline) {
-    const auto left =
-        std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
-    if (left <= 0) {
-        return 0;
-    }
-    return left > 60000 ? 60000 : static_cast<int>(left);
-}
 
 /// Lee lo que haya en fd sin bloquear; con EOF o error, lo cierra.
 void read_available(Fd& fd, std::string& out) {
@@ -126,55 +77,6 @@ private:
     sigset_t old_set_{};
     bool active_ = false;
 };
-
-/// Acciones de posix_spawn y atributos, destruidos al salir.
-struct SpawnSetup {
-    posix_spawn_file_actions_t actions{};
-    posix_spawnattr_t attributes{};
-    bool have_actions = false;
-    bool have_attributes = false;
-    SpawnSetup() {
-        have_actions = posix_spawn_file_actions_init(&actions) == 0;
-        have_attributes = posix_spawnattr_init(&attributes) == 0;
-    }
-    ~SpawnSetup() {
-        if (have_actions) {
-            posix_spawn_file_actions_destroy(&actions);
-        }
-        if (have_attributes) {
-            posix_spawnattr_destroy(&attributes);
-        }
-    }
-    SpawnSetup(const SpawnSetup&) = delete;
-    SpawnSetup& operator=(const SpawnSetup&) = delete;
-};
-
-/// El entorno del hijo según options (ProcessOptions::env_*): punteros a las cadenas de storage,
-/// con nullptr al final.
-std::vector<char*> child_environment(const ProcessOptions& options,
-                                     std::vector<std::string>& storage) {
-    for (char** entry = environ; *entry != nullptr; ++entry) {
-        const std::string_view text{*entry};
-        const std::string name{text.substr(0, text.find('='))};
-        const bool removed =
-            options.env_set.contains(name) ||
-            std::any_of(options.env_remove_prefixes.begin(), options.env_remove_prefixes.end(),
-                        [&name](const std::string& prefix) { return name.starts_with(prefix); });
-        if (!removed) {
-            storage.emplace_back(text);
-        }
-    }
-    for (const auto& [name, value] : options.env_set) {
-        storage.push_back(name + "=" + value);
-    }
-    std::vector<char*> pointers;
-    pointers.reserve(storage.size() + 1);
-    for (std::string& variable : storage) {
-        pointers.push_back(variable.data());
-    }
-    pointers.push_back(nullptr);
-    return pointers;
-}
 
 /// Gracia entre SIGTERM y SIGKILL al cancelar.
 constexpr std::chrono::milliseconds kTerminateGrace{200};
@@ -261,16 +163,11 @@ ProcessResult run_process(const std::vector<std::string>& argv, const ProcessOpt
         return result;
     }
     std::vector<std::string> args = argv;
-    std::vector<char*> c_args;
-    c_args.reserve(args.size() + 1);
-    for (std::string& arg : args) {
-        c_args.push_back(arg.data());
-    }
-    c_args.push_back(nullptr);
+    const std::vector<char*> c_args = c_pointers(args);
     std::vector<std::string> env_storage;
     std::vector<char*> c_env;
     if (!options.env_remove_prefixes.empty() || !options.env_set.empty()) {
-        c_env = child_environment(options, env_storage);
+        c_env = child_environment(options.env_remove_prefixes, options.env_set, env_storage);
     }
     pid_t pid = -1;
     const int spawned = posix_spawnp(&pid, c_args.front(), &setup.actions, &setup.attributes,
@@ -384,17 +281,27 @@ bool is_executable_file(const std::string& path) {
 
 std::string exec_program(const std::string& path, const std::vector<std::string>& argv) {
     std::vector<std::string> args = argv;
-    std::vector<char*> c_args;
-    c_args.reserve(args.size() + 1);
-    for (std::string& arg : args) {
-        c_args.push_back(arg.data());
-    }
-    c_args.push_back(nullptr);
+    const std::vector<char*> c_args = c_pointers(args);
     ::execv(path.c_str(), c_args.data());
     return std::strerror(errno);
 }
 
+namespace {
+
+bool is_in_folder(const std::string& path, const std::string& folder) {
+    std::error_code error;
+    const std::string real = std::filesystem::canonical(path, error).string();
+    return error || real == folder || real.starts_with(folder + "/");
+}
+
+} // namespace
+
 std::optional<std::string> find_in_path(std::string_view program) {
+    return find_in_path_outside(program, {});
+}
+
+std::optional<std::string> find_in_path_outside(std::string_view program,
+                                                const std::string& avoid) {
     const char* path = std::getenv("PATH");
     if (path == nullptr || program.empty() || program.find('/') != std::string_view::npos) {
         return std::nullopt;
@@ -406,7 +313,9 @@ std::optional<std::string> find_in_path(std::string_view program) {
         // Una carpeta vacía o relativa ("." o "bin") depende de la carpeta actual: no se usa.
         if (dir.starts_with('/')) {
             std::string candidate = std::string{dir} + "/" + std::string{program};
-            if (is_executable_file(candidate)) {
+            if (is_executable_file(candidate) &&
+                (avoid.empty() ||
+                 (!is_in_folder(std::string{dir}, avoid) && !is_in_folder(candidate, avoid)))) {
                 return candidate;
             }
         }

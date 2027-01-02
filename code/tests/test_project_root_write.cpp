@@ -201,7 +201,7 @@ TEST_CASE("write_file: .git y .moss están protegidos en cualquier nivel", "[pro
     for (const char* request :
          {".git/config", ".git/hooks/pre-commit", ".git", "src/../.git/config", "sub/.git",
           "sub/.git/x", ".moss/settings.json", "src/.moss/settings.local.json", ".moss",
-          ".GIT/config", ".Moss/settings.json"}) {
+          ".GIT/config", ".Moss/settings.json", "HEAD", "sub/head"}) {
         INFO(request);
         const fs::path path = resolved(root, request);
         const std::optional<PathError> denied = root.check_writable(path);

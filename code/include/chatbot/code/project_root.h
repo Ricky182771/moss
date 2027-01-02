@@ -173,10 +173,16 @@ public:
                                          std::string_view bytes,
                                          const std::optional<std::string_view>& expected) const;
 
-    /// Escribe .moss/settings.local.json, la única excepción a lo protegido: lo hace Moss cuando el
-    /// usuario quita una regla, nunca por una llamada del modelo. Como write_file.
-    [[nodiscard]] WriteResult write_local_settings(std::string_view bytes,
-                                                   std::string_view expected) const;
+    /// Escribe .moss/settings.local.json, que con exclude_local_settings es la única excepción a lo
+    /// protegido: lo hace Moss cuando el usuario quita o agrega una regla, nunca por una llamada del
+    /// modelo. Como write_file; con nullopt crea el archivo y .moss.
+    [[nodiscard]] WriteResult
+    write_local_settings(std::string_view bytes,
+                         const std::optional<std::string_view>& expected) const;
+
+    /// Agrega .moss/settings.local.json a .git/info/exclude, para que no acabe en un commit. No hace
+    /// nada si ya está, si .git no es una carpeta o si no se puede.
+    void exclude_local_settings() const;
 
     /// Borra un archivo normal ya resuelto si todavía tiene los bytes expected, con las
     /// comprobaciones de write_file.
@@ -193,6 +199,9 @@ public:
     /// también la que no existía al abrir o a la que ahora lleva un enlace en su ruta. Lo que solo
     /// coincide por identidad (un montaje bind) no sale: resolve() sigue siendo la barrera.
     [[nodiscard]] std::vector<std::string> blocked_within() const;
+
+    /// Las carpetas bloqueadas, canónicas al abrir: el aislamiento las tapa.
+    [[nodiscard]] std::vector<std::filesystem::path> blocked() const;
 
     /// Para mostrar (al modelo y en pantalla): target (canónica) relativa a la raíz y con "/", "."
     /// para la raíz misma; fuera de la raíz, la ruta completa. UTF-8 válido (U+FFFD en lo que no

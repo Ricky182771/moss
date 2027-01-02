@@ -1,9 +1,9 @@
 // Generado por CMake (code/CMakeLists.txt) a partir de code/src/system_prompt.md: no editar.
-#include "chatbot/code/system_prompt.h"
+#include "system_prompt_text.h"
 
 namespace chatbot::code {
 
-std::string_view fixed_system_prompt() {
+std::string_view system_prompt_source() {
     return R"moss_prompt(@CHATBOT_CODE_SYSTEM_PROMPT@)moss_prompt";
 }
 

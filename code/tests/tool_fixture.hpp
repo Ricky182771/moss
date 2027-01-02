@@ -27,7 +27,8 @@ inline std::vector<std::string> git_argv(const std::string& git,
                                          const chatbot::code::ProjectRoot& root,
                                          const std::vector<std::string>& args) {
     std::vector<std::string> argv{git, "--no-optional-locks", "-c", "core.fsmonitor=",
-                                  "-c", "core.hooksPath=/dev/null", "-C",
+                                  "-c", "core.hooksPath=/dev/null",
+                                  "-c", "safe.bareRepository=explicit", "-C",
                                   project_root_test::utf8(root.path())};
     argv.insert(argv.end(), args.begin(), args.end());
     return argv;

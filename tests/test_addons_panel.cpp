@@ -850,7 +850,9 @@ TEST_CASE("addons: [Ver registro] abre el registro abajo y Esc lo cierra",
     h.system.clear();
     REQUIRE(h.click("[ Actualizar ]"));
     REQUIRE(h.queue.run_until([&] { return h.system.called(kJournal); }));
-    REQUIRE(h.wait_for_text("fin-de-linea"));
+    // El texto de antes sigue a la vista, y mientras carga no se puede volver a pedir.
+    REQUIRE(h.queue.run_until([&] { return !h.shows("Leyendo el registro…"); }));
+    CHECK(h.shows("fin-de-linea"));
     REQUIRE(h.key(ftxui::Event::Home));
     CHECK(find(h.draw(), "linea-000").x >= 0);
     REQUIRE(h.key(ftxui::Event::End));

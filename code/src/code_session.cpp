@@ -56,6 +56,14 @@ bool CodeSession::set_permissions(PermissionEngine permissions) {
     return true;
 }
 
+bool CodeSession::run_command(const std::string& command) {
+    return loop_->run_command(command);
+}
+
+const Isolation& CodeSession::isolation() const {
+    return loop_->isolation();
+}
+
 std::optional<UndoReport> CodeSession::undo() {
     return loop_->undo();
 }

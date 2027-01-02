@@ -383,6 +383,11 @@ std::optional<PathError> ProjectRoot::check_writable(const fs::path& resolved) c
                               " is never written, in any mode): " +
                               shown_path(display(resolved)));
     };
+    // Con objects y refs al lado, un HEAD vuelve repositorio a cualquier carpeta, y su config le
+    // dice a git qué ejecutar.
+    if (same_component(resolved.filename(), from_utf8("HEAD"), true)) {
+        return protected_path("HEAD");
+    }
     // La ruta completa: abrir moss code dentro de un .git no lo hace escribible.
     for (const fs::path& part : resolved) {
         for (const std::string_view name : kProtectedNames) {
@@ -543,14 +548,47 @@ WriteResult ProjectRoot::write_file(const fs::path& resolved, std::string_view b
     return replace_or_create(resolved, bytes, expected, shown, WriteTarget::Project);
 }
 
-WriteResult ProjectRoot::write_local_settings(std::string_view bytes,
-                                              std::string_view expected) const {
+WriteResult
+ProjectRoot::write_local_settings(std::string_view bytes,
+                                  const std::optional<std::string_view>& expected) const {
     const fs::path target = root_ / ".moss" / "settings.local.json";
     const std::string shown = display(target);
     if (std::optional<PathError> problem = verify(target, shown)) {
         return *std::move(problem);
     }
     return replace_or_create(target, bytes, expected, shown, WriteTarget::Settings);
+}
+
+void ProjectRoot::exclude_local_settings() const {
+    constexpr std::string_view kLine = ".moss/settings.local.json";
+    constexpr std::size_t kMaxExcludeBytes = 1024 * 1024;
+    const fs::path target = root_ / ".git" / "info" / "exclude";
+    std::error_code error;
+    if (!fs::is_directory(fs::symlink_status(root_ / ".git", error))) {
+        return; // Sin repo, o un worktree: su exclude está en otra carpeta.
+    }
+    const bool creates = fs::symlink_status(target, error).type() == fs::file_type::not_found;
+    std::string before;
+    if (!creates) {
+        ReadResult read = read_file(target, kMaxExcludeBytes);
+        auto* content = std::get_if<FileContent>(&read);
+        if (content == nullptr || content->truncated) {
+            return;
+        }
+        before = std::move(content->bytes);
+    }
+    if (("\n" + before + "\n").find("\n" + std::string{kLine} + "\n") != std::string::npos) {
+        return;
+    }
+    std::string after = before;
+    after += before.empty() || before.ends_with('\n') ? "" : "\n";
+    after += std::string{kLine} + "\n";
+    const std::string shown = display(target);
+    if (!verify(target, shown)) {
+        (void)replace_or_create(target, after,
+                                creates ? std::nullopt : std::optional<std::string_view>{before},
+                                shown, WriteTarget::Settings);
+    }
 }
 
 std::optional<PathError> ProjectRoot::remove_file(const fs::path& resolved,
@@ -564,6 +602,14 @@ std::optional<PathError> ProjectRoot::remove_file(const fs::path& resolved,
 
 bool ProjectRoot::remove_empty_folder(const fs::path& resolved) const {
     return resolved != root_ && !verify_write(resolved, {}) && remove_folder(resolved);
+}
+
+std::vector<fs::path> ProjectRoot::blocked() const {
+    std::vector<fs::path> paths;
+    for (const BlockedDir& dir : blocked_) {
+        paths.push_back(dir.path);
+    }
+    return paths;
 }
 
 std::vector<std::string> ProjectRoot::blocked_within() const {

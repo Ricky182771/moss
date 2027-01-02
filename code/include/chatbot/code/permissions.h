@@ -38,19 +38,25 @@ struct PermissionFacts {
     bool allowed = false;      ///< Una regla allow en la que el usuario confía la cubre.
     bool rules_broken = false; ///< PermissionSettings::broken.
     bool interactive = true;   ///< Hay alguien a quien preguntarle.
+    // Solo bash:
+    bool always_asks = false; ///< Está en la lista que siempre pregunta (D15).
+    bool isolated = false;    ///< Correría aislado (sandbox.h) si nadie lo aprueba.
+    bool understood = false;  ///< Moss entendió el comando completo.
 };
 
 /// El orden de decisión; gana el primero que aplique:
 /// 1. ruta que no se puede usar: no; 2. regla deny: no; 3. modo Plan y cambia algo: no;
-/// 4. read, glob, grep y todo_write: sí; 5. exit_plan_mode: pregunta;
-/// 6. Aceptar ediciones o Sin preguntar, con edit o write: sí; 7. regla allow confiada: sí;
-/// 8. lo demás: pregunta. Sin nadie a quien preguntarle, lo que pregunta se niega. Con las reglas
-/// rotas, 6 y 7 no aplican: una regla deny que no se entiende no puede acabar permitiendo.
+/// 4. read, glob, grep y todo_write: sí; 5. exit_plan_mode, y bash en la lista que siempre
+/// pregunta: pregunta; 6. Aceptar ediciones o Sin preguntar, con edit o write: sí; 7. regla allow
+/// confiada: sí; 8. bash en Sin preguntar, si va aislado o se entendió completo: sí; 9. lo demás:
+/// pregunta. Sin nadie a quien preguntarle, lo que pregunta se niega. Con las reglas rotas, 6, 7 y
+/// 8 no aplican: una regla deny que no se entiende no puede acabar permitiendo.
 [[nodiscard]] Permission decide_permission(const PermissionFacts& facts);
 
 enum class RuleSource {
     Project, ///< .moss/settings.json
     Local,   ///< .moss/settings.local.json
+    Session, ///< Solo esta sesión: no se pudo guardar.
 };
 
 /// Una regla que se entendió.
@@ -82,14 +88,20 @@ struct PermissionSettings {
 
 /// Lee .moss/settings.json y .moss/settings.local.json con ProjectRoot::read_file (hasta 256 KiB).
 /// Que falten no es un error. {"permissions": {"allow": [...], "deny": [...]}}, con reglas
-/// herramienta o herramienta(patrón): read, edit (también write) y bash (se valida, pero no hace
-/// nada hasta C4). El patrón es un glob relativo a la raíz; sin '/', el nombre a cualquier nivel.
+/// herramienta o herramienta(patrón): read, edit (también write) y bash. El patrón es un glob
+/// relativo a la raíz; sin '/', el nombre a cualquier nivel. El de bash es un comando,
+/// "git status", o sus primeras palabras, "git status:*".
 [[nodiscard]] PermissionSettings load_permission_settings(const ProjectRoot& root);
 
 /// Quita rule (de RuleSource::Local) de .moss/settings.local.json, conservando lo demás del
 /// archivo. Error en español, o nullopt.
 [[nodiscard]] std::optional<std::string> remove_local_rule(const ProjectRoot& root,
                                                            const PermissionRule& rule);
+
+/// Agrega rules ("bash(npm test:*)") a las allow de .moss/settings.local.json, que crea si no
+/// existe: entonces lo anota en .git/info/exclude, si puede. Error en español, o nullopt.
+[[nodiscard]] std::optional<std::string>
+add_local_rules(const ProjectRoot& root, const std::vector<std::string>& rules);
 
 /// true si el usuario ya aceptó justo estas reglas (trust_rules) para root. trust_file es
 /// <datos de Moss>/code/trust.json, en UTF-8; lo calcula quien llama.
@@ -108,6 +120,14 @@ struct PermissionDecision {
     Permission permission = Permission::Ask;
     std::string message{};
     std::string display{};
+    // Solo bash:
+    bool by_rule = false; ///< Allow por una regla allow, no por el modo.
+    /// Ask: por qué pregunta siempre, o que no se entendió. En español; vacía si no hay nada que
+    /// decir.
+    std::string warning{};
+    /// Ask: las reglas ("bash(npm test:*)") que lo permitirían la próxima vez; vacía si no se
+    /// puede ofrecer.
+    std::vector<std::string> offers{};
 };
 
 /// Decide el permiso de cada llamada con las reglas de la sesión. Inmutable y barata de copiar; la
@@ -124,23 +144,41 @@ public:
     explicit PermissionEngine(Rule rule);
 
     /// name y arguments tal como los mandó el modelo. prepared: la ruta que se va a escribir, si el
-    /// cambio ya se preparó; si no, la que resuelve root de arguments.
+    /// cambio ya se preparó; si no, la que resuelve root de arguments. isolated: un comando que
+    /// nadie aprueba correría aislado.
     [[nodiscard]] PermissionDecision decide(const ProjectRoot& root, PermissionMode mode,
                                             bool interactive, std::string_view name,
                                             std::string_view arguments,
-                                            const std::filesystem::path* prepared = nullptr) const;
+                                            const std::filesystem::path* prepared = nullptr,
+                                            bool isolated = false) const;
+
+    /// Otra igual que además permite rules, que el usuario acaba de aceptar: valen aunque las allow
+    /// de los archivos no estén aceptadas.
+    [[nodiscard]] PermissionEngine with_rules(const std::vector<std::string>& rules,
+                                              RuleSource source) const;
 
     /// true si una regla deny prohíbe leer path (ya resuelta): también la aplica grep.
     [[nodiscard]] bool read_denied(const ProjectRoot& root,
                                    const std::filesystem::path& path) const;
 
+    /// Lo que va entre paréntesis en las deny de read, y a dónde llevan las que nombran un enlace:
+    /// el aislamiento tapa las que no traen comodines.
+    [[nodiscard]] std::vector<std::string> denied_reads() const;
+
     [[nodiscard]] const PermissionSettings& settings() const { return settings_; }
     [[nodiscard]] bool trusted() const { return trusted_; }
+    /// true si la regla allow rule vale: todas están aceptadas, o esta lo fue en la sesión.
+    [[nodiscard]] bool accepts(const PermissionRule& rule) const;
 
 private:
     struct Compiled;
 
+    PermissionEngine(PermissionSettings settings, bool trusted, std::vector<std::string> accepted);
+    [[nodiscard]] PermissionDecision decide_command(const ProjectRoot& root, PermissionFacts facts,
+                                                    std::string_view arguments) const;
+
     PermissionSettings settings_;
+    std::vector<std::string> accepted_; ///< Las de with_rules.
     bool trusted_ = false;
     Rule rule_;
     std::shared_ptr<const Compiled> compiled_;

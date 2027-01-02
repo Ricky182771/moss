@@ -20,7 +20,8 @@ DIR="${MOSS_REMOTE_DIR:-/workspaces/moss}"
 ROOT="$(git rev-parse --show-toplevel)"
 HOST=moss-codespace
 # Codespaces le pone a /tmp una ACL por defecto que gana a la umask de las pruebas.
-TEST_ENV="export TMPDIR=/var/tmp"
+# sync: con los binarios de asan a medio escribir, un fsync de las pruebas tardó hasta 23 s.
+TEST_ENV="sync && export TMPDIR=/var/tmp"
 STATE="${XDG_CACHE_HOME:-$HOME/.cache}/moss-remote"
 mkdir -p "$STATE"
 chmod 700 "$STATE"
@@ -44,13 +45,14 @@ connect() {
          -o "ControlPath=$STATE/%C" -o ControlPersist=120 -o ServerAliveInterval=30)
 }
 
-remote() { "${SSH[@]}" "$HOST" "cd $(printf %q "$DIR") && $1" < /dev/null; }
+# 9>&-: la conexión que ssh deja abierta no se queda con el candado.
+remote() { "${SSH[@]}" "$HOST" "cd $(printf %q "$DIR") && $1" < /dev/null 9>&-; }
 
 sync_tree() {
     # Por contenido y sin conservar fechas: un archivo que cambió pero trae fecha vieja (otra rama,
     # otro árbol) no haría que Ninja recompilara.
     rsync -rlp --checksum --delete --exclude=/.git --exclude='/build*/' --filter=':- .gitignore' \
-        -e "$(printf '%q ' "${SSH[@]}")" "$ROOT/" "$HOST:$DIR/"
+        -e "$(printf '%q ' "${SSH[@]}")" "$ROOT/" "$HOST:$DIR/" 9>&-
 }
 
 flags() {
@@ -86,9 +88,10 @@ commits() {
     for sha in $(git rev-list --reverse "$base..HEAD"); do
         echo "== $(git log -1 --format='%h %s' "$sha")"
         # El commit tiene que estar en el remoto (push antes).
-        remote "git worktree add -qf --detach /var/tmp/moss-commits $sha 2>/dev/null \
-                || git -C /var/tmp/moss-commits checkout -q --detach $sha; \
-                cd /var/tmp/moss-commits && test \"\$(git rev-parse HEAD)\" = $sha \
+        # Fuera de /tmp y /var/tmp: un comando aislado los ve vacíos, y las pruebas de bwrap fallarían.
+        remote "git worktree add -qf --detach /workspaces/moss-commits $sha 2>/dev/null \
+                || git -C /workspaces/moss-commits checkout -q --detach $sha; \
+                cd /workspaces/moss-commits && test \"\$(git rev-parse HEAD)\" = $sha \
                 && cmake --preset dev > /dev/null && cmake --build --preset dev -j\$(nproc) \
                 && $TEST_ENV && ctest --preset dev -j2" || die "no pasa: $sha"
     done

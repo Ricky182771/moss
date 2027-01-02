@@ -38,6 +38,8 @@ jobs:
     env:
       CC: ${{ matrix.compiler == 'clang' && 'clang' || 'gcc' }}
       CXX: ${{ matrix.compiler == 'clang' && 'clang++' || 'g++' }}
+      # Aquí las pruebas de aislamiento no se pueden saltar.
+      CHATBOT_REQUIRE_BWRAP: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -48,13 +50,18 @@ jobs:
       # diario del addon de Telegram, que en Linux se compila por defecto.
       # ripgrep: opcional para Moss (grep usa rg si está en el PATH); aquí va
       # para que las pruebas de grep corran sus dos implementaciones.
+      # bubblewrap: opcional también; aísla los comandos de Moss Code.
       # Si cambia esta lista, cambia también .devcontainer/setup.sh.
       - name: Instalar dependencias
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build g++ clang libcurl4-openssl-dev nlohmann-json3-dev catch2 tzdata \
-            ripgrep
+            ripgrep bubblewrap
+
+      # Ubuntu 24.04 no deja crear espacios de usuario a un programa sin perfil de AppArmor.
+      - name: Dejar que bwrap aísle
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       # Con vm.mmap_rnd_bits=32 (kernels recientes), TSan falla con
       # "FATAL: ThreadSanitizer: unexpected memory mapping".
@@ -74,6 +81,10 @@ jobs:
             export CHATBOT_STRICT_PERF=1
           fi
           ctest --preset ${{ matrix.preset }} --output-on-failure
+
+      # Las pruebas de aislamiento, a la vista: cuántas corrieron y que ninguna se saltó.
+      - name: Aislamiento con bwrap
+        run: ./build/${{ matrix.preset }}/code/tests/chatbot_code_tests "[bwrap]"
 
       # La sonda de tool calling (moss-tools-probe) contra tools/fake-llm.py:
       # los cuatro escenarios en "bien", el pensamiento de regreso exigido y el

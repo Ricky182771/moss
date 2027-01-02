@@ -42,6 +42,10 @@ add_library(chatbot_code STATIC
     src/exit_plan_tool.cpp
     src/permissions.cpp
     src/permission_settings.cpp
+    src/shell_command.cpp
+    src/bash_tool.cpp
+    src/command_runner.cpp
+    src/sandbox.cpp
     src/undo.cpp
     src/output_cap.cpp
     src/project_root.cpp
@@ -55,7 +59,9 @@ add_library(chatbot_code STATIC
 add_library(chatbot::code ALIAS chatbot_code)
 target_compile_features(chatbot_code PUBLIC cxx_std_20)
 target_include_directories(chatbot_code PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    # El .cpp generado incluye system_prompt_text.h.
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(chatbot_code
     # process es pública: tool.h expone ProcessLauncher (la forma de run_process).
     PUBLIC chatbot::core chatbot::process

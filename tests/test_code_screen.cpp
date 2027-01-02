@@ -453,7 +453,10 @@ struct QuestionHarness : ScreenHarness {
         wait_question();
     }
     void wait_end(std::size_t turns = 1) {
-        REQUIRE(code.queue.run_until([&] { return code.finished.size() == turns; }));
+        // Guardar un cambio hace fsync, y con el disco ocupado tarda segundos. El tope solo dice que
+        // no se colgó.
+        REQUIRE(code.queue.run_until([&] { return code.finished.size() == turns; },
+                                     std::chrono::seconds{30}));
     }
     /// Lo que recibió el modelo como resultado de la última llamada.
     [[nodiscard]] std::string last_result() const {
@@ -719,4 +722,39 @@ TEST_CASE("sin preguntar: el modo va en color de error y entra al ciclo",
     }
     CHECK(seen == std::vector<std::string>{"Preguntar", "Aceptar ediciones", "Plan",
                                            "Sin preguntar"});
+}
+
+TEST_CASE("comando: la pregunta lo enseña completo, en 80 y en 40 columnas",
+          "[code_screen][pregunta][bash]") {
+    if (!chatbot::code::commands_available()) {
+        SKIP("aquí no hay comandos");
+    }
+    std::string command = "echo 1 \xE2\x80\xAE";
+    for (int i = 2; i <= 30; ++i) {
+        command += "\necho " + std::to_string(i);
+    }
+    command += " $(date)";
+    QuestionHarness h;
+    h.width = GENERATE(80, 40);
+    h.height = 60;
+    h.script({calls({{"bash", nlohmann::json{{"command", command},
+                                             {"description", "Cuenta"}}.dump()}}),
+              answer("Bien.")});
+    h.open();
+    h.ask("corre");
+    const std::vector<std::string> rows = h.draw();
+    CHECK(shows(rows, "● Ejecutar"));
+    CHECK(shows(rows, "⎿ Cuenta"));
+    CHECK(shows(rows, " 1   echo 1 \\u202E"));
+    for (int i = 2; i <= 30; ++i) {
+        CHECK(shows(rows, std::to_string(i) + "   echo " + std::to_string(i)));
+    }
+    CHECK(shows(rows, "echo 30 $(date)"));
+    CHECK(shows(rows, "no puede analizar"));
+    CHECK(shows(rows, "¿Ejecutar este comando?"));
+    CHECK_FALSE(shows(rows, "[t]"));
+    (void)h.key("t");
+    CHECK(h.code.mode->question().has_value());
+    (void)h.event(ftxui::Event::Escape);
+    h.wait_end();
 }

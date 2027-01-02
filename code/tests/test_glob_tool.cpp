@@ -6,6 +6,8 @@
 #include "chatbot/child_process.h"
 #include "chatbot/platform.h"
 
+#include "env_guard.hpp"
+
 #include "tool_internal.h"
 #include "tool_schema.h"
 
@@ -155,11 +157,34 @@ TEST_CASE("glob cae al recorrido si git falla, no está o llega al tope", "[glob
 }
 
 TEST_CASE("find_program solo da rutas absolutas", "[glob]") {
-    if (const std::optional<std::string> git = chatbot::code::find_program("git")) {
+    if (const std::optional<std::string> git = chatbot::code::find_program("git", {})) {
         CHECK(git->starts_with('/'));
     }
-    CHECK_FALSE(chatbot::code::find_program("no-existe-este-programa-moss").has_value());
+    CHECK_FALSE(chatbot::code::find_program("no-existe-este-programa-moss", {}).has_value());
 }
+
+#ifndef _WIN32
+TEST_CASE("find_program no usa los programas del proyecto", "[glob]") {
+    const ToolFixture fixture;
+    const fs::path root = fixture.context.root.path();
+    const chatbot_test::ScopedTempDir outside;
+    for (const fs::path& folder : {root / ".venv" / "bin", outside.path()}) {
+        fs::create_directories(folder);
+        project_root_test::write_file(folder / "moss-falso", "#!/bin/sh\n");
+        fs::permissions(folder / "moss-falso", fs::perms::owner_all);
+    }
+    // Por su carpeta, y por un enlace de afuera que lleva adentro.
+    const fs::path linked = outside.path() / "enlace";
+    fs::create_directory_symlink(root / ".venv" / "bin", linked);
+    const std::string folders = (root / ".venv" / "bin").string() + ":" + linked.string() + ":" +
+                                outside.path().string();
+    const chatbot_test::EnvGuard path{"PATH", folders.c_str()};
+    CHECK(chatbot::code::find_program("moss-falso", root) ==
+          (outside.path() / "moss-falso").string());
+    CHECK(chatbot::code::find_program("moss-falso", {}) ==
+          (root / ".venv" / "bin" / "moss-falso").string());
+}
+#endif
 
 TEST_CASE("glob: el recorrido salta .git, node_modules, build* y la carpeta de Moss", "[glob]") {
     ToolFixture fixture;

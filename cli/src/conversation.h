@@ -76,6 +76,10 @@ struct ToolLine {
     std::shared_ptr<const std::vector<DiffRow>> diff;
     bool asking = false; ///< Esperando la respuesta: el cambio se ve completo.
     bool tasks = false;  ///< Un todo_write: los seguidos se juntan en una entrada.
+    /// Un comando: mientras pregunta, diff trae sus líneas completas y result lo que el modelo dice
+    /// que hace, atenuado; mientras corre, result es el tiempo que lleva.
+    bool command = false;
+    std::vector<std::string> preview{}; ///< Sus últimas líneas, mientras corre o si falló.
 };
 
 /// Cómo quiere ver el usuario el pensamiento de una respuesta (solo en la

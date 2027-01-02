@@ -132,7 +132,7 @@ std::string summarize_read(const json& arguments) {
         const std::int64_t limit = arguments.value("limit", kDefaultLimit);
         const bool unbounded = limit - 1 > std::numeric_limits<std::int64_t>::max() - first;
         summary += " (" + std::to_string(first) + "–" +
-                   (unbounded ? std::string{"…"} : std::to_string(first + limit - 1)) + ")";
+                   (unbounded ? std::string{"…"} : std::to_string(first + (limit - 1))) + ")";
     }
     return summary;
 }

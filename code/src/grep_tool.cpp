@@ -766,7 +766,8 @@ std::shared_ptr<const Tool> make_grep_tool() {
     return std::make_shared<const Tool>(Tool{
         "grep", std::string{kDescription}, json::parse(kSchema), "Buscar", summarize_grep,
         [](const json& arguments, ToolContext& context) {
-            return run_grep(arguments, context, find_program("rg"), find_program("git"));
+            return run_grep(arguments, context, find_program("rg", context.root.path()),
+                            find_program("git", context.root.path()));
         }});
 }
 

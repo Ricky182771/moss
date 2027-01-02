@@ -54,7 +54,7 @@ std::optional<std::string> rg_for(Engine engine) {
 /// Valida los argumentos con el esquema de grep (como el registro) y ejecuta con ese rg y ese git
 /// (por defecto, el git real si está).
 ToolResult grep(ToolFixture& fixture, const std::optional<std::string>& rg, std::string_view raw,
-                const std::optional<std::string>& git = chatbot::code::find_program("git")) {
+                const std::optional<std::string>& git = chatbot::code::find_program("git", {})) {
     static const auto tool = chatbot::code::make_grep_tool();
     json arguments = json::parse(raw);
     REQUIRE_FALSE(chatbot::code::validate_arguments(tool->schema, arguments).has_value());

@@ -11,6 +11,12 @@
     "hostRequirements": { "cpus": 4, "memory": "8gb" },
     // ThreadSanitizer no arranca con el ASLR del kernel de Codespaces; el seccomp de Docker impide
     // quitarlo por proceso (setarch -R).
-    "runArgs": ["--security-opt", "seccomp=unconfined"],
+    // bwrap (el aislamiento de Moss Code) necesita montar: el AppArmor de Docker no deja, y las rutas
+    // tapadas de /proc impiden montar uno nuevo.
+    "runArgs": [
+        "--security-opt", "seccomp=unconfined",
+        "--security-opt", "apparmor=unconfined",
+        "--security-opt", "systempaths=unconfined"
+    ],
     "postCreateCommand": ".devcontainer/setup.sh"
 }

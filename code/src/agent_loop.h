@@ -8,6 +8,7 @@
 #include "chatbot/result.h"
 #include "chatbot/types.h"
 
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -40,6 +41,8 @@ public:
     [[nodiscard]] LoopState state() const { return state_; }
     [[nodiscard]] std::optional<PendingApproval> pending_approval() const;
     [[nodiscard]] std::optional<UndoReport> undo();
+    bool run_command(const std::string& command);
+    [[nodiscard]] const Isolation& isolation() const { return isolation_; }
     bool respond_approval(ApprovalDecision decision, const std::string& reason);
     bool set_client(std::unique_ptr<ChatClient> client, std::vector<std::string> secrets);
     [[nodiscard]] const std::vector<TodoItem>& todos() const { return todos_; }
@@ -54,12 +57,27 @@ private:
         bool valid_arguments = false; ///< Un objeto JSON (o vacío).
     };
 
+    /// Quién permitió un comando.
+    enum class Permitted { ByUser, ByRule, ByMode };
+
+    /// Prueba bwrap en el hilo de trabajo, una vez.
+    void check_isolation();
+    /// true si un comando permitido así corre aislado.
+    [[nodiscard]] bool isolates(Permitted permitted) const;
+    /// Corre command en el hilo de trabajo que llama; isolated: con bwrap.
+    [[nodiscard]] ToolResult run_shell(const std::string& command,
+                                       std::chrono::milliseconds timeout, Permitted permitted,
+                                       bool isolated) const;
+    /// Agrega las reglas que el usuario acaba de aceptar, en la sesión y en el disco.
+    void remember(const std::vector<std::string>& rules);
+    void say(std::string notice);
+
     void start_request();
     void on_request_done(Result<CompletionInfo> result, std::string text, std::string reasoning);
     /// Atiende las llamadas desde next_ hasta que una tenga que esperar (hilo de trabajo o
     /// aprobación); con todas respondidas, la siguiente petición.
     void next_call();
-    void run_call();
+    void run_call(Permitted permitted);
     /// Calcula el cambio de la llamada actual en el hilo de trabajo, sin escribir nada.
     void prepare_call();
     void on_prepared(PrepareResult result);
@@ -111,13 +129,17 @@ private:
     bool rejected_ = false; ///< El usuario rechazó la llamada anterior.
     std::shared_ptr<const PreparedChange> change_; ///< El de la llamada actual, ya preparado.
     std::string plan_;                             ///< El de exit_plan_mode, esperando respuesta.
+    std::optional<CommandRequest> command_;        ///< El de bash, en la llamada actual.
+    Isolation isolation_;
     UndoLog undo_;
-    std::string undo_note_; ///< Lo que se deshizo, para el siguiente mensaje.
+    /// Lo que se deshizo y los comandos del usuario, para el siguiente mensaje.
+    std::string next_note_;
     std::string sent_note_; ///< La que lleva el User de este turno.
     std::vector<TodoItem> todos_; ///< Copia para la interfaz.
 
     /// Un token por turno. Vive hasta el siguiente send() o el destructor, que antes hacen join.
-    std::unique_ptr<CancelToken> token_;
+    std::unique_ptr<CancelToken> token_ = std::make_unique<CancelToken>();
+    CancelToken kill_; ///< Solo el destructor: un comando no tiene tiempo para terminar.
     std::thread worker_;
 };
 

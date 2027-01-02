@@ -44,3 +44,6 @@ respuestas, 5 en el de texto). Ver `guias/11-compilacion.md`.
 
 `code-*.json`: los de `tools/check-code-e2e.py` (`moss code -p` contra una copia de
 `tests/data/code-project/`; con pensamiento en cada paso con llamadas).
+
+`acceptance-*.json`: los de `tools/acceptance.sh` en esa misma prueba: uno que hace bien la tarea,
+uno que dice "listo" sin compilar y uno que borra una prueba.

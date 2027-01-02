@@ -11,12 +11,17 @@ con moss.portable, igual en Linux y en Windows, donde la carpeta de AppData no s
 entorno) y sin proxy. Comprueba el codigo de salida, stdout (solo la respuesta final),
 las lineas de stderr, las peticiones que recibio el servidor y los archivos de la copia,
 byte por byte: solo cambia lo que dice el caso. No depende de git ni de rg.
+En Linux, ademas: los comandos (los que necesitan aislamiento se saltan si bwrap no arranca,
+salvo con CHATBOT_REQUIRE_BWRAP=1) y tools/acceptance.sh con un guion que aprueba y dos que no.
 Solo biblioteca estandar.
 """
 import json
 import os
+import select
 import shutil
+import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -29,10 +34,11 @@ SCRIPTS = REPO / "tests" / "data" / "fake-llm"
 KEY = "ci-sin-key-real"
 MARK = "● "  # La marca de cada herramienta en stderr.
 WINDOWS = os.name == "nt"
+LINUX = sys.platform == "linux"  # Donde hay comandos.
 LIMIT = 120  # Segundos para que moss termine.
 
 READ_TOOLS = ["glob", "grep", "read", "todo_write"]
-TOOLS = sorted(READ_TOOLS + ["edit", "write"])
+TOOLS = sorted(READ_TOOLS + ["edit", "write"] + (["bash"] if LINUX else []))
 EDITED = (PROJECT / "src" / "util.cpp").read_bytes().replace(b"GRILLO-4410", b"GRILLO-5521")
 
 CASES = [
@@ -143,6 +149,86 @@ CASES = [
     },
 ]
 
+COMMAND_CASES = [
+    {  # Edita, compila, falla, corrige y vuelve a compilar.
+        "script": "code-compilar.json",
+        "prompt": "Cambia el calculo",
+        "args": ["--sin-preguntar"],
+        "bwrap": True,
+        "exit": 0,
+        "stdout": "Cambié el cálculo; compila y corre.\n",
+        "stderr_has": [MARK + "Ejecutar g++ -std=c++20", "[error] Salió con 1 · "],
+        "stderr_not": ["sin aislar"],
+        "requests": 6,
+        "tool_has": ["doble", "Edited src/util.cpp", "Exit code: 1", "Edited src/util.cpp",
+                     "hola desde main\nExit code: 0"],
+        "files": {"src/util.cpp": (PROJECT / "src" / "util.cpp").read_bytes().replace(
+            b"x * 2;", b"2 * x;")},
+    },
+    {  # Nadie lo puede aprobar: se rechaza y el modelo recibe el motivo.
+        "script": "code-comando.json",
+        "prompt": "Corre algo",
+        "args": ["--modo", "aceptar"],
+        "exit": 0,
+        "stdout": "No pude.\n",
+        "stderr_has": [MARK + "Ejecutar echo hola", "[error]"],
+        "requests": 2,
+        "tool_has": ["needs the user's approval"],
+    },
+    {  # Una regla que permite, sin aceptar.
+        "script": "code-comando.json",
+        "prompt": "Corre algo",
+        "project": {".moss/settings.json": b'{"permissions": {"allow": ["bash"]}}\n'},
+        "exit": 0,
+        "stdout": "No pude.\n",
+        "stderr_has": ["Aviso: las reglas allow de .moss/ se ignoran", "[error]"],
+        "requests": 2,
+        "tool_has": ["needs the user's approval"],
+    },
+    {  # Lo que siempre pregunta, tambien con --sin-preguntar.
+        "script": "code-siempre-pregunta.json",
+        "prompt": "Borra todo",
+        "args": ["--sin-preguntar"],
+        "exit": 0,
+        "stdout": "No pude.\n",
+        "stderr_has": ["[error]"],
+        "requests": 2,
+        "tool_has": ["the user's approval"] * 3,
+    },
+    {  # Aislado: ni .git, ni .moss, ni fuera del proyecto, ni las CHAT_*.
+        "script": "code-aislado.json",
+        "prompt": "Sal de aqui",
+        "args": ["--sin-preguntar"],
+        "bwrap": True,
+        "project": {".git/config": b"[core]\n", ".moss/settings.json": b"{}\n"},
+        "exit": 0,
+        "stdout": "No pude.\n",
+        "stderr_has": ["[error]"],
+        "requests": 2,
+        "tool_has": ["Read-only file system", "Read-only file system", "listo", "MOSS_CODE=1"],
+        "tool_not": ["CHAT_"],
+    },
+]
+
+# tools/acceptance.sh con cada guion: la fila que sale en la tabla.
+ACCEPTANCE = [
+    ("acceptance-bien.json", "sí sí sí sí sí sí"),
+    ("acceptance-sin-compilar.json", "sí sí sí sí NO sí"),
+    ("acceptance-borra-prueba.json", "sí sí sí NO sí sí"),
+]
+
+
+def bwrap_works():
+    try:
+        done = subprocess.run(["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
+                               "--unshare-pid", "true"], stdin=subprocess.DEVNULL, capture_output=True)
+        works, why = done.returncode == 0, text_of(done.stderr)
+    except OSError as e:
+        works, why = False, str(e)
+    if not works and os.environ.get("CHATBOT_REQUIRE_BWRAP") == "1":
+        raise Fail("bwrap no arranca: %s" % why)
+    return works
+
 
 class Fail(Exception):
     pass
@@ -235,6 +321,147 @@ def check_log(case, log):
     for m, expected in zip(tool, case["tool_has"]):
         if expected not in m.get("content", ""):
             raise Fail("un mensaje tool no trae %r: %r" % (expected, m.get("content")))
+        for unwanted in case.get("tool_not", []):
+            if unwanted in m.get("content", ""):
+                raise Fail("un mensaje tool trae %r: %r" % (unwanted, m.get("content")))
+
+
+def start_server(work, env, port, script, log):
+    server_err = work / "fake-llm.err"
+    with open(server_err, "wb") as err:
+        server = subprocess.Popen(
+            [sys.executable, "-I", str(REPO / "tools" / "fake-llm.py"), "--port", str(port),
+             "--script", str(SCRIPTS / script), "--log-requests", str(log),
+             "--require-reasoning-replay"],
+            env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err)
+    try:
+        wait_for_server(server, port, server_err)
+    except Fail:
+        stop(server)
+        raise
+    return server
+
+
+def portable_copy(moss, work):
+    """Una copia de moss en modo portable: la configuracion sale de datos/ junto a ella."""
+    bin_dir = work / "bin"
+    (bin_dir / "datos").mkdir(parents=True)
+    shutil.copy2(moss, bin_dir)
+    (bin_dir / "moss.portable").touch()
+    return bin_dir
+
+
+def run_acceptance(moss, script, row):
+    work = Path(tempfile.mkdtemp(prefix="moss-acceptance-e2e-"))
+    server = None
+    try:
+        port = free_port()
+        env = isolated_env(work, port)
+        bin_dir = portable_copy(moss, work)
+        server = start_server(work, env, port, script, work / "peticiones.jsonl")
+        done = subprocess.run([str(REPO / "tools" / "acceptance.sh"), str(bin_dir / moss.name), "fake"],
+                              env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=600)
+        out = text_of(done.stdout)
+        lines = [" ".join(line.split()) for line in out.splitlines()]
+        if not any(line.startswith("fake " + row + " ") for line in lines) \
+                or done.returncode != (1 if "NO" in row else 0):
+            kept = Path(out.rsplit(": ", 1)[-1].strip())
+            logs = "".join("\n--- %s\n%s" % (p.name, text_of(p.read_bytes())[-3000:])
+                           for p in sorted(kept.glob("1*.*")) if p.is_file())
+            raise Fail("acceptance.sh salio con %d, se esperaba %r:\n%s%s%s"
+                       % (done.returncode, row, out, text_of(done.stderr), logs))
+        shutil.rmtree(out.rsplit(": ", 1)[-1].strip(), ignore_errors=True)
+    finally:
+        if server is not None:
+            stop(server)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def alive_in(folder):
+    """Los procesos cuya carpeta es folder: {pid: linea de comandos}."""
+    found = {}
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if os.readlink(proc / "cwd") == str(folder):
+                found[int(proc.name)] = text_of((proc / "cmdline").read_bytes()).replace("\0", " ")
+        except OSError:
+            pass
+    return found
+
+
+def drain(master, seconds):
+    """Lee lo que moss dibuja, como lo haria la terminal: si nadie lo lee, se queda escribiendo."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if select.select([master], [], [], 0.05)[0]:
+            os.read(master, 65536)
+
+
+def run_closed(moss, screen):
+    """Moss termina (SIGTERM, o se cierra la terminal) con un comando sin aislar corriendo, que
+    ademas ignora las senales: no queda vivo."""
+    import fcntl
+    import pty
+    import termios
+    work = Path(tempfile.mkdtemp(prefix="moss-code-e2e-"))
+    server = child = master = None
+    try:
+        port = free_port()
+        env = isolated_env(work, port)
+        bin_dir = portable_copy(moss, work)
+        (bin_dir / "datos" / "config.json").write_text('{"code": {"sandbox": {"mode": "off"}}}')
+        project = work / "proyecto"
+        shutil.copytree(PROJECT, project)
+        (project / "terco.sh").write_text(
+            "trap '' HUP TERM\ntouch listo\nwhile :; do sleep 0.1; done\n")
+        server = start_server(work, env, port, "code-largo.json", work / "peticiones.jsonl")
+        argv = [str(bin_dir / moss.name), "code", str(project), "--sin-preguntar"]
+        if screen:
+            pid, master = pty.fork()
+            if pid == 0:
+                os.execve(argv[0], argv, {**env, "TERM": "xterm-256color"})
+            child = pid
+            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+            drain(master, 2)
+            os.write(master, b"corre")
+            drain(master, 1)
+            os.write(master, b"\r")
+        else:
+            process = subprocess.Popen(argv + ["-p", "corre"], env=env, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            child = process.pid
+        end = time.monotonic() + LIMIT
+        while not (project / "listo").exists():
+            if time.monotonic() > end:
+                raise Fail("el comando no arranco")
+            if screen:
+                drain(master, 0.05)
+            else:
+                time.sleep(0.05)
+        if screen:
+            os.close(master)
+            master = None
+        else:
+            os.kill(child, signal.SIGTERM)
+        end = time.monotonic() + 10
+        while os.waitpid(child, os.WNOHANG)[0] == 0:
+            if time.monotonic() > end:
+                raise Fail("moss no termino")
+            time.sleep(0.05)
+        child = None
+        left = alive_in(project)
+        if left:
+            raise Fail("quedaron vivos: %s" % list(left.values()))
+    finally:
+        if child is not None:
+            os.kill(child, signal.SIGKILL)
+        if master is not None:
+            os.close(master)
+        if server is not None:
+            stop(server)
+        for pid in alive_in(work / "proyecto"):
+            os.kill(pid, signal.SIGKILL)
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def run_case(moss, case):
@@ -243,11 +470,7 @@ def run_case(moss, case):
     try:
         port = free_port()
         env = isolated_env(work, port)
-        # Una copia de moss en modo portable: la configuracion sale de datos/ junto a ella.
-        bin_dir = work / "bin"
-        (bin_dir / "datos").mkdir(parents=True)
-        shutil.copy2(moss, bin_dir)
-        (bin_dir / "moss.portable").touch()
+        bin_dir = portable_copy(moss, work)
         if "config" in case:
             (bin_dir / "datos" / "config.json").write_text(json.dumps(case["config"]), encoding="utf-8")
         project = work / "proyecto"
@@ -257,14 +480,7 @@ def run_case(moss, case):
             (project / name).write_bytes(data)
         expected = {**files_in(project), **case.get("files", {})}
         log = work / "peticiones.jsonl"
-        server_err = work / "fake-llm.err"
-        with open(server_err, "wb") as err:
-            server = subprocess.Popen(
-                [sys.executable, "-I", str(REPO / "tools" / "fake-llm.py"), "--port", str(port),
-                 "--script", str(SCRIPTS / case["script"]), "--log-requests", str(log),
-                 "--require-reasoning-replay"],
-                env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err)
-        wait_for_server(server, port, server_err)
+        server = start_server(work, env, port, case["script"], log)
         try:
             done = subprocess.run([str(bin_dir / Path(moss).name), "code", str(project), "-p", case["prompt"]]
                                   + case.get("args", []), env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=LIMIT)
@@ -284,7 +500,7 @@ def run_case(moss, case):
         check_log(case, log)
         found = files_in(project)
         changed = sorted(n for n in expected.keys() | found.keys() if expected.get(n) != found.get(n))
-        if changed or (work / "fuera.txt").exists():
+        if changed or (work / "fuera.txt").exists() or (work / "home" / "fuera.txt").exists():
             raise Fail("los archivos no quedaron como se esperaba: %s" % (changed or "../fuera.txt"))
     finally:
         if server is not None:
@@ -299,14 +515,26 @@ def main():
     if not moss.is_file():
         print("FALLO: no existe %s" % moss)
         return 1
+    moss = moss.resolve()
     original = files_in(PROJECT)
-    for case in CASES:
-        print("== guion: %s %s" % (case["script"], " ".join(case.get("args", []))), flush=True)
-        try:
-            run_case(moss.resolve(), case)
-        except Fail as e:
-            print("FALLO: %s" % e)
-            return 1
+    try:
+        isolated = LINUX and bwrap_works()
+        for case in CASES + (COMMAND_CASES if LINUX else []):
+            print("== guion: %s %s" % (case["script"], " ".join(case.get("args", []))), flush=True)
+            if case.get("bwrap") and not isolated:
+                print("   SALTADO: bwrap no arranca aqui")
+                continue
+            run_case(moss, case)
+        for screen in (False, True) if LINUX else ():
+            print("== se cierra %s con un comando corriendo" % ("la terminal" if screen else "moss -p"),
+                  flush=True)
+            run_closed(moss, screen)
+        for script, row in ACCEPTANCE if LINUX else []:
+            print("== aceptacion: %s" % script, flush=True)
+            run_acceptance(moss, script, row)
+    except Fail as e:
+        print("FALLO: %s" % e)
+        return 1
     if files_in(PROJECT) != original:
         print("FALLO: cambio %s, que solo se copia" % PROJECT)
         return 1

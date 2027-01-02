@@ -31,6 +31,8 @@ struct Tool {
     /// Las que cambian archivos la dejan vacía y ponen prepare.
     std::function<ToolResult(const nlohmann::json& arguments, ToolContext& context)> run;
     std::function<PrepareResult(const nlohmann::json& arguments, ToolContext& context)> prepare{};
+    /// Lo que el esquema no dice: por qué no valen los argumentos, en inglés, o nullopt.
+    std::function<std::optional<std::string>(const nlohmann::json& arguments)> validate{};
 };
 
 [[nodiscard]] std::shared_ptr<const Tool> make_read_tool();
@@ -40,9 +42,12 @@ struct Tool {
 [[nodiscard]] std::shared_ptr<const Tool> make_edit_tool();
 [[nodiscard]] std::shared_ptr<const Tool> make_write_tool();
 [[nodiscard]] std::shared_ptr<const Tool> make_exit_plan_tool();
+[[nodiscard]] std::shared_ptr<const Tool> make_bash_tool();
 
 /// La herramienta que presenta el plan: solo existe en modo Plan.
 inline constexpr std::string_view kExitPlanTool = "exit_plan_mode";
+/// La que corre comandos: solo en Linux (ToolRegistry::with_commands).
+inline constexpr std::string_view kBashTool = "bash";
 
 /// glob y grep con los programas en estas rutas absolutas (nullopt: sin git, se recorre la
 /// carpeta; sin rg, solo la búsqueda propia). Las herramientas los llaman con find_program; las
@@ -54,9 +59,10 @@ inline constexpr std::string_view kExitPlanTool = "exit_plan_mode";
                                   const std::optional<std::string>& git_path);
 
 /// process::find_in_path (que ya salta las entradas vacías y relativas del PATH), y además
-/// comprueba que la ruta sea absoluta: nunca un programa de la carpeta actual (el proyecto).
-/// En Windows, nullopt.
-[[nodiscard]] std::optional<std::string> find_program(std::string_view name);
+/// comprueba que la ruta sea absoluta. Nunca uno de la raíz del proyecto (canónica), aunque el PATH
+/// lleve una de sus carpetas: lo pudo escribir un comando. En Windows, nullopt.
+[[nodiscard]] std::optional<std::string> find_program(std::string_view name,
+                                                      const std::filesystem::path& root);
 
 /// Opciones para lanzar git y rg: timeout, cancel y el entorno sin ninguna CHAT_* (las keys), con
 /// LC_ALL=C (la salida de git no depende del idioma), GIT_TERMINAL_PROMPT=0 y
@@ -96,7 +102,7 @@ struct RuleParts {
 
 /// nullopt si la regla no se entiende: otra herramienta, sin cerrar, patrón vacío o uno que nunca
 /// coincidiría con una ruta del proyecto (absoluto, con "..", o que se pasa de los topes de
-/// GlobPattern). "carpeta/" es "carpeta/**".
+/// GlobPattern). "carpeta/" es "carpeta/**". El de bash, si parse_shell_rule no lo entiende.
 [[nodiscard]] std::optional<RuleParts> parse_rule(std::string_view text);
 
 /// La ruta en UTF-8 (en POSIX, los bytes tal cual), con separadores nativos o con '/'.

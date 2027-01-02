@@ -65,6 +65,10 @@ checked_arguments(const Tool* tool, std::string_view name, std::string_view raw,
     if (std::optional<std::string> error = validate_arguments(tool->schema, arguments)) {
         return invalid_arguments(*tool, *error);
     }
+    if (std::optional<std::string> error =
+            tool->validate ? tool->validate(arguments) : std::nullopt) {
+        return invalid_arguments(*tool, *error);
+    }
     // GCC 11 avisa de la conversión implícita de json al variant.
     return std::variant<json, ToolResult>{std::in_place_type<json>, std::move(arguments)};
 }
@@ -126,6 +130,16 @@ ToolRegistry ToolRegistry::standard() {
          make_edit_tool(), make_write_tool(), make_exit_plan_tool()}};
 }
 
+ToolRegistry ToolRegistry::with_commands() {
+    ToolRegistry registry = standard();
+    registry.tools_.push_back(make_bash_tool());
+    return registry;
+}
+
+bool commands_available() {
+    return process::commands_supported() && process::find_in_path("bash").has_value();
+}
+
 const Tool* ToolRegistry::find(std::string_view name) const {
     for (const auto& tool : tools_) {
         if (tool->name == name) {
@@ -172,6 +186,20 @@ std::string ToolRegistry::summarize(std::string_view name, std::string_view raw_
 bool ToolRegistry::changes_files(std::string_view name) const {
     const Tool* tool = find(name);
     return tool != nullptr && tool->prepare != nullptr;
+}
+
+std::optional<ToolResult> ToolRegistry::check(std::string_view name,
+                                              std::string_view raw_arguments,
+                                              const ToolContext& context) const {
+    try {
+        auto arguments = checked_arguments(find(name), name, raw_arguments, tools_);
+        if (auto* error = std::get_if<ToolResult>(&arguments)) {
+            return finished(std::move(*error), context);
+        }
+        return std::nullopt;
+    } catch (...) {
+        return internal_error();
+    }
 }
 
 PrepareResult ToolRegistry::prepare(std::string_view name, std::string_view raw_arguments,

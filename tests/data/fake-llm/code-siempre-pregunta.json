@@ -1,0 +1,4 @@
+[
+  {"reasoning": "Lo que siempre pregunta.", "tool_calls": [{"id": "call_0_bash", "name": "bash", "arguments": {"command": "rm -rf src", "description": "Una prueba"}}, {"id": "call_1_bash", "name": "bash", "arguments": {"command": "git push", "description": "Una prueba"}}, {"id": "call_2_bash", "name": "bash", "arguments": {"command": "sudo id", "description": "Una prueba"}}]},
+  {"content": "No pude."}
+]

@@ -28,4 +28,9 @@ std::optional<std::string> find_in_path(std::string_view /*program*/) {
     return std::nullopt;
 }
 
+std::optional<std::string> find_in_path_outside(std::string_view /*program*/,
+                                                const std::string& /*avoid*/) {
+    return std::nullopt;
+}
+
 } // namespace chatbot::process

@@ -113,10 +113,12 @@ std::size_t count_of(std::string_view text, std::string_view part) {
 
 TEST_CASE("system prompt: el texto fijo está embebido y nombra las herramientas reales",
           "[system_prompt]") {
-    const std::string_view fixed = chatbot::code::fixed_system_prompt();
+    const std::string fixed = chatbot::code::fixed_system_prompt(false);
     REQUIRE_FALSE(fixed.empty());
     CHECK(contains(fixed, "Moss Code"));
     CHECK(contains(fixed, "You cannot run commands"));
+    CHECK_FALSE(contains(fixed, "`bash`"));
+    CHECK_FALSE(contains(fixed, "<!--"));
     CHECK(contains(fixed, "Spanish"));
     CHECK_FALSE(contains(fixed, "\r"));
     const auto specs = chatbot::code::ToolRegistry::standard().specs();
@@ -132,6 +134,22 @@ TEST_CASE("system prompt: el texto fijo está embebido y nombra las herramientas
     ToolFixture fixture;
     const CodeSystemPrompt prompt = build(fixture, no_git_options());
     CHECK(prompt.text.starts_with(fixed));
+}
+
+TEST_CASE("system prompt: con comandos pide comprobar antes de decir listo", "[system_prompt]") {
+    const std::string fixed = chatbot::code::fixed_system_prompt(true);
+    CHECK_FALSE(contains(fixed, "You cannot run commands"));
+    CHECK_FALSE(contains(fixed, "<!--"));
+    CHECK(contains(fixed, "You can run commands with `bash`"));
+    CHECK(contains(fixed, "verify it before saying the task is done"));
+    CHECK(contains(fixed, "If you could not verify (no bash"));
+    CHECK(contains(fixed, "after 3 attempts"));
+    CHECK(contains(fixed, "# Changing files\n"));
+
+    ToolFixture fixture;
+    SystemPromptOptions options = no_git_options();
+    options.commands_available = true;
+    CHECK(build(fixture, options).text.starts_with(fixed));
 }
 
 TEST_CASE("system prompt: solo AGENTS.md, solo CLAUDE.md, los dos o ninguno", "[system_prompt]") {

@@ -779,8 +779,11 @@ TEST_CASE("CodeMode: /permisos muestra las reglas y quita las locales", "[code_m
     CHECK(text.find("\n  negar read(.env) · .moss/settings.json\n") != std::string::npos);
     CHECK(text.find("\n  1. permitir edit(docs/**) · .moss/settings.local.json\n") !=
           std::string::npos);
-    CHECK(text.find("2. permitir bash(ls) · .moss/settings.local.json · sin efecto") !=
-          std::string::npos);
+    // Con comandos (C4), la regla bash ya vale; donde no los hay, lo dice.
+    CHECK((text.find("2. permitir bash(ls) · .moss/settings.local.json · sin efecto") !=
+           std::string::npos) != chatbot::code::commands_available());
+    CHECK((text.find("\nAislamiento: ") != std::string::npos) ==
+          chatbot::code::commands_available());
 
     CHECK(h.mode->submit("/permisos quitar 3").type == Type::Status);
     CHECK(h.mode->submit("/permisos quitar").status == chatbot::cli::kPermissionsUsage);
@@ -823,4 +826,134 @@ TEST_CASE("CodeMode: /clear conserva el modo", "[code_mode][comandos]") {
         h.mode->next_mode();
     }
     CHECK(h.mode->status().mode == "Sin preguntar");
+}
+
+TEST_CASE("command_rows: el comando completo y sin nada escondido", "[code_mode][bash]") {
+    const auto rows = chatbot::cli::command_rows(
+        "echo uno\rrm -rf x\n\xE2\x80\xAEls sk-secreta\n", {"sk-secreta"});
+    REQUIRE(rows->size() == 3);
+    CHECK((*rows)[0].text == "echo uno\\x0Drm -rf x");
+    CHECK((*rows)[1].text.starts_with("\\u202Els "));
+    CHECK((*rows)[1].text.find("secreta") == std::string::npos);
+    CHECK((*rows)[2].text.empty());
+    CHECK((*rows)[2].line == 3);
+    // Lo que empuja el resto fuera de la vista se cuenta.
+    const auto gap = chatbot::cli::command_rows("rm x; :" + std::string(5000, ' ') + "; ls", {});
+    CHECK(gap->front().text == "rm x; : [5000 espacios] ; ls");
+}
+
+TEST_CASE("CodeMode: un comando, su pregunta, [t] y /permisos", "[code_mode][bash]") {
+    using chatbot::cli::ApprovalKey;
+    using Kind = chatbot::cli::CodeQuestion::Kind;
+    if (!chatbot::code::commands_available()) {
+        SKIP("aquí no hay comandos");
+    }
+    const auto bash = [](const std::string& command) {
+        return calls({{"bash", json{{"command", command}, {"description", "Hace\nalgo"}}.dump()}});
+    };
+    Harness h;
+    const auto wait_question = [&h] {
+        REQUIRE(h.queue.run_until([&h] { return h.mode->question().has_value(); }));
+    };
+    SECTION("siempre en este proyecto") {
+        h.fakes.responses = {bash("echo ya && exit 3"), bash("echo ya && exit 3"), answer("Mal.")};
+        h.start();
+        REQUIRE(h.mode->send("corre"));
+        wait_question();
+        const chatbot::cli::CodeQuestion question = *h.mode->question();
+        CHECK(question.kind == Kind::Command);
+        CHECK(question.always);
+        REQUIRE(question.options.size() == 3);
+        CHECK(question.options[1] == "[t] Siempre en este proyecto: echo ya, exit 3");
+        const chatbot::cli::ToolLine asked = h.entries().back().tool;
+        CHECK(asked.summary == "Ejecutar");
+        CHECK(asked.result == "Hace\\x0Aalgo");
+        REQUIRE(asked.diff != nullptr);
+        CHECK((*asked.diff)[0].text == "echo ya && exit 3");
+        h.mode->answer(ApprovalKey::Always);
+        REQUIRE(h.wait_turn(0)); // La segunda ya no pregunta.
+        const chatbot::cli::ToolLine& line = h.entries()[h.entries().size() - 2].tool;
+        CHECK(line.state == ToolState::Failed);
+        CHECK(line.summary == "Ejecutar echo ya && exit 3");
+        CHECK(line.result.starts_with("Salió con 3 · "));
+        CHECK(line.preview == std::vector<std::string>{"ya"});
+        CHECK(line.output.starts_with("$ echo ya && exit 3\nya\n"));
+        CHECK(line.output.ends_with("\nExit code: 3")); // En medio, si corrió aislado.
+        CHECK(line.diff == nullptr);
+        CHECK(h.mode->status().mode == "Preguntar");
+        (void)h.mode->submit("/permisos");
+        CHECK(last_notice(h).find("1. permitir bash(echo ya) · .moss/settings.local.json\n") !=
+              std::string::npos);
+        CHECK(h.mode->submit("/permisos quitar 1").type ==
+              chatbot::cli::SubmitOutcome::Type::Done);
+        CHECK(h.mode->submit("/deshacer").status ==
+              "No hay cambios que deshacer. Lo que hicieron los comandos no se puede deshacer.");
+    }
+    SECTION("lo que siempre pregunta no ofrece [t]") {
+        h.fakes.responses = {bash("rm -rf nada"), answer("Bien.")};
+        h.start();
+        REQUIRE(h.mode->send("corre"));
+        wait_question();
+        CHECK_FALSE(h.mode->question()->always);
+        CHECK(h.mode->question()->options.size() == 2);
+        CHECK(h.mode->question()->warning.starts_with("Siempre pregunta: "));
+        h.mode->answer(ApprovalKey::Always);
+        CHECK(h.mode->question().has_value());
+        h.mode->answer(ApprovalKey::No, "no");
+        REQUIRE(h.wait_turn(0));
+    }
+}
+
+TEST_CASE("CodeMode: !comando", "[code_mode][bash]") {
+    using Type = chatbot::cli::SubmitOutcome::Type;
+    Harness h;
+    h.fakes.responses = {answer("Lo vi. !echo no"), answer("Bien.")};
+    h.start();
+    if (!chatbot::code::commands_available()) {
+        const chatbot::cli::SubmitOutcome outcome = h.mode->submit("!ls");
+        CHECK(outcome.type == Type::Status);
+        CHECK(outcome.status.find("solo en Linux") != std::string::npos);
+        return;
+    }
+    CHECK(h.mode->submit("! ").type == Type::Status);
+    REQUIRE(h.mode->submit("!echo hola; echo no > /dev/null").type == Type::Done);
+    CHECK(h.mode->busy());
+    CHECK(h.mode->submit("!echo otra").type == Type::Status);
+    CHECK(h.mode->submit("hola").type == Type::Ignored);
+    REQUIRE(h.queue.run_until(
+        [&] { return h.entries().back().tool.state != ToolState::Running; }));
+    const chatbot::cli::ToolLine line = h.entries().back().tool;
+    CHECK(line.summary == "! echo hola; echo no > /dev/null");
+    CHECK(line.result.starts_with("Salió con 0 · "));
+    CHECK(line.output.find("hola\nExit code: 0") != std::string::npos);
+    const std::size_t entries = h.entries().size();
+    h.run_turn("¿lo viste? !echo no"); // Solo cuenta al principio de lo que escribe el usuario.
+    CHECK(h.entries().size() == entries + 2);
+    const chatbot::Message& sent = h.mode->history()[1];
+    CHECK(sent.content.find("$ echo hola") != std::string::npos);
+    CHECK(sent.content.ends_with("¿lo viste? !echo no"));
+    CHECK(h.entries()[entries].text == "¿lo viste? !echo no");
+    CHECK(valid_history(h.mode->history()));
+}
+
+TEST_CASE("CodeMode: el plan queda arriba de su línea", "[code_mode][plan]") {
+    Harness h;
+    h.initial_mode = chatbot::code::PermissionMode::Plan;
+    h.fakes.responses = {calls({{"read", R"({"path":"a.txt"})"},
+                                {"exit_plan_mode", R"({"plan":"# Mi plan"})"},
+                                {"read", R"({"path":"b.txt"})"}}),
+                         answer("Empiezo.")};
+    h.start();
+    REQUIRE(h.mode->send("planea"));
+    REQUIRE(h.queue.run_until([&] { return h.mode->question().has_value(); }));
+    h.mode->answer(chatbot::cli::ApprovalKey::Yes);
+    REQUIRE(h.wait_turn(0));
+    const std::vector<Entry>& entries = h.entries();
+    const auto plan = std::find_if(entries.begin(), entries.end(), [](const Entry& entry) {
+        return entry.text == "# Mi plan";
+    });
+    REQUIRE(entries.end() - plan == 4); // El plan, su línea, la otra lectura y la respuesta.
+    CHECK(plan[1].tool.result.starts_with("Aprobado"));
+    CHECK(plan[2].tool.summary == "Leer b.txt");
+    CHECK(plan[2].tool.state == ToolState::Done);
 }
