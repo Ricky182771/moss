@@ -31,8 +31,9 @@ inline constexpr std::array<std::string_view, 5> kReasoningChoices{
 /// Qué hace cada nivel del razonamiento en ese proveedor (la ayuda de F2).
 [[nodiscard]] std::string reasoning_help(std::string_view provider);
 
-/// La nota de Top K y la del JSON avanzado (F2 y settings.model_params.get).
+/// La nota de Top K, la de la ventana (solo F2) y la del JSON avanzado (settings.model_params.get).
 inline constexpr std::string_view kTopKNote = "No todos los proveedores lo aceptan.";
+inline constexpr std::string_view kContextWindowNote = "Tokens. Solo para Moss Code.";
 inline constexpr std::string_view kExtraNote =
     "Se mezcla al final del cuerpo (JSON Merge Patch): gana sobre el formulario y null quita una "
     "llave.";
@@ -48,7 +49,7 @@ inline constexpr std::string_view kExtraNote =
 /// el usuario. Los campos numéricos van en el orden de model_param_limits.
 class ModelParamsForm {
 public:
-    static constexpr std::size_t kNumberFields = 7;
+    static constexpr std::size_t kNumberFields = 8;
 
     ModelParamsForm() = default;
     /// Con lo guardado (los números como texto, extra con sangría).

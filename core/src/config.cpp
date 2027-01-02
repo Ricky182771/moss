@@ -910,6 +910,8 @@ Result<ModelParams> load_model_params(const std::string& path, std::string_view 
             params.presence_penalty.reset();
         } else if (problem.field == "seed") {
             params.seed.reset();
+        } else if (problem.field == "context_window") {
+            params.context_window.reset();
         } else if (problem.field == "extra") {
             params.extra.clear();
         }

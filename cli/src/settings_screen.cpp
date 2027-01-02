@@ -1145,6 +1145,10 @@ ftxui::Element SettingsScreen::render_params() const {
         if (limits[i].field == "top_k") {
             rows.push_back(row("", false,
                                ftxui::paragraph(std::string{kTopKNote}) | notice | ftxui::flex));
+        } else if (limits[i].field == "context_window") {
+            rows.push_back(row("", false,
+                               ftxui::paragraph(std::string{kContextWindowNote}) | notice |
+                                   ftxui::flex));
         }
     }
     rows.push_back(row("", false, restore_all_button_->Render()));

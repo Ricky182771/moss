@@ -37,6 +37,8 @@ std::optional<std::int64_t>* integer_field(ModelParams& params, std::size_t inde
         return &params.max_tokens;
     case 6:
         return &params.seed;
+    case 7:
+        return &params.context_window;
     default:
         return nullptr;
     }
@@ -107,6 +109,9 @@ std::string_view param_label(std::string_view field) {
     }
     if (field == "seed") {
         return "Semilla";
+    }
+    if (field == "context_window") {
+        return "Ventana";
     }
     return field;
 }

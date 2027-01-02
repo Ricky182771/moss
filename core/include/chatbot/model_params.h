@@ -31,6 +31,8 @@ struct ModelParams {
     /// JSON avanzado: el texto de un objeto, tal como se escribió (vacío:
     /// ninguno). Se mezcla al final con JSON Merge Patch (RFC 7386).
     std::string extra;
+    /// Tamaño de la ventana de contexto en tokens, para Moss Code. Nunca se manda en la petición.
+    std::optional<std::int64_t> context_window{};
 
     /// Todo en Predeterminado (un extra "{}" o solo espacios cuenta como vacío).
     [[nodiscard]] bool empty() const;
@@ -66,7 +68,11 @@ struct ParamLimit {
     bool min_exclusive = false; ///< top_p: mayor que 0.
     bool integer = false;
 };
-/// Los siete campos numéricos en el orden del formulario, con los rangos
+/// Rango de una ventana de contexto creíble, en tokens.
+inline constexpr std::size_t kMinContextWindow = 1024;
+inline constexpr std::size_t kMaxContextWindow = 10'000'000;
+
+/// Los ocho campos numéricos en el orden del formulario, con los rangos
 /// del proveedor (temperature hasta 1 en "anthropic").
 [[nodiscard]] std::vector<ParamLimit> model_param_limits(std::string_view provider);
 

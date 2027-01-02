@@ -1306,6 +1306,7 @@ TEST_CASE("configuración del modelo: las tres pestañas en 80×24", "[ajustes][
     for (const char* text : {"Razonamiento", "Alto", "Temperatura", "0.6", "Top P", "Top K",
                              "1 a 1000", "No todos los proveedores lo", "Máx. tokens",
                              "Pen. frecuencia", "Pen. presencia", "Semilla", "0 a 2147483647",
+                             "Ventana", "1024 a 10000000", "Solo para Moss Code.",
                              "[ Restaurar todo ]", "[ Guardar ]"}) {
         INFO(text);
         CHECK(find(screen, text).x >= 0);
